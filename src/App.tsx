@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DocImport from "./components/DocImport";
+import Onboarding from "./components/Onboarding";
 import ExportDocs from "./components/ExportDocs";
 import { coach } from "./lib/api";
 import { projectAssets, requiredMonthlySaving } from "./lib/calc";
@@ -22,6 +23,23 @@ const EMPTY_PROFILE: Profile = {
 };
 const YEARS = [1, 3, 5, 10];
 
+// Lucide系の線アイコン（依存を増やさずインラインSVGで）
+function TabIcon({ id }: { id: TabId }) {
+  const paths: Record<TabId, ReactNode> = {
+    summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></>),
+    future: (<><circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2 5-5 2 2-5z" /></>),
+    me: (<><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6" /></>),
+    actions: (<><path d="m4 12.5 4.5 4.5L20 5.5" /><path d="M4 19h16" /></>),
+    money: (<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>),
+  };
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {paths[id]}
+    </svg>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabId>("summary");
   const [session, setSession] = useState<Session | null>(null);
@@ -37,6 +55,8 @@ export default function App() {
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [coachResult, setCoachResult] = useState<CoachResult | null>(null);
   const [coachBusy, setCoachBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   useEffect(() => {
     if (!supabase) { setReady(true); return; }
@@ -61,8 +81,17 @@ export default function App() {
     if (s.data) setSkills(s.data);
     if (sal.data) setSalary(sal.data);
     if (pl.data) { setPlanId(pl.data.id); setAssump(pl.data.assumptions ?? {}); }
+    setLoaded(true);
   }, [session]);
   useEffect(() => { load(); }, [load]);
+  // 初回（プロフィール未入力・入口未完了）は挨拶から。いきなり「まとめ」の0円を見せない。
+  useEffect(() => {
+    if (!session || !loaded) return;
+    const empty = profile.age == null && !profile.current_job_title
+      && profile.current_income_yen == null && profile.current_assets_yen == null
+      && profile.monthly_saving_yen == null;
+    if (empty && !assump.onboarded) setShowOnboarding(true);
+  }, [session, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const say = (text: string, error = false) => setMsg({ text, error });
 
@@ -181,19 +210,21 @@ export default function App() {
       currentIncomeYen: profile.current_income_yen ?? 0,
       currentAssetsYen: profile.current_assets_yen ?? 0,
       monthlySavingYen: profile.monthly_saving_yen ?? 0,
-      targetAssetsYen: assump.targetAssetsYen ?? 100_000_000,
+      targetAssetsYen: assump.targetAssetsYen ?? null,
       years: 10,
       annualReturnRate: assump.annualReturnRate ?? 0.05,
     };
-    const projected = projectAssets(input);
+    const projected = projectAssets({ ...input, targetAssetsYen: input.targetAssetsYen ?? 0 });
     return {
       input, projected,
-      assetGap: Math.max(0, input.targetAssetsYen - projected),
-      requiredMonthly: requiredMonthlySaving(input),
+      assetGap: input.targetAssetsYen != null
+        ? Math.max(0, input.targetAssetsYen - projected) : null,
+      requiredMonthly: input.targetAssetsYen != null
+        ? requiredMonthlySaving({ ...input, targetAssetsYen: input.targetAssetsYen }) : null,
       incomeGap: Math.max(0, (assump.targetIncomeYen ?? 0) - input.currentIncomeYen),
       timeline: YEARS.map((y) => ({
         years: y,
-        assets: projectAssets({ ...input, years: y }),
+        assets: projectAssets({ ...input, targetAssetsYen: input.targetAssetsYen ?? 0, years: y }),
         milestone: assump.milestones?.[String(y)],
       })),
     };
@@ -213,9 +244,9 @@ export default function App() {
     target_income_yen: assump.targetIncomeYen ?? 0,
     income_gap_yen: calc.incomeGap,
     current_assets_yen: calc.input.currentAssetsYen,
-    target_assets_yen: calc.input.targetAssetsYen,
+    target_assets_yen: calc.input.targetAssetsYen ?? 0,
     projected_assets_10y_yen: calc.projected,
-    asset_gap_yen: calc.assetGap,
+    asset_gap_yen: calc.assetGap ?? 0,
     monthly_saving_yen: calc.input.monthlySavingYen,
   };
 
@@ -231,6 +262,27 @@ export default function App() {
       say(e instanceof Error ? e.message : "壁打ちで止まりました。", true);
     } finally { setCoachBusy(false); }
   }
+
+  const hasNumbers = profile.current_income_yen != null
+    || profile.current_assets_yen != null || profile.monthly_saving_yen != null;
+  const hasProjection = profile.current_assets_yen != null || profile.monthly_saving_yen != null;
+
+  async function finishOnboarding(next: Profile, wants: string[]) {
+    setProfile(next);
+    setShowOnboarding(false);
+    setTab("summary");
+    await saveProfile(next);
+    await saveAssump({ ...assump, onboarded: true, wants });
+  }
+
+  const emptyGuide = (
+    <section className="card guide">
+      <h2>まだ数字が入っていません</h2>
+      <p className="lead">選ぶだけの入口から始めると、ここに結論が出ます。分からないところは飛ばせます。</p>
+      <button className="primary" onClick={() => setShowOnboarding(true)}>入口から始める</button>
+      <button className="ghost" onClick={() => setTab("me")}>いまの私で入れる</button>
+    </section>
+  );
 
   const numField = (
     label: string, value: number | null | undefined, onChange: (v: number | null) => void,
@@ -263,23 +315,41 @@ export default function App() {
               ログインリンクを送る
             </button>
           </>
+        ) : showOnboarding ? (
+          <Onboarding initial={profile} onFinish={finishOnboarding} />
         ) : tab === "summary" ? (
           <>
             <h1>まとめ</h1>
-            <p className="lead">
-              10年後の資産は、今のペースで {manYen(calc.projected)} の見込みです。
-              目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。
-              この差をどう埋めるかは、あなたが決めることです。
-            </p>
-            <section className="card">
-              <h2>時間軸</h2>
-              {calc.timeline.map((t) => (
-                <div key={t.years} className="row">
-                  {t.years}年後　資産 {manYen(t.assets)}
-                  {t.milestone?.incomeYen ? `／年収の目標 ${manYen(t.milestone.incomeYen)}` : ""}
-                </div>
-              ))}
-            </section>
+            {!hasNumbers ? emptyGuide : (
+              <>
+                <p className="lead">
+                  {hasProjection
+                    ? <>10年後の資産は、今のペースで <strong>{manYen(calc.projected)}</strong> の見込みです。</>
+                    : <>年収 {manYen(profile.current_income_yen)} から始めます。資産や積立を入れると、10年後の見込みが出ます。</>}
+                  {calc.assetGap != null && calc.input.targetAssetsYen != null
+                    ? <> 目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。この差をどう埋めるかは、あなたが決めることです。</>
+                    : hasProjection
+                      ? <> 目標を「これから」で置くと、差が見えるようになります。</>
+                      : null}
+                </p>
+                {assump.wants && assump.wants.length > 0 && (
+                  <div className="chips">
+                    {assump.wants.map((w) => <span key={w} className="chip static">{w}</span>)}
+                  </div>
+                )}
+                {hasProjection && (
+                  <section className="card">
+                    <h2>時間軸</h2>
+                    {calc.timeline.map((t) => (
+                      <div key={t.years} className="row">
+                        {t.years}年後　資産 {manYen(t.assets)}
+                        {t.milestone?.incomeYen ? `／年収の目標 ${manYen(t.milestone.incomeYen)}` : ""}
+                      </div>
+                    ))}
+                  </section>
+                )}
+              </>
+            )}
             {Object.values(decisions).some(Boolean) && (
               <section className="card">
                 <h2>決めたこと</h2>
@@ -289,29 +359,31 @@ export default function App() {
                 {decisions.goal && <div className="row">目標の置き方: {decisions.goal}</div>}
               </section>
             )}
-            <section className="card">
-              <h2>AIに壁打ちする</h2>
-              <p className="lead">
-                数字（年収・資産・差）と、あなたが書いた言葉をGoogle Gemini APIに送ります。
-                金額の提案はしません。決めるのはあなたです。
-              </p>
-              <div className="chips">
-                <span className="chip static">年収 {manYen(calc.input.currentIncomeYen)}</span>
-                <span className="chip static">資産の差 {manYen(calc.assetGap)}</span>
-                {Object.keys(coachWords).map((k) => <span key={k} className="chip static">{k}</span>)}
-              </div>
-              <button className="primary" disabled={coachBusy} onClick={runCoach}>
-                {coachBusy ? "考えています…" : "壁打ちする"}
-              </button>
-              {coachResult && (
-                <div className="draft">
-                  <p>{coachResult.mirror}</p>
-                  <ul>{coachResult.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>
-                  <p><strong>{coachResult.next_step_words}</strong></p>
-                  {coachResult.caution && <p className="note">{coachResult.caution}</p>}
+            {hasNumbers && (
+              <section className="card">
+                <h2>AIに壁打ちする</h2>
+                <p className="lead">
+                  数字と、あなたが書いた言葉をGoogle Gemini APIに送ります。
+                  金額の提案はしません。決めるのはあなたです。
+                </p>
+                <div className="chips">
+                  {profile.current_income_yen != null && <span className="chip static">年収 {manYen(profile.current_income_yen)}</span>}
+                  {calc.assetGap != null && <span className="chip static">資産の差 {manYen(calc.assetGap)}</span>}
+                  {Object.keys(coachWords).map((k) => <span key={k} className="chip static">{k}</span>)}
                 </div>
-              )}
-            </section>
+                <button className="primary" disabled={coachBusy} onClick={runCoach}>
+                  {coachBusy ? "考えています…" : "壁打ちする"}
+                </button>
+                {coachResult && (
+                  <div className="draft">
+                    <p>{coachResult.mirror}</p>
+                    <ul>{coachResult.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>
+                    <p><strong>{coachResult.next_step_words}</strong></p>
+                    {coachResult.caution && <p className="note">{coachResult.caution}</p>}
+                  </div>
+                )}
+              </section>
+            )}
           </>
         ) : tab === "future" ? (
           <>
@@ -325,7 +397,7 @@ export default function App() {
               onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, origin: e.target.value } })} />
             {numField("10年後の年収目標（円）", assump.targetIncomeYen,
               (v) => saveAssump({ ...assump, targetIncomeYen: v ?? undefined }))}
-            {numField("10年後の資産目標（円）", assump.targetAssetsYen ?? 100_000_000,
+            {numField("10年後の資産目標（円）", assump.targetAssetsYen,
               (v) => saveAssump({ ...assump, targetAssetsYen: v ?? undefined }))}
             <section className="card">
               <h2>途中の目安</h2>
@@ -355,6 +427,7 @@ export default function App() {
             {numField("毎月の積立（円）", profile.monthly_saving_yen,
               (v) => setProfile({ ...profile, monthly_saving_yen: v }))}
             <button className="primary" disabled={busy} onClick={() => saveProfile()}>保存する</button>
+            <button className="ghost" onClick={() => setShowOnboarding(true)}>入口の質問をもう一度</button>
 
             <DocImport onApprove={approveDraft} busy={busy} />
 
@@ -401,6 +474,7 @@ export default function App() {
         ) : tab === "actions" ? (
           <>
             <h1>やること</h1>
+            {!hasNumbers && emptyGuide}
             <p className="lead">
               差は事実として置きます。どう埋めるかは、あなたの言葉で決めてください。
               書いたことは「まとめ」と壁打ちに出ます。
@@ -421,31 +495,43 @@ export default function App() {
         ) : (
           <>
             <h1>お金の内訳</h1>
-            <section className="card">
-              <h2>計算の流れ</h2>
-              <div className="row">今の資産 {manYen(calc.input.currentAssetsYen)}</div>
-              <div className="row">毎月の積立 {manYen(calc.input.monthlySavingYen)}</div>
-              <div className="row">想定利回り 年{Math.round(calc.input.annualReturnRate * 100)}%</div>
-              <div className="row">10年後の見込み {manYen(calc.projected)}</div>
-              <div className="row">目標 {manYen(calc.input.targetAssetsYen)} との差 {manYen(calc.assetGap)}</div>
-              <div className="row">
-                差を積立だけで埋めるなら月 {manYen(calc.requiredMonthly)} が必要、という計算です。
-                やるかどうかは、あなたが決めることです。
-              </div>
-            </section>
-            {numField("想定利回り（%）", Math.round((assump.annualReturnRate ?? 0.05) * 100),
-              (v) => saveAssump({ ...assump, annualReturnRate: v != null ? v / 100 : undefined }))}
-            {numField("年金見込み（月額・円、未入力でも可）", assump.pensionMonthlyYen,
-              (v) => saveAssump({ ...assump, pensionMonthlyYen: v ?? undefined }))}
+            {!hasProjection ? emptyGuide : (
+              <>
+                <section className="card">
+                  <h2>計算の流れ</h2>
+                  <div className="row">今の資産 {profile.current_assets_yen != null ? manYen(profile.current_assets_yen) : "未入力"}</div>
+                  <div className="row">毎月の積立 {profile.monthly_saving_yen != null ? manYen(profile.monthly_saving_yen) : "未入力"}</div>
+                  <div className="row">想定利回り 年{Math.round(calc.input.annualReturnRate * 100)}%</div>
+                  <div className="row">10年後の見込み {manYen(calc.projected)}</div>
+                  {calc.assetGap != null && calc.input.targetAssetsYen != null ? (
+                    <>
+                      <div className="row">目標 {manYen(calc.input.targetAssetsYen)} との差 {manYen(calc.assetGap)}</div>
+                      <div className="row">
+                        差を積立だけで埋めるなら月 {manYen(calc.requiredMonthly)} が必要、という計算です。
+                        やるかどうかは、あなたが決めることです。
+                      </div>
+                    </>
+                  ) : (
+                    <div className="row">目標はまだ置かれていません。「これから」で置くと、差が見えます。</div>
+                  )}
+                </section>
+                {numField("想定利回り（%）", Math.round((assump.annualReturnRate ?? 0.05) * 100),
+                  (v) => saveAssump({ ...assump, annualReturnRate: v != null ? v / 100 : undefined }))}
+                {numField("年金見込み（月額・円、未入力でも可）", assump.pensionMonthlyYen,
+                  (v) => saveAssump({ ...assump, pensionMonthlyYen: v ?? undefined }))}
+              </>
+            )}
           </>
         )}
         {msg && <div className={`msg${msg.error ? " error" : ""}`}>{msg.text}</div>}
       </main>
-      {session && (
+      {session && !showOnboarding && (
         <nav className="tabs">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}>
-              {t.label}
+              <TabIcon id={t.id} />
+              <span className="tab-label">{t.label}</span>
+              <span className="tab-hint">{t.hint}</span>
             </button>
           ))}
         </nav>

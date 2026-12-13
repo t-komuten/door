@@ -39,3 +39,33 @@ nav.tabs{position:sticky;bottom:0}
 
 header .brand { display: flex; align-items: center; gap: 10px; color: #fff; }
 .hero-logo { color: #13294b; margin: 18px 0 6px; }
+
+/* プロトタイプ寄せ: リッチなネイビー、カードの影、アイコン付きタブ、入口フロー */
+body { background: linear-gradient(180deg, #dfe8f5, #eef2f8 240px); }
+.shell { box-shadow: 0 0 40px rgba(19,41,75,.14); }
+header { background: linear-gradient(135deg, #0d1f3c, #1e3a66); padding: 18px 20px; }
+h1 { font-size: 24px; letter-spacing: .01em; }
+.card { border-radius: 18px; box-shadow: 0 6px 18px rgba(19,41,75,.07); border-color: #e1e9f4; }
+.card.guide { text-align: left; }
+button.primary { background: linear-gradient(135deg, #13294b, #24508f); border-radius: 14px; box-shadow: 0 8px 18px rgba(19,41,75,.22); }
+nav.tabs { padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 18px rgba(19,41,75,.08); }
+nav.tabs button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 2px 5px; border-radius: 14px; }
+nav.tabs button[aria-pressed="true"] { background: #e7eef9; }
+.tab-label { font-size: 12px; line-height: 1.2; }
+.tab-hint { font-size: 10px; line-height: 1.2; color: #8a99b3; font-weight: 400; }
+nav.tabs button[aria-pressed="true"] .tab-hint { color: #5a76a3; }
+.onboarding { padding-top: 6px; }
+.onboarding h1 { font-size: 26px; margin-top: 18px; }
+.progress { height: 6px; border-radius: 999px; background: #dbe5f2; overflow: hidden; }
+.progress > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #24508f, #4a7fc4); transition: width .3s ease; }
+.choice-list { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+button.choice { text-align: left; padding: 16px; border: 1.5px solid #c9d6ea; border-radius: 16px; background: #fff; font-size: 16px; color: #16233c; box-shadow: 0 3px 10px rgba(19,41,75,.05); }
+button.choice[aria-pressed="true"] { border-color: #13294b; background: #e7eef9; font-weight: 700; }
+button.choice.muted { color: #5a6a84; border-style: dashed; box-shadow: none; }
+.age-row { display: flex; align-items: center; justify-content: center; gap: 22px; margin: 26px 0 10px; }
+.age-value { font-size: 52px; font-weight: 800; color: #13294b; min-width: 130px; text-align: center; }
+.age-value span { font-size: 20px; font-weight: 600; margin-left: 4px; }
+button.stepper { width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid #c9d6ea; background: #fff; font-size: 22px; color: #13294b; }
+input[type="range"] { padding: 0; border: 0; accent-color: #24508f; }
+button.back { margin-top: 22px; border: 0; background: transparent; color: #5a6a84; font-size: 14px; padding: 6px 0; }
+.chip { cursor: pointer; }
