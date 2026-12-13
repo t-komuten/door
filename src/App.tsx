@@ -266,6 +266,14 @@ export default function App() {
   const hasNumbers = profile.current_income_yen != null
     || profile.current_assets_yen != null || profile.monthly_saving_yen != null;
   const hasProjection = profile.current_assets_yen != null || profile.monthly_saving_yen != null;
+  // 「まとめ」の映し返し用。入力した事実だけを並べる（結論の数字は後ろに置く）。
+  const factRows: [string, string][] = [
+    ...(profile.age != null ? [["年齢", `${profile.age}歳`] as [string, string]] : []),
+    ...(profile.current_job_title ? [["今の仕事・役割", profile.current_job_title] as [string, string]] : []),
+    ...(profile.current_income_yen != null ? [["年収", manYen(profile.current_income_yen)] as [string, string]] : []),
+    ...(profile.current_assets_yen != null ? [["今の資産", manYen(profile.current_assets_yen)] as [string, string]] : []),
+    ...(profile.monthly_saving_yen != null ? [["毎月の積立", manYen(profile.monthly_saving_yen)] as [string, string]] : []),
+  ];
 
   async function finishOnboarding(next: Profile, wants: string[]) {
     setProfile(next);
@@ -322,21 +330,42 @@ export default function App() {
             <h1>まとめ</h1>
             {!hasNumbers ? emptyGuide : (
               <>
-                <p className="lead">
-                  {hasProjection
-                    ? <>10年後の資産は、今のペースで <strong>{manYen(calc.projected)}</strong> の見込みです。</>
-                    : <>年収 {manYen(profile.current_income_yen)} から始めます。資産や積立を入れると、10年後の見込みが出ます。</>}
-                  {calc.assetGap != null && calc.input.targetAssetsYen != null
-                    ? <> 目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。この差をどう埋めるかは、あなたが決めることです。</>
-                    : hasProjection
-                      ? <> 目標を「これから」で置くと、差が見えるようになります。</>
-                      : null}
-                </p>
+                {/* いきなり資産の結論を出さない。大事にしたいことと、入力した事実の映し返しから入る。 */}
                 {assump.wants && assump.wants.length > 0 && (
-                  <div className="chips">
-                    {assump.wants.map((w) => <span key={w} className="chip static">{w}</span>)}
-                  </div>
+                  <section className="card">
+                    <h2>大事にしたいこと</h2>
+                    <div className="chips">
+                      {assump.wants.map((w) => <span key={w} className="chip static">{w}</span>)}
+                    </div>
+                  </section>
                 )}
+                {assump.scene && (
+                  <section className="card">
+                    <h2>10年後の場面</h2>
+                    <p className="lead">{assump.scene}</p>
+                  </section>
+                )}
+                {factRows.length > 0 && (
+                  <section className="card">
+                    <h2>いまの私</h2>
+                    {factRows.map(([label, value]) => (
+                      <div key={label} className="row">{label}　{value}</div>
+                    ))}
+                  </section>
+                )}
+                <section className="card">
+                  <h2>お金の見込み</h2>
+                  <p className="lead">
+                    {hasProjection
+                      ? <>今のペースだと、10年後の資産は <strong>{manYen(calc.projected)}</strong> の見込みです。</>
+                      : <>資産や積立を入れると、10年後の見込みが出ます。</>}
+                    {calc.assetGap != null && calc.input.targetAssetsYen != null
+                      ? <> 目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。この差をどう埋めるかは、あなたが決めることです。</>
+                      : hasProjection
+                        ? <> 目標を「これから」で置くと、差が見えるようになります。</>
+                        : null}
+                  </p>
+                </section>
                 {hasProjection && (
                   <section className="card">
                     <h2>時間軸</h2>
@@ -531,7 +560,6 @@ export default function App() {
             <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}>
               <TabIcon id={t.id} />
               <span className="tab-label">{t.label}</span>
-              <span className="tab-hint">{t.hint}</span>
             </button>
           ))}
         </nav>
