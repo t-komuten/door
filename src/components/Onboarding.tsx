@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import Logo from "./Logo";
-import { Scene } from "./ui";
 import { lifePlan } from "../lib/calc";
 import { manYen } from "../lib/format";
 import { WISH_LABELS, type Assumptions, type Profile, type WishDetail, type WishKey } from "../lib/types";
@@ -94,13 +93,16 @@ export interface OnboardingResult {
   patch: Partial<Assumptions>;
 }
 
-export default function Onboarding({ initial, initialAssump, onFinish }: {
+export default function Onboarding({ initial, initialAssump, onFinish, step, onStepChange }: {
   initial: Profile;
   initialAssump?: Assumptions;
   onFinish: (result: OnboardingResult) => void;
+  step: number;
+  onStepChange: (step: number) => void;
 }) {
-  // step 0=挨拶（14問の外）、1..13=質問、14=結果
-  const [step, setStep] = useState(0);
+  // step 0=挨拶（14問の外）、1..13=質問、14=結果。進捗はヘッダー（App）が表示する。
+  const setStep = (v: number | ((s: number) => number)) =>
+    onStepChange(typeof v === "function" ? v(step) : v);
   const [draft, setDraft] = useState<Profile>({ ...initial });
   const [age, setAge] = useState<number>(initial.age ?? 35);
   const [jobText, setJobText] = useState(initial.current_job_title ?? "");
@@ -215,31 +217,17 @@ export default function Onboarding({ initial, initialAssump, onFinish }: {
 
   return (
     <section className="onboarding">
-      <div className="progress-row">
-        <div className="progress" aria-hidden>
-          <div style={{ width: `${(Math.min(step, total) / total) * 100}%` }} />
-        </div>
-        <span className="progress-count">{step === 0 ? "" : `${step}/${total}`}</span>
-        {step > 0 && step < total && (
-          <button className="mini" onClick={() => setStep(total)}>結果を見る</button>
-        )}
-      </div>
-      {step === 0 && (
-        <>
-          <Scene variant="greeting" />
-          <div className="hero-logo"><Logo size={56} /></div>
-          <h1>こんにちは、D.O.O.R.です</h1>
-          <p className="lead">
-            人生の計画から、キャリアを設計する。
-            まずは今のことを、選ぶだけで教えてください。
-            分からないところは飛ばして大丈夫です。あとからいつでも直せます。
-          </p>
-          <button className="primary" onClick={next}>はじめる</button>
-          <button className="ghost" onClick={finish}>あとで入れる</button>
-        </>
-      )}
       {step === 1 && (
         <>
+          <section className="greeting-card">
+            <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+            <p className="greeting-text">
+              <strong>こんにちは、D.O.O.R.です。</strong>
+              一緒に、人生の設計図を描きましょう。人生の計画から、キャリアを設計する。
+              叶えたい暮らしを聞かせてもらって、そこから「必要な年収」と「10年後の姿」を逆算し、
+              一歩ずつ進む道筋を出します。全部で14問、選ぶだけ・スキップOKです。
+            </p>
+          </section>
           <h1>年齢は？</h1>
           <p className="lead">10年後の姿を考えるための目安にします。</p>
           <div className="age-row">
@@ -250,7 +238,7 @@ export default function Onboarding({ initial, initialAssump, onFinish }: {
           <input type="range" min={18} max={85} value={age}
             onChange={(e) => setAge(Number(e.target.value))} aria-label="年齢" />
           <button className="primary" onClick={() => pick({ age })}>これで進む</button>
-          <button className="ghost" onClick={() => pick({ age: null })}>飛ばす</button>
+          <button className="ghost" onClick={() => pick({ age: null })}>決めていない</button>
         </>
       )}
       {step === 2 && (
@@ -318,15 +306,22 @@ export default function Onboarding({ initial, initialAssump, onFinish }: {
       {step >= 8 && step <= 13 && wishStep(WISH_SPECS[step - 8])}
       {step === 14 && (
         <>
-          <Scene variant="result" />
-          <h1>結果</h1>
+          <section className="greeting-card">
+            <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+            <p className="greeting-text">
+              <strong>入力、おつかれさまでした。</strong>
+              あなたの答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。
+              一歩ずつ進めば、その先で扉が開きます。
+            </p>
+          </section>
           {plan.requiredIncomeYen != null ? (
             <section className="card hero-panel">
-              <p className="hero-label">必要な年収（概算）</p>
+              <p className="hero-label">◎ 必要な年収（概算）</p>
               <p className="hero-value">{manYen(plan.requiredIncomeYen)}</p>
               <p className="lead">
-                生涯に必要なお金 {manYen(plan.lifetimeYen)} から逆算しています。
-                内訳は「お金の内訳」でいつでも直せます。
+                生涯に必要なお金 {plan.lifetimeYen >= 1e8
+                  ? `${(Math.round((plan.lifetimeYen / 1e8) * 100) / 100).toLocaleString("ja-JP")}億円`
+                  : manYen(plan.lifetimeYen)} から逆算
               </p>
             </section>
           ) : (
@@ -350,7 +345,7 @@ export default function Onboarding({ initial, initialAssump, onFinish }: {
           <button className="ghost" onClick={() => setStep(1)}>入力に戻る</button>
         </>
       )}
-      {step > 0 && <button className="back" onClick={back}>← 戻る</button>}
+      {step > 1 && <button className="back" onClick={back}>← 戻る</button>}
     </section>
   );
 }
