@@ -8,7 +8,7 @@ import { assetSeries, lifePlan, projectAssets, requiredMonthlySaving } from "./l
 import { unknownAmounts } from "./lib/coachCheck";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
-import { AssetChart4, ColumnChart, CompareBars, CountUp, Fold, GapChart, Legend, Scene, StackedBar } from "./components/ui";
+import { AssetChart4, ColumnChart, CompareBars, CountUp, Fold, GapChart, Legend, StackedBar } from "./components/ui";
 import { manYen, numOrNull } from "./lib/format";
 import { supabase } from "./lib/supabase";
 import {
@@ -23,14 +23,18 @@ const EMPTY_PROFILE: Profile = {
   current_assets_yen: null, monthly_saving_yen: null,
 };
 const YEARS = [1, 3, 5, 10];
+// 生涯額はプロトタイプどおり億表記（例: 5.63億円）
+const okuYen = (v: number) => v >= 1e8
+  ? `${(Math.round((v / 1e8) * 100) / 100).toLocaleString("ja-JP")}億円`
+  : manYen(v);
 
 // Lucide系の線アイコン（依存を増やさずインラインSVGで）
 function TabIcon({ id }: { id: TabId }) {
   const paths: Record<TabId, ReactNode> = {
-    summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></>),
-    future: (<><circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2 5-5 2 2-5z" /></>),
-    me: (<><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6" /></>),
-    actions: (<><path d="m4 12.5 4.5 4.5L20 5.5" /><path d="M4 19h16" /></>),
+    summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="m9 14 2 2 4-4" /></>),
+    future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
+    me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
+    actions: (<><path d="m3 6 1.5 1.5L7 5" /><path d="M11 6h10" /><path d="m3 12 1.5 1.5L7 11" /><path d="M11 12h10" /><path d="m3 18 1.5 1.5L7 17" /><path d="M11 18h10" /></>),
     money: (<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>),
   };
   return (
@@ -100,6 +104,7 @@ export default function App() {
   const [coachBusy, setCoachBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [onbStep, setOnbStep] = useState(0);
   const [savedProfile, setSavedProfile] = useState<Profile>(EMPTY_PROFILE);
 
   useEffect(() => {
@@ -383,10 +388,10 @@ export default function App() {
   const requiredIncome = assump.targetIncomeYen ?? plan.requiredIncomeYen;
   const emptyGuide = (
     <section className="card guide">
-      <Scene variant="talk" />
+      <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
       <h2>まだ数字が入っていません</h2>
       <p className="lead">選ぶだけの入口から始めると、ここに結論が出ます。分からないところは飛ばせます。</p>
-      <button className="primary" onClick={() => setShowOnboarding(true)}>入口から始める</button>
+      <button className="primary" onClick={() => { setOnbStep(1); setShowOnboarding(true); }}>入口から始める</button>
       <button className="ghost" onClick={() => setTab("me")}>いまの私で入れる</button>
     </section>
   );
@@ -404,14 +409,32 @@ export default function App() {
   return (
     <div className="shell">
       <header>
-        <span className="brand"><Logo size={30} /><span className="name">{APP_NAME}</span></span>
-        {session && (
-          <span className="header-actions">
-            <span className="precision" title={`入力 ${precision.filled}/${precision.total}`}>
-              精度：{precision.label}
-            </span>
-            <button onClick={() => supabase?.auth.signOut()}>ログアウト</button>
+        <div className="header-row">
+          <span className="brand">
+            <span className="brand-tile"><Logo size={22} /></span>
+            <span className="name">{APP_NAME}</span>
           </span>
+          <span className="header-progress" aria-hidden>
+            <span style={{ width: `${session && showOnboarding ? (onbStep / 14) * 100 : 100}%` }} />
+          </span>
+          <span className="header-tab">
+            {session && showOnboarding
+              ? (onbStep >= 14 ? "まとめ" : `${onbStep} / 14`)
+              : session ? TABS.find((t) => t.id === tab)?.label : ""}
+          </span>
+        </div>
+        {session && (
+          <div className="header-sub">
+            {showOnboarding
+              ? (onbStep > 0 && onbStep < 14
+                ? <button className="header-link" onClick={() => setOnbStep(14)}>結果を見る</button>
+                : <span />)
+              : <button className="header-link" onClick={() => { setOnbStep(1); setShowOnboarding(true); }}>入力に戻る</button>}
+            <span className="header-precision">
+              精度 {precision.label}
+              <button className="header-logout" onClick={() => supabase?.auth.signOut()}>ログアウト</button>
+            </span>
+          </div>
         )}
       </header>
       <main>
@@ -430,71 +453,37 @@ export default function App() {
             </button>
           </>
         ) : showOnboarding ? (
-          <Onboarding initial={profile} initialAssump={assump} onFinish={finishOnboarding} />
+          <Onboarding initial={profile} initialAssump={assump} onFinish={finishOnboarding} step={onbStep} onStepChange={setOnbStep} />
         ) : tab === "summary" ? (
           <>
-            <h1>まとめ</h1>
-            <Legend />
             {!hasNumbers ? emptyGuide : (
               <>
-                <section className="card first-step">
-                  <h2>最初の一手{assump.decideFirst ? " — あなたが決めた今月やること" : ""}</h2>
-                  <p className="headline">
-                    {assump.decideFirst
-                      || (profile.current_income_yen == null
-                        ? "今の年収を選ぶこと。ここが入ると、差も逆算も全部動き出します。"
-                        : "今月やることを、自分の言葉で1つ決めること。")}
+                <section className="greeting-card">
+                  <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+                  <p className="greeting-text">
+                    <strong>おつかれさま、まとめができました。</strong>
+                    あなたの暮らしから逆算した、必要な年収と今との差、最初の一手をまとめました。
+                    もっと詳しく見たくなったら、下のタブからどうぞ。
                   </p>
-                  <button className="ghost" onClick={() => setTab("actions")}>
-                    {assump.decideFirst ? "「やること」で見直す・変える" : "「やること」で決める"}
-                  </button>
                 </section>
-              <>
-                {/* いきなり資産の結論を出さない。大事にしたいことと、入力した事実の映し返しから入る。 */}
-                <Scene variant="greeting" />
-                {assump.wants && assump.wants.length > 0 && (
-                  <section className="card">
-                    <h2>大事にしたいこと</h2>
-                    <div className="chips">
-                      {assump.wants.map((w) => <span key={w} className="chip static">{w}</span>)}
-                    </div>
-                  </section>
-                )}
-                {assump.scene && (
-                  <section className="card">
-                    <h2>10年後の場面</h2>
-                    <p className="lead">{assump.scene}</p>
-                  </section>
-                )}
-                {factRows.length > 0 && (
-                  <section className="card">
-                    <h2>いまの私</h2>
-                    {factRows.map(([label, value]) => (
-                      <div key={label} className="row">{label}　{value}</div>
-                    ))}
-                  </section>
-                )}
                 {requiredIncome != null && (
                   <section className="card hero-panel">
-                    <p className="hero-label">必要な年収（概算）</p>
+                    <p className="hero-label">◎ 必要な年収（概算）</p>
                     <p className="hero-value">
                       <CountUp value={requiredIncome} format={manYen} />
                     </p>
                     <p className="lead">
                       {plan.lifetimeYen > 0
-                        ? <>生涯に必要なお金 {manYen(plan.lifetimeYen)} から逆算しています。</>
-                        : <>置いた目標から逆算しています。</>}
-                      {profile.current_income_yen != null && (
-                        <> いまの年収との差は {manYen(Math.max(0, requiredIncome - profile.current_income_yen))} です。</>
-                      )}
+                        ? <>生涯に必要なお金 {okuYen(plan.lifetimeYen)} から逆算</>
+                        : <>置いた目標から逆算</>}
                     </p>
-                    <button className="ghost" onClick={() => setTab("money")}>
+                    <button className="hero-button" onClick={() => setTab("money")}>
                       なぜこの金額？お金の内訳を見る →
                     </button>
                   </section>
                 )}
                 <section className="card">
-                  <h2>お金の見込み</h2>
+                  <h2>年収の差・10年後の資産の差</h2>
                   <p className="lead">
                     {hasProjection
                       ? <>今のペースだと、10年後の資産は <strong>{manYen(calc.projected)}</strong> の見込みです。</>
@@ -519,9 +508,21 @@ export default function App() {
                       projectedLabel="今の年収" targetLabel="必要な年収" />
                   )}
                 </section>
-              </>
+                <section className="card first-step">
+                  <h2>最初の一手{assump.decideFirst ? " — あなたが決めた今月やること" : ""}</h2>
+                  <p className="headline">
+                    {assump.decideFirst
+                      || (profile.current_income_yen == null
+                        ? "今の年収を選ぶこと。ここが入ると、差も逆算も全部動き出します。"
+                        : "今月やることを、自分の言葉で1つ決めること。")}
+                  </p>
+                  <button className="ghost" onClick={() => setTab("actions")}>
+                    {assump.decideFirst ? "「やること」で見直す・変える" : "「やること」で決める"}
+                  </button>
+                </section>
               </>
             )}
+            <Legend />
             <Fold title="4つの方向" role="view"
               supplement="差をどう埋めるか、4つの方向で考えます。書くのは「やること」です。">
               {([
@@ -573,7 +574,7 @@ export default function App() {
           </>
         ) : tab === "future" ? (
           <>
-            <h1>これから</h1>
+            <div className="tab-heading"><h1>これから</h1></div>
             <Legend />
             <p className="lead">10年後を言葉で描いて、数字の目標を置きます。書いた言葉は「まとめ」と壁打ちに出ます。</p>
             <section className="card">
@@ -760,7 +761,7 @@ export default function App() {
           </>
         ) : tab === "me" ? (
           <>
-            <h1>いまの私</h1>
+            <div className="tab-heading"><h1>いまの私</h1></div>
             <Legend />
             <section className="card">
               <h2>登録の状況 {[
@@ -832,7 +833,7 @@ export default function App() {
               <button className="primary" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
                 {profileDirty ? "保存する" : "保存済み"}
               </button>
-              <button className="ghost" onClick={() => setShowOnboarding(true)}>入口の質問をもう一度</button>
+              <button className="ghost" onClick={() => { setOnbStep(1); setShowOnboarding(true); }}>入口の質問をもう一度</button>
             </Fold>
             <Fold title="書類から入れる" role="edit"
               supplement="選ぶ → 読み取る → 確認。承認するまで何も入りません。">
@@ -890,7 +891,7 @@ export default function App() {
           </>
         ) : tab === "actions" ? (
           <>
-            <h1>やること</h1>
+            <div className="tab-heading"><h1>やること</h1></div>
             <Legend />
             {!hasNumbers && emptyGuide}
             {hasNumbers && (
@@ -962,7 +963,7 @@ export default function App() {
           </>
         ) : (
           <>
-            <h1>お金の内訳</h1>
+            <div className="tab-heading"><h1>お金の内訳</h1></div>
             <Legend />
             {!hasProjection && plan.lifetimeYen === 0 ? emptyGuide : (
               <>
@@ -1070,12 +1071,7 @@ export default function App() {
         {msg && <div className={`msg${msg.error ? " error" : ""}`}>{msg.text}</div>}
       </main>
       {session && !showOnboarding && profileDirty && (
-        <div className="save-bar">
-          <span>未保存の変更があります</span>
-          <button className="primary save-btn" disabled={busy} onClick={() => saveProfile()}>
-            保存する
-          </button>
-        </div>
+        <div className="unsaved">未保存の変更があります</div>
       )}
       {session && !showOnboarding && (
         <nav className="tabs">
@@ -1085,6 +1081,14 @@ export default function App() {
               <span className="tab-label">{t.label}</span>
             </button>
           ))}
+          <button className="tab-save" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M5 3h11l5 5v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+              <path d="M8 3v5h8V3M8 21v-7h8v7" />
+            </svg>
+            <span>保存</span>
+          </button>
         </nav>
       )}
     </div>

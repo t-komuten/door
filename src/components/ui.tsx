@@ -41,7 +41,7 @@ export function Legend() {
 // 目盛りはほぼ消し、ラベル・凡例・キャプションで読ませる。
 // ただし差額のオレンジ強調はしない（2026-12-13決定。強調は結論見出しだけ）。
 // 差の部分は斜線・破線で色分けし、「あと○○」も通常の文字色で置く。
-const RAMP = ["#8fa3e8", "#5b7bc7", "#34519e", "#1e2a5a", "#1e2a5a"];
+const RAMP = ["#8fa3e8", "#5b7bc7", "#34519e", "#1e2a5a", "#e4572e"];
 
 // 縦棒（これから: 年収 現在/1/3/5/10年後）。Y軸・棒上数値なし、横破線グリッドのみ。
 export function ColumnChart({ items, caption }: {
@@ -111,7 +111,7 @@ export function GapChart({ projected, target, projectedText, targetText, gapText
           <span className="gap-label strong">{targetLabel}</span>
         </div>
       </div>
-      {hasGap && <p className="gap-legend">■ 斜線の部分が、目標までの差です</p>}
+      {hasGap && <p className="gap-legend">■ オレンジの部分が、目標までの差です</p>}
     </div>
   );
 }
