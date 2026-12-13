@@ -254,7 +254,7 @@ export default function App() {
         : !session ? (
           <>
             <div className="hero-logo"><Logo size={82} /></div>
-            <h1>夢は、目標に置き換えれば叶います</h1>
+            <h1>人生の計画から、キャリアを設計する。</h1>
             <p className="lead">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p>
             <label htmlFor="email">メールアドレス</label>
             <input id="email" type="email" autoComplete="email" value={email}
