@@ -147,3 +147,25 @@ button.back { margin-top: 22px; border: 0; background: transparent; color: #5a6a
 }
 .age-row.small { margin: 8px 0 4px; }
 .age-row.small .age-value { font-size: 36px; min-width: 100px; }
+
+/* 移植漏れ一括寄せ: Scene・ヒーロー・精度・進捗・未保存バー */
+.scene { width: 100%; max-width: 420px; height: auto; display: block; margin: 6px auto 2px; }
+.hero-panel { border: 0; color: #fff; text-align: center; background: radial-gradient(circle at 85% 0%, rgba(255,255,255,.28), transparent 55%), linear-gradient(140deg, #35519e, #1e2a5a 55%, #121e42); box-shadow: 0 14px 30px rgba(18,30,66,.35); }
+.hero-label { color: rgba(255,255,255,.85); font-size: 14px; font-weight: 700; margin: 0; }
+.hero-value { font-size: 56px; font-weight: 800; color: #fff; line-height: 1.15; margin: 6px 0; letter-spacing: .01em; }
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.precision { font-size: 12px; font-weight: 700; color: #dbe7f7; border: 1px solid #46648f;
+  border-radius: 999px; padding: 5px 10px; white-space: nowrap; }
+.progress-row { display: flex; align-items: center; gap: 10px; }
+.progress-row .progress { flex: 1; }
+.progress-count { font-size: 13px; font-weight: 700; color: #5a6a84; min-width: 38px; text-align: right; }
+.save-bar { position: sticky; bottom: 76px; display: flex; align-items: center; gap: 12px;
+  margin: 0 16px; padding: 10px 14px; border-radius: 14px; background: #13294b; color: #fff;
+  box-shadow: 0 10px 24px rgba(19,41,75,.3); font-size: 14px; }
+.save-bar span { flex: 1; }
+button.primary.save-btn { width: auto; margin: 0; padding: 10px 18px; background: #fff; color: #13294b; box-shadow: none; }
+@media (max-width: 420px) { .hero-value { font-size: 44px; } }
+
+.hero-panel .lead { color: rgba(255,255,255,.85); }
+.hero-panel h2 { color: #fff; }
+.hero-panel button.ghost { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.5); }
