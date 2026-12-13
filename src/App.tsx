@@ -1,0 +1,455 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import DocImport from "./components/DocImport";
+import ExportDocs from "./components/ExportDocs";
+import { coach } from "./lib/api";
+import { projectAssets, requiredMonthlySaving } from "./lib/calc";
+import { unknownAmounts } from "./lib/coachCheck";
+import { APP_NAME, TABS, type TabId } from "./lib/config";
+import Logo from "./components/Logo";
+import { manYen, numOrNull } from "./lib/format";
+import { supabase } from "./lib/supabase";
+import {
+  SKILL_LABELS, type Assumptions, type Career, type CoachResult,
+  type ExtractDraft, type Profile, type SalaryYear, type UserSkill,
+} from "./lib/types";
+
+// 本番: メールリンク認証 + Supabase保存 + 書類AI読み取り + 書類出力 + AI壁打ち。
+// 数字はルール計算（calc.ts）、言葉だけAI。金額アップの提案はしない（2026-12-13決定）。
+const EMPTY_PROFILE: Profile = {
+  age: null, current_job_title: null, current_income_yen: null,
+  current_assets_yen: null, monthly_saving_yen: null,
+};
+const YEARS = [1, 3, 5, 10];
+
+export default function App() {
+  const [tab, setTab] = useState<TabId>("summary");
+  const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
+  const [email, setEmail] = useState("");
+  const [profile, setProfile] = useState<Profile>(EMPTY_PROFILE);
+  const [careers, setCareers] = useState<Career[]>([]);
+  const [skills, setSkills] = useState<UserSkill[]>([]);
+  const [salary, setSalary] = useState<SalaryYear[]>([]);
+  const [assump, setAssump] = useState<Assumptions>({});
+  const [planId, setPlanId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [coachResult, setCoachResult] = useState<CoachResult | null>(null);
+  const [coachBusy, setCoachBusy] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) { setReady(true); return; }
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true); });
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!supabase || !session) return;
+    const uid = session.user.id;
+    const [p, c, s, sal, pl] = await Promise.all([
+      supabase.from("profiles").select("*").eq("user_id", uid).maybeSingle(),
+      supabase.from("careers").select("*").eq("user_id", uid).order("sort_order"),
+      supabase.from("user_skills").select("*").eq("user_id", uid),
+      supabase.from("salary_history").select("*").eq("user_id", uid).order("year"),
+      supabase.from("plans").select("*").eq("user_id", uid)
+        .order("computed_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    if (p.data) setProfile({ ...EMPTY_PROFILE, ...p.data });
+    if (c.data) setCareers(c.data.map((x) => ({ ...x, achievements: x.achievements ?? [] })));
+    if (s.data) setSkills(s.data);
+    if (sal.data) setSalary(sal.data);
+    if (pl.data) { setPlanId(pl.data.id); setAssump(pl.data.assumptions ?? {}); }
+  }, [session]);
+  useEffect(() => { load(); }, [load]);
+
+  const say = (text: string, error = false) => setMsg({ text, error });
+
+  async function sendLink() {
+    if (!supabase || !email.trim()) return;
+    setBusy(true); setMsg(null);
+    const { error } = await supabase.auth.signInWithOtp({
+      email: email.trim(),
+      options: { emailRedirectTo: window.location.href.split("#")[0] },
+    });
+    setBusy(false);
+    say(error ? `送れませんでした: ${error.message}`
+      : "ログイン用のリンクをメールに送りました。リンクを開くと戻ってきます。", !!error);
+  }
+
+  async function saveProfile(next: Profile = profile) {
+    if (!supabase || !session) return;
+    setBusy(true);
+    const { error } = await supabase.from("profiles").upsert({
+      user_id: session.user.id, ...next, updated_at: new Date().toISOString(),
+    });
+    setBusy(false);
+    say(error ? `保存できませんでした: ${error.message}` : "保存しました。", !!error);
+  }
+
+  async function saveAssump(next: Assumptions) {
+    if (!supabase || !session) return;
+    setAssump(next);
+    const row = {
+      user_id: session.user.id, target_years: 10,
+      target_assets_yen: next.targetAssetsYen ?? null,
+      required_income_yen: next.targetIncomeYen ?? null,
+      assumptions: next, computed_at: new Date().toISOString(),
+    };
+    const q = planId
+      ? supabase.from("plans").update(row).eq("id", planId)
+      : supabase.from("plans").insert(row).select("id").single();
+    const { data, error } = await q;
+    if (!planId && data) setPlanId((data as { id: string }).id);
+    say(error ? `保存できませんでした: ${error.message}` : "保存しました。", !!error);
+  }
+
+  // AI下書きの承認 → 通常保存。承認するまで何も入らない。
+  async function approveDraft(draft: ExtractDraft) {
+    if (!supabase || !session) return;
+    const uid = session.user.id;
+    setBusy(true);
+    try {
+      if (draft.kind === "resume") {
+        const base = careers.length;
+        if (draft.careers?.length) {
+          const { error } = await supabase.from("careers").insert(
+            draft.careers.map((c, i) => ({
+              user_id: uid, company_name: c.company_name, title: c.title,
+              start_ym: c.start_ym, end_ym: c.end_ym, summary: c.summary,
+              achievements: c.achievements ?? [], sort_order: base + i,
+            })));
+          if (error) throw error;
+        }
+        if (draft.skills?.length) {
+          const { error } = await supabase.from("user_skills").insert(
+            draft.skills.map((s) => ({
+              user_id: uid, category_code: s.category_code, note: s.note, source: "ai_draft",
+            })));
+          if (error) throw error;
+        }
+        if (draft.current_job_title) {
+          const next = { ...profile, current_job_title: draft.current_job_title };
+          setProfile(next);
+          await supabase.from("profiles").upsert({
+            user_id: uid, ...next, updated_at: new Date().toISOString(),
+          });
+        }
+      } else {
+        const year = draft.kind === "withholding"
+          ? draft.year
+          : draft.period_ym ? Number(draft.period_ym.slice(0, 4)) : null;
+        if (year) {
+          const annual = draft.kind === "payslip";
+          const mul = annual ? 12 : 1;
+          const { error } = await supabase.from("salary_history").upsert({
+            user_id: uid, year,
+            gross_yen: draft.gross_yen != null ? draft.gross_yen * mul : null,
+            social_insurance_yen: draft.social_insurance_yen != null ? draft.social_insurance_yen * mul : null,
+            tax_yen: draft.tax_yen != null ? draft.tax_yen * mul : null,
+            take_home_yen: draft.take_home_yen != null ? draft.take_home_yen * mul : null,
+            source: annual ? "ai_payslip_estimate" : "ai_withholding",
+          }, { onConflict: "user_id,year" });
+          if (error) throw error;
+          if (annual && draft.annual_estimate) {
+            const next = { ...profile, current_income_yen: draft.annual_estimate.gross_yen };
+            setProfile(next);
+            await supabase.from("profiles").upsert({
+              user_id: uid, ...next, updated_at: new Date().toISOString(),
+            });
+          }
+        }
+      }
+      await load();
+      say("取り込みました。あとから直せます。");
+    } catch (e) {
+      say(`取り込めませんでした: ${e instanceof Error ? e.message : e}`, true);
+    } finally { setBusy(false); }
+  }
+
+  async function deleteRow(table: string, id?: string) {
+    if (!supabase || !id) return;
+    const { error } = await supabase.from(table).delete().eq("id", id);
+    if (error) say(`消せませんでした: ${error.message}`, true);
+    else { await load(); say("消しました。"); }
+  }
+
+  // ルール計算（数字はここでだけ作る）
+  const calc = useMemo(() => {
+    const input = {
+      currentIncomeYen: profile.current_income_yen ?? 0,
+      currentAssetsYen: profile.current_assets_yen ?? 0,
+      monthlySavingYen: profile.monthly_saving_yen ?? 0,
+      targetAssetsYen: assump.targetAssetsYen ?? 100_000_000,
+      years: 10,
+      annualReturnRate: assump.annualReturnRate ?? 0.05,
+    };
+    const projected = projectAssets(input);
+    return {
+      input, projected,
+      assetGap: Math.max(0, input.targetAssetsYen - projected),
+      requiredMonthly: requiredMonthlySaving(input),
+      incomeGap: Math.max(0, (assump.targetIncomeYen ?? 0) - input.currentIncomeYen),
+      timeline: YEARS.map((y) => ({
+        years: y,
+        assets: projectAssets({ ...input, years: y }),
+        milestone: assump.milestones?.[String(y)],
+      })),
+    };
+  }, [profile, assump]);
+
+  const decisions = assump.decisions ?? {};
+  const coachWords: Record<string, string> = {
+    ...(assump.scene ? { scene: assump.scene } : {}),
+    ...(assump.story?.origin ? { origin: assump.story.origin } : {}),
+    ...(decisions.earn ? { decision_earn: decisions.earn } : {}),
+    ...(decisions.use ? { decision_use: decisions.use } : {}),
+    ...(decisions.time ? { decision_time: decisions.time } : {}),
+    ...(decisions.goal ? { decision_goal: decisions.goal } : {}),
+  };
+  const coachNumbers: Record<string, number> = {
+    current_income_yen: calc.input.currentIncomeYen,
+    target_income_yen: assump.targetIncomeYen ?? 0,
+    income_gap_yen: calc.incomeGap,
+    current_assets_yen: calc.input.currentAssetsYen,
+    target_assets_yen: calc.input.targetAssetsYen,
+    projected_assets_10y_yen: calc.projected,
+    asset_gap_yen: calc.assetGap,
+    monthly_saving_yen: calc.input.monthlySavingYen,
+  };
+
+  async function runCoach() {
+    setCoachBusy(true); setMsg(null);
+    try {
+      const result = await coach(coachNumbers, coachWords);
+      const all = [result.mirror, ...result.questions, result.next_step_words].join("\n");
+      if (unknownAmounts(all, Object.values(coachNumbers)).length > 0)
+        say("AIの言葉に計算と違う金額が混ざっていたため、表示を止めました。もう一度試してください。", true);
+      else setCoachResult(result);
+    } catch (e) {
+      say(e instanceof Error ? e.message : "壁打ちで止まりました。", true);
+    } finally { setCoachBusy(false); }
+  }
+
+  const numField = (
+    label: string, value: number | null | undefined, onChange: (v: number | null) => void,
+  ) => (
+    <>
+      <label>{label}</label>
+      <input inputMode="numeric" defaultValue={value ?? ""} key={String(value ?? "")}
+        onBlur={(e) => onChange(numOrNull(e.target.value))} />
+    </>
+  );
+
+  return (
+    <div className="shell">
+      <header>
+        <span className="brand"><Logo size={30} /><span className="name">{APP_NAME}</span></span>
+        {session && <button onClick={() => supabase?.auth.signOut()}>ログアウト</button>}
+      </header>
+      <main>
+        {!ready ? <p className="lead">読み込んでいます…</p>
+        : !supabase ? <p className="lead">接続設定が入っていません。</p>
+        : !session ? (
+          <>
+            <div className="hero-logo"><Logo size={82} /></div>
+            <h1>夢は、目標に置き換えれば叶います</h1>
+            <p className="lead">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p>
+            <label htmlFor="email">メールアドレス</label>
+            <input id="email" type="email" autoComplete="email" value={email}
+              onChange={(e) => setEmail(e.target.value)} />
+            <button className="primary" disabled={busy || !email.trim()} onClick={sendLink}>
+              ログインリンクを送る
+            </button>
+          </>
+        ) : tab === "summary" ? (
+          <>
+            <h1>まとめ</h1>
+            <p className="lead">
+              10年後の資産は、今のペースで {manYen(calc.projected)} の見込みです。
+              目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。
+              この差をどう埋めるかは、あなたが決めることです。
+            </p>
+            <section className="card">
+              <h2>時間軸</h2>
+              {calc.timeline.map((t) => (
+                <div key={t.years} className="row">
+                  {t.years}年後　資産 {manYen(t.assets)}
+                  {t.milestone?.incomeYen ? `／年収の目標 ${manYen(t.milestone.incomeYen)}` : ""}
+                </div>
+              ))}
+            </section>
+            {Object.values(decisions).some(Boolean) && (
+              <section className="card">
+                <h2>決めたこと</h2>
+                {decisions.earn && <div className="row">稼ぎ方: {decisions.earn}</div>}
+                {decisions.use && <div className="row">使い方: {decisions.use}</div>}
+                {decisions.time && <div className="row">時間のかけ方: {decisions.time}</div>}
+                {decisions.goal && <div className="row">目標の置き方: {decisions.goal}</div>}
+              </section>
+            )}
+            <section className="card">
+              <h2>AIに壁打ちする</h2>
+              <p className="lead">
+                数字（年収・資産・差）と、あなたが書いた言葉をGoogle Gemini APIに送ります。
+                金額の提案はしません。決めるのはあなたです。
+              </p>
+              <div className="chips">
+                <span className="chip static">年収 {manYen(calc.input.currentIncomeYen)}</span>
+                <span className="chip static">資産の差 {manYen(calc.assetGap)}</span>
+                {Object.keys(coachWords).map((k) => <span key={k} className="chip static">{k}</span>)}
+              </div>
+              <button className="primary" disabled={coachBusy} onClick={runCoach}>
+                {coachBusy ? "考えています…" : "壁打ちする"}
+              </button>
+              {coachResult && (
+                <div className="draft">
+                  <p>{coachResult.mirror}</p>
+                  <ul>{coachResult.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>
+                  <p><strong>{coachResult.next_step_words}</strong></p>
+                  {coachResult.caution && <p className="note">{coachResult.caution}</p>}
+                </div>
+              )}
+            </section>
+          </>
+        ) : tab === "future" ? (
+          <>
+            <h1>これから</h1>
+            <p className="lead">10年後を言葉で描いて、数字の目標を置きます。書いた言葉は「まとめ」と壁打ちに出ます。</p>
+            <label>10年後の場面</label>
+            <textarea rows={3} defaultValue={assump.scene ?? ""} key={assump.scene ?? ""}
+              onBlur={(e) => saveAssump({ ...assump, scene: e.target.value })} />
+            <label>設計の原点（なぜやるのか）</label>
+            <textarea rows={3} defaultValue={assump.story?.origin ?? ""} key={assump.story?.origin ?? ""}
+              onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, origin: e.target.value } })} />
+            {numField("10年後の年収目標（円）", assump.targetIncomeYen,
+              (v) => saveAssump({ ...assump, targetIncomeYen: v ?? undefined }))}
+            {numField("10年後の資産目標（円）", assump.targetAssetsYen ?? 100_000_000,
+              (v) => saveAssump({ ...assump, targetAssetsYen: v ?? undefined }))}
+            <section className="card">
+              <h2>途中の目安</h2>
+              {YEARS.map((y) => (
+                <div key={y}>
+                  {numField(`${y}年後の年収目標（円）`, assump.milestones?.[String(y)]?.incomeYen,
+                    (v) => saveAssump({ ...assump, milestones: {
+                      ...assump.milestones,
+                      [String(y)]: { ...assump.milestones?.[String(y)], incomeYen: v ?? undefined },
+                    } }))}
+                </div>
+              ))}
+            </section>
+          </>
+        ) : tab === "me" ? (
+          <>
+            <h1>いまの私</h1>
+            <p className="lead">分かる範囲で大丈夫です。あとから直せます。</p>
+            {numField("年齢", profile.age, (v) => setProfile({ ...profile, age: v }))}
+            <label>今の仕事・役割</label>
+            <input value={profile.current_job_title ?? ""}
+              onChange={(e) => setProfile({ ...profile, current_job_title: e.target.value })} />
+            {numField("年収（円）", profile.current_income_yen,
+              (v) => setProfile({ ...profile, current_income_yen: v }))}
+            {numField("今の資産（円）", profile.current_assets_yen,
+              (v) => setProfile({ ...profile, current_assets_yen: v }))}
+            {numField("毎月の積立（円）", profile.monthly_saving_yen,
+              (v) => setProfile({ ...profile, monthly_saving_yen: v }))}
+            <button className="primary" disabled={busy} onClick={() => saveProfile()}>保存する</button>
+
+            <DocImport onApprove={approveDraft} busy={busy} />
+
+            {careers.length > 0 && (
+              <section className="card">
+                <h2>経歴</h2>
+                {careers.map((c) => (
+                  <div key={c.id} className="row">
+                    <strong>{c.company_name ?? "（会社名なし）"}</strong>
+                    {c.title ? `　${c.title}` : ""}　{c.start_ym ?? ""}〜{c.end_ym ?? "現在"}
+                    <button className="mini" onClick={() => deleteRow("careers", c.id)}>消す</button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {skills.length > 0 && (
+              <section className="card">
+                <h2>スキル</h2>
+                {skills.map((s) => (
+                  <div key={s.id} className="row">
+                    {SKILL_LABELS[s.category_code] ?? s.category_code}
+                    {s.note ? `: ${s.note}` : ""}
+                    <button className="mini" onClick={() => deleteRow("user_skills", s.id)}>消す</button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {salary.length > 0 && (
+              <section className="card">
+                <h2>収入の推移</h2>
+                {salary.map((s) => (
+                  <div key={s.id} className="row">
+                    {s.year}年　額面 {manYen(s.gross_yen)}／手取り {manYen(s.take_home_yen)}
+                    {s.source === "ai_payslip_estimate" ? "（推定）" : ""}
+                    <button className="mini" onClick={() => deleteRow("salary_history", s.id)}>消す</button>
+                  </div>
+                ))}
+              </section>
+            )}
+            <ExportDocs careers={careers} skills={skills} salary={salary}
+              exportProfile={assump.exportProfile ?? {}}
+              onSaveProfile={(p) => saveAssump({ ...assump, exportProfile: p })} />
+          </>
+        ) : tab === "actions" ? (
+          <>
+            <h1>やること</h1>
+            <p className="lead">
+              差は事実として置きます。どう埋めるかは、あなたの言葉で決めてください。
+              書いたことは「まとめ」と壁打ちに出ます。
+            </p>
+            {([
+              ["earn", "稼ぎ方"], ["use", "使い方"],
+              ["time", "時間のかけ方"], ["goal", "目標の置き方"],
+            ] as const).map(([key, label]) => (
+              <div key={key}>
+                <label>{label}</label>
+                <textarea rows={2} defaultValue={decisions[key] ?? ""} key={decisions[key] ?? ""}
+                  onBlur={(e) => saveAssump({
+                    ...assump, decisions: { ...decisions, [key]: e.target.value },
+                  })} />
+              </div>
+            ))}
+          </>
+        ) : (
+          <>
+            <h1>お金の内訳</h1>
+            <section className="card">
+              <h2>計算の流れ</h2>
+              <div className="row">今の資産 {manYen(calc.input.currentAssetsYen)}</div>
+              <div className="row">毎月の積立 {manYen(calc.input.monthlySavingYen)}</div>
+              <div className="row">想定利回り 年{Math.round(calc.input.annualReturnRate * 100)}%</div>
+              <div className="row">10年後の見込み {manYen(calc.projected)}</div>
+              <div className="row">目標 {manYen(calc.input.targetAssetsYen)} との差 {manYen(calc.assetGap)}</div>
+              <div className="row">
+                差を積立だけで埋めるなら月 {manYen(calc.requiredMonthly)} が必要、という計算です。
+                やるかどうかは、あなたが決めることです。
+              </div>
+            </section>
+            {numField("想定利回り（%）", Math.round((assump.annualReturnRate ?? 0.05) * 100),
+              (v) => saveAssump({ ...assump, annualReturnRate: v != null ? v / 100 : undefined }))}
+            {numField("年金見込み（月額・円、未入力でも可）", assump.pensionMonthlyYen,
+              (v) => saveAssump({ ...assump, pensionMonthlyYen: v ?? undefined }))}
+          </>
+        )}
+        {msg && <div className={`msg${msg.error ? " error" : ""}`}>{msg.text}</div>}
+      </main>
+      {session && (
+        <nav className="tabs">
+          {TABS.map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
