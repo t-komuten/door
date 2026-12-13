@@ -220,7 +220,7 @@ export default function Onboarding({ initial, initialAssump, onFinish, step, onS
       {step === 1 && (
         <>
           <section className="greeting-card">
-            <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+            <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
             <p className="greeting-text">
               <strong>こんにちは、D.O.O.R.です。</strong>
               一緒に、人生の設計図を描きましょう。人生の計画から、キャリアを設計する。
@@ -307,7 +307,7 @@ export default function Onboarding({ initial, initialAssump, onFinish, step, onS
       {step === 14 && (
         <>
           <section className="greeting-card">
-            <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+            <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
             <p className="greeting-text">
               <strong>入力、おつかれさまでした。</strong>
               あなたの答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。
