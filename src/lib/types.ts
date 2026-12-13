@@ -40,6 +40,8 @@ export const SKILL_LABELS: Record<string, string> = {
 };
 // plans.assumptions に持つ、テーブル化していない設定・言葉。
 export interface Assumptions {
+  onboarded?: boolean;
+  wants?: string[];
   targetAssetsYen?: number;
   targetIncomeYen?: number;
   annualReturnRate?: number;
