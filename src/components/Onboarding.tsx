@@ -107,7 +107,9 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
     onStepChange(typeof v === "function" ? v(step) : v);
   const [draft, setDraft] = useState<Profile>({ ...initial });
   const [age, setAge] = useState<number>(initial.age ?? 35);
+  const [ageSkipped, setAgeSkipped] = useState(false);
   const [jobText, setJobText] = useState(initial.current_job_title ?? "");
+  const [jobSkipped, setJobSkipped] = useState(false);
   const [living, setLiving] = useState<number | undefined>(initialAssump?.monthlyLivingYen);
   const [wishes, setWishes] = useState<Partial<Record<WishKey, WishDetail>>>(
     initialAssump?.wantDetails ?? {});
@@ -115,7 +117,21 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
 
   const next = () => setStep((s) => Math.min(s + 1, total));
   const back = () => setStep((s) => Math.max(s - 1, 1));
-  const pick = (patch: Partial<Profile>) => { setDraft((d) => ({ ...d, ...patch })); next(); };
+  // 選択肢は選ぶだけ。全質問共通の下部「次へ」で進む（プロトタイプの固定バー）。
+  const pick = (patch: Partial<Profile>) => setDraft((d) => ({ ...d, ...patch }));
+  const NEXT_LABELS = ["家族構成", "住む地域", "今の働き方", "今の年収", "今の資産",
+    "月の生活費", "家", "車", "旅行", "子どもの教育", "老後", "大きなやりたいこと", "結果"];
+  const advance = () => {
+    if (step === 1) pick({ age: ageSkipped ? null : age });
+    if (step >= 8 && step <= 13) {
+      const spec = WISH_SPECS[step - 8];
+      const choice = wishes[spec.key]?.choice;
+      if (["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない",
+        "子どもはいない", "対象なし", "特になし"].includes(choice ?? ""))
+        setWishes((w) => ({ ...w, [spec.key]: { ...w[spec.key], budgetYen: 0 } }));
+    }
+    next();
+  };
   const wants = WISH_SPECS
     .filter((sp) => {
       const c = wishes[sp.key]?.choice;
@@ -201,13 +217,6 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
         <input placeholder="「どれも違う」ときはここに一言" maxLength={200}
           defaultValue={spec.abroad ? "" : cur.note ?? ""} key={cur.note ?? ""}
           onBlur={(e) => { if (e.target.value) set({ note: e.target.value }); }} />
-        <button className="primary" onClick={() => {
-          if (["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない",
-            "子どもはいない", "対象なし", "特になし"].includes(cur.choice ?? ""))
-            set({ budgetYen: 0 });
-          next();
-        }}>次へ</button>
-        <button className="ghost" onClick={next}>飛ばす</button>
       </>
     );
   };
@@ -233,14 +242,16 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <h1>年齢は？</h1>
           <p className="lead">10年後の姿を考えるための目安にします。</p>
           <div className="age-row">
-            <button className="stepper" onClick={() => setAge((a) => Math.max(18, a - 1))} aria-label="1歳下げる">−</button>
+            <button className="stepper" onClick={() => { setAgeSkipped(false); setAge((a) => Math.max(18, a - 1)); }} aria-label="1歳下げる">−</button>
             <div className="age-value">{age}<span>歳</span></div>
-            <button className="stepper" onClick={() => setAge((a) => Math.min(85, a + 1))} aria-label="1歳上げる">＋</button>
+            <button className="stepper" onClick={() => { setAgeSkipped(false); setAge((a) => Math.min(85, a + 1)); }} aria-label="1歳上げる">＋</button>
           </div>
           <input type="range" min={18} max={85} value={age}
-            onChange={(e) => setAge(Number(e.target.value))} aria-label="年齢" />
-          <button className="primary" onClick={() => pick({ age })}>これで進む</button>
-          <button className="ghost" onClick={() => pick({ age: null })}>決めていない</button>
+            onChange={(e) => { setAgeSkipped(false); setAge(Number(e.target.value)); }} aria-label="年齢" />
+          <div className="choice-list">
+            <button className="choice muted" aria-pressed={ageSkipped}
+              onClick={() => setAgeSkipped(true)}>決めていない</button>
+          </div>
         </>
       )}
       {step === 2 && (
@@ -265,14 +276,16 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <div className="choice-list">
             {JOB_CHOICES.map((j) => (
               <button key={j} className="choice" aria-pressed={jobText === j}
-                onClick={() => setJobText(j)}>{j}</button>
+                onClick={() => { setJobSkipped(false); setJobText(j); }}>{j}</button>
             ))}
           </div>
           <label htmlFor="job-text">一言（任意）</label>
           <input id="job-text" value={jobText} placeholder="例：営業マネージャー"
-            onChange={(e) => setJobText(e.target.value)} />
-          <button className="primary" onClick={next}>次へ</button>
-          <button className="ghost" onClick={() => { setJobText(""); next(); }}>飛ばす</button>
+            onChange={(e) => { setJobSkipped(false); setJobText(e.target.value); }} />
+          <div className="choice-list">
+            <button className="choice muted" aria-pressed={jobSkipped}
+              onClick={() => { setJobSkipped(true); setJobText(""); }}>決めていない／飛ばす</button>
+          </div>
         </>
       )}
       {step === 5 && (
@@ -297,12 +310,13 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <p className="lead">旅行・教育・住宅のような大きな出費は別に数えるので、ここには入れません。</p>
           {(draft.family_type || draft.region) && (
             <button className="choice" style={{ width: "100%", marginBottom: 10 }}
-              onClick={() => { setLiving(standardMonthly(draft.family_type, draft.region)); next(); }}>
+              aria-pressed={living === standardMonthly(draft.family_type, draft.region)}
+              onClick={() => setLiving(standardMonthly(draft.family_type, draft.region))}>
               標準の目安でいく　月{manYen(standardMonthly(draft.family_type, draft.region))}
             </button>
           )}
           {choiceList(LIVING_CHOICES, living ?? null,
-            (v) => { setLiving(v ?? undefined); next(); })}
+            (v) => setLiving(v ?? undefined))}
         </>
       )}
       {step >= 8 && step <= 13 && wishStep(WISH_SPECS[step - 8])}
@@ -347,7 +361,14 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <button className="ghost" onClick={() => setStep(1)}>入力に戻る</button>
         </>
       )}
-      {step > 1 && <button className="back" onClick={back}>← 戻る</button>}
+      {step < 14 && (
+        <nav className="onboarding-nav" aria-label="入力の移動">
+          <button className="onboarding-back" onClick={back} disabled={step === 1}>← 戻る</button>
+          <button className="primary onboarding-next" onClick={advance}>
+            次へ（{NEXT_LABELS[step - 1]}）
+          </button>
+        </nav>
+      )}
     </section>
   );
 }

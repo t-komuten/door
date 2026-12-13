@@ -494,18 +494,23 @@ export default function App() {
                         ? <> 目標を「これから」で置くと、差が見えるようになります。</>
                         : null}
                   </p>
-                  {calc.assetGap != null && calc.input.targetAssetsYen != null && (
-                    <GapChart projected={calc.projected} target={calc.input.targetAssetsYen}
-                      projectedText={manYen(calc.projected)}
-                      targetText={manYen(calc.input.targetAssetsYen)}
-                      gapText={manYen(calc.assetGap)} />
-                  )}
                   {requiredIncome != null && profile.current_income_yen != null && (
-                    <GapChart projected={profile.current_income_yen} target={requiredIncome}
+                    <GapChart title="年収の差"
+                      projected={profile.current_income_yen} target={requiredIncome}
                       projectedText={manYen(profile.current_income_yen)}
                       targetText={manYen(requiredIncome)}
                       gapText={manYen(Math.max(0, requiredIncome - profile.current_income_yen))}
                       projectedLabel="今の年収" targetLabel="必要な年収" />
+                  )}
+                  {hasProjection && (
+                    <GapChart title="10年後の資産の差"
+                      projected={calc.projected} target={calc.input.targetAssetsYen}
+                      projectedText={manYen(calc.projected)}
+                      targetText={calc.input.targetAssetsYen != null
+                        ? manYen(calc.input.targetAssetsYen) : undefined}
+                      gapText={calc.assetGap != null ? manYen(calc.assetGap) : undefined}
+                      projectedLabel="今のペース" targetLabel="目標資産"
+                      onSetTarget={() => setTab("future")} />
                   )}
                 </section>
                 <section className="card first-step">

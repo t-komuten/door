@@ -71,20 +71,25 @@ export function ColumnChart({ items, caption }: {
 // ギャップ表示（まとめ: 年収の差／資産の差）。縦棒2本、高176px・棒幅64px・上端角丸12px。
 // 左=現状グレー、右=目標（下段紺＋上段は差の斜線）。軸・目盛り・グリッドなし。
 export function GapChart({ projected, target, projectedText, targetText, gapText,
-  projectedLabel = "今のペース", targetLabel = "目標" }: {
-  projected: number; target: number;
-  projectedText: string; targetText: string; gapText: string;
-  projectedLabel?: string; targetLabel?: string;
+  projectedLabel = "今のペース", targetLabel = "目標", title, onSetTarget }: {
+  projected: number; target: number | null;
+  projectedText: string; targetText?: string; gapText?: string;
+  projectedLabel?: string; targetLabel?: string; title?: string;
+  onSetTarget?: () => void;
 }) {
-  const max = Math.max(1, projected, target);
-  const reached = Math.min(projected, target);
-  const hasGap = target > projected;
+  const max = Math.max(1, projected, target ?? 0);
+  const reached = target == null ? 0 : Math.min(projected, target);
+  const hasGap = target != null && target > projected;
   return (
-    <div className="gap-chart" role="img"
-      aria-label={`${projectedLabel} ${projectedText}、${targetLabel} ${targetText}${hasGap ? `、差 ${gapText}` : "、届いています"}`}>
+    <div className="gap-chart" role={target == null ? "group" : "img"}
+      aria-label={`${projectedLabel} ${projectedText}、${targetLabel} ${target == null ? "まだ置かれていません" : targetText}${hasGap ? `、差 ${gapText}` : target == null ? "" : "、届いています"}`}>
+      {title && <h3 className="gap-title">{title}</h3>}
       <div className="gap-plot">
         <div className="gap-col">
-          <span className="gap-value">{projectedText}</span>
+          <span className="gap-above">
+            <span className="gap-amount gap-spacer" aria-hidden>　</span>
+            <span className="gap-value">{projectedText}</span>
+          </span>
           <span className="gap-track">
             <span className="gap-bar current"
               style={{ height: `${Math.max(2, (projected / max) * 100)}%` }} />
@@ -93,25 +98,34 @@ export function GapChart({ projected, target, projectedText, targetText, gapText
         </div>
         <div className="gap-col">
           <span className="gap-above">
-            {hasGap
-              ? <><span className="gap-amount">あと{gapText}</span><br /></>
-              : <><span className="gap-reached">届いています</span><br /></>}
-            <span className="gap-value strong">{targetText}</span>
+            {target == null
+              ? <span className="gap-amount">目標はまだ</span>
+              : hasGap
+                ? <span className="gap-amount">あと{gapText}</span>
+                : <span className="gap-reached">届いています</span>}
+            <span className="gap-value strong">{target == null ? "未設定" : targetText}</span>
           </span>
-          <span className="gap-track">
-            <span className="gap-stack" style={{ height: `${Math.max(2, (target / max) * 100)}%` }}>
-              {hasGap && (
-                <span className="gap-seg"
-                  style={{ height: `${((target - reached) / Math.max(1, target)) * 100}%` }} />
-              )}
-              <span className="gap-reached-seg"
-                style={{ height: `${(reached / Math.max(1, target)) * 100}%` }} />
-            </span>
+          <span className={`gap-track${target == null ? " unset" : ""}`}>
+            {target != null && (
+              <span className="gap-stack" style={{ height: `${Math.max(2, (target / max) * 100)}%` }}>
+                {hasGap && (
+                  <span className="gap-seg"
+                    style={{ height: `${((target - reached) / Math.max(1, target)) * 100}%` }} />
+                )}
+                <span className="gap-reached-seg"
+                  style={{ height: `${(reached / Math.max(1, target)) * 100}%` }} />
+              </span>
+            )}
           </span>
           <span className="gap-label strong">{targetLabel}</span>
         </div>
       </div>
       {hasGap && <p className="gap-legend">■ オレンジの部分が、目標までの差です</p>}
+      {target == null && onSetTarget && (
+        <button className="ghost gap-set-target" onClick={onSetTarget}>
+          「これから」で目標を置く
+        </button>
+      )}
     </div>
   );
 }
