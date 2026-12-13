@@ -1,65 +1,236 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Logo from "./Logo";
+import { Scene } from "./ui";
+import { lifePlan } from "../lib/calc";
 import { manYen } from "../lib/format";
-import type { Profile } from "../lib/types";
+import { WISH_LABELS, type Assumptions, type Profile, type WishDetail, type WishKey } from "../lib/types";
 
-// 入口フロー（プロトタイプ踏襲）: 挨拶 → 事実を1画面1質問 → 結論へ。
+// 入口14問（プロトタイプ踏襲）:
+// 年齢→家族構成→地域→働き方→年収→資産→月の生活費→家→車→旅行→教育→老後→大きなやりたいこと→結果
 // 本人は入力者ではなく承認者。選択肢中心、全てスキップ可、「どれも違う／決めていない」の受け皿つき。
+// 願い6項目は 選び方＋時期＋予算 を1画面で聞く。
 const INCOME_CHOICES: [string, number][] = [
-  ["300万円未満", 2_500_000], ["300〜500万円", 4_000_000], ["500〜700万円", 6_000_000],
-  ["700〜1,000万円", 8_500_000], ["1,000万円以上", 12_000_000],
+  ["〜400万円", 3_500_000], ["400〜600万円", 5_000_000], ["600〜800万円", 7_000_000],
+  ["800〜1,000万円", 9_000_000], ["1,000〜1,500万円", 12_000_000], ["1,500万円〜", 18_000_000],
 ];
 const ASSET_CHOICES: [string, number][] = [
-  ["ほぼなし", 0], ["〜100万円", 500_000], ["100〜500万円", 3_000_000],
-  ["500〜1,000万円", 7_500_000], ["1,000〜3,000万円", 20_000_000], ["3,000万円以上", 40_000_000],
+  ["〜100万円", 500_000], ["100〜500万円", 3_000_000], ["500〜1,000万円", 7_500_000],
+  ["1,000〜3,000万円", 20_000_000], ["3,000〜5,000万円", 40_000_000],
+  ["5,000万円〜1億円", 75_000_000], ["1億円〜", 120_000_000],
 ];
-const SAVING_CHOICES: [string, number][] = [
-  ["今はしていない", 0], ["月〜3万円", 20_000], ["月3〜10万円", 50_000],
-  ["月10〜20万円", 150_000], ["月20万円以上", 250_000],
+const LIVING_CHOICES: [string, number][] = [
+  ["〜25万円", 220_000], ["25〜35万円", 300_000], ["35〜50万円", 420_000],
+  ["50〜70万円", 600_000], ["70〜100万円", 850_000], ["100万円〜", 1_100_000],
 ];
-const JOB_CHOICES = ["会社員", "経営・役員", "フリーランス", "公務員", "その他"];
-const WANT_CHOICES = ["家", "旅行", "子どもの教育", "車", "老後の暮らし", "まだ決めていない"];
+// 標準の目安（家族構成・地域から）
+function standardMonthly(family: string | null, region: string | null): number {
+  let base = 280_000;
+  if (family === "単身") base = 180_000;
+  else if (family === "夫婦のみ") base = 260_000;
+  else if (family === "夫婦＋子1人") base = 340_000;
+  else if (family === "夫婦＋子2人") base = 400_000;
+  else if (family === "夫婦＋子3人以上") base = 460_000;
+  if (region === "東京都心" || region === "首都圏（東京近郊）") base += 60_000;
+  if (region === "地方・郊外") base -= 40_000;
+  return base;
+}
+const FAMILY_CHOICES = ["単身", "夫婦のみ", "夫婦＋子1人", "夫婦＋子2人", "夫婦＋子3人以上", "決めていない"];
+const REGION_CHOICES = ["東京都心", "首都圏（東京近郊）", "地方都市", "地方・郊外", "決めていない"];
+const JOB_CHOICES = ["会社員", "会社員（管理職）", "会社員（役員）", "会社員＋副業・事業", "自営業・フリーランス", "経営者", "決めていない"];
+const TIMING_CHOICES = ["1年以内", "3年以内", "5年以内", "10年以内", "決めていない"];
 
-export default function Onboarding({ initial, onFinish }: {
+interface WishSpec {
+  key: WishKey;
+  question: string;
+  lead: string;
+  choices: string[];
+  budgetLabel: string;
+  budgets: [string, number][];
+  timing?: boolean;
+  abroad?: boolean;
+}
+const WISH_SPECS: WishSpec[] = [
+  { key: "house", question: "家はどうする？",
+    lead: "買うかどうかと、だいたいの総額で大丈夫です。",
+    choices: ["買う", "買い替える", "二拠点で買う", "今の家に住み続ける", "賃貸でいく", "買わない", "決めていない"],
+    budgetLabel: "予算は？", timing: true,
+    budgets: [["〜3,000万円", 25_000_000], ["3,000〜5,000万円", 40_000_000],
+      ["5,000〜8,000万円", 65_000_000], ["8,000万〜1.2億円", 100_000_000],
+      ["1.2億〜1.6億円", 140_000_000], ["1.6億円〜", 180_000_000]] },
+  { key: "car", question: "車はどうする？",
+    lead: "1台分の目安で大丈夫です。買い替えは計算で見込みます。",
+    choices: ["今の車を維持", "買い替える", "新たに買う", "2台持ち", "持たない（カーシェア等）", "決めていない"],
+    budgetLabel: "予算は？",
+    budgets: [["〜200万円", 1_500_000], ["200〜400万円", 3_000_000],
+      ["400〜600万円", 5_000_000], ["600〜900万円", 7_500_000], ["900万円〜", 11_000_000]] },
+  { key: "travel", question: "旅行はどれくらい？",
+    lead: "1年あたりの目安で大丈夫です。",
+    choices: ["年1回", "年2〜3回", "年4回以上", "数年に1回", "行かない", "決めていない"],
+    budgetLabel: "年の予算は？",
+    budgets: [["年30万円", 300_000], ["年50万円", 500_000], ["年100万円", 1_000_000],
+      ["年150万円", 1_500_000], ["年300万円", 3_000_000]] },
+  { key: "education", question: "子どもの教育は？",
+    lead: "全部合わせた総額の目安で大丈夫です。いなければ飛ばしてください。",
+    choices: ["公立中心", "私立も視野", "大学まで応援", "大学院・専門まで応援", "子どもはいない", "対象なし", "決めていない"],
+    budgetLabel: "教育費の総額は？", abroad: true,
+    budgets: [["〜500万円", 4_000_000], ["500〜1,000万円", 7_500_000],
+      ["1,000〜2,000万円", 15_000_000], ["2,000〜3,000万円", 25_000_000], ["3,000万円〜", 40_000_000]] },
+  { key: "oldage", question: "老後はどう暮らす？",
+    lead: "年金に上乗せする、ゆとり分の総額の目安で大丈夫です。",
+    choices: ["今の水準で穏やかに", "趣味・旅行を楽しむ", "地方でゆっくり", "働きながら暮らす", "家族の近くで暮らす", "決めていない"],
+    budgetLabel: "ゆとり分はいくら？",
+    budgets: [["ゆとり費なし", 0], ["500万円", 5_000_000], ["1,000万円", 10_000_000],
+      ["3,000万円", 30_000_000], ["5,000万円〜", 60_000_000]] },
+  { key: "big", question: "大きなやりたいことは？",
+    lead: "起業、留学、別荘など。総額の目安で大丈夫です。",
+    choices: ["特になし", "車・家電などの買い替え", "趣味・推し活", "起業・事業への投資", "資格・学び直し", "決めていない"],
+    budgetLabel: "金額は？",
+    budgets: [["〜300万円", 2_000_000], ["300〜500万円", 4_000_000],
+      ["500〜1,000万円", 7_500_000], ["1,000〜3,000万円", 20_000_000], ["3,000万円〜", 40_000_000]] },
+];
+
+export interface OnboardingResult {
+  profile: Profile;
+  patch: Partial<Assumptions>;
+}
+
+export default function Onboarding({ initial, initialAssump, onFinish }: {
   initial: Profile;
-  onFinish: (profile: Profile, wants: string[]) => void;
+  initialAssump?: Assumptions;
+  onFinish: (result: OnboardingResult) => void;
 }) {
+  // step 0=挨拶（14問の外）、1..13=質問、14=結果
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Profile>({ ...initial });
   const [age, setAge] = useState<number>(initial.age ?? 35);
   const [jobText, setJobText] = useState(initial.current_job_title ?? "");
-  const [wants, setWants] = useState<string[]>([]);
-  const total = 7; // 挨拶 + 質問6
+  const [living, setLiving] = useState<number | undefined>(initialAssump?.monthlyLivingYen);
+  const [wishes, setWishes] = useState<Partial<Record<WishKey, WishDetail>>>(
+    initialAssump?.wantDetails ?? {});
+  const total = 14;
 
-  const next = () => setStep((s) => Math.min(s + 1, total - 1));
+  const next = () => setStep((s) => Math.min(s + 1, total));
   const back = () => setStep((s) => Math.max(s - 1, 0));
   const pick = (patch: Partial<Profile>) => { setDraft((d) => ({ ...d, ...patch })); next(); };
-  const finish = () => onFinish({ ...draft, current_job_title: jobText.trim() || draft.current_job_title }, wants);
+  const wants = WISH_SPECS
+    .filter((sp) => {
+      const c = wishes[sp.key]?.choice;
+      return c && !["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない", "子どもはいない", "対象なし", "特になし", "決めていない", "どれも違う"].includes(c);
+    })
+    .map((sp) => WISH_LABELS[sp.key]);
+  const finish = () => onFinish({
+    profile: { ...draft, current_job_title: jobText.trim() || draft.current_job_title },
+    patch: { onboarded: true, wants, wantDetails: wishes, monthlyLivingYen: living },
+  });
 
-  const choiceList = (choices: [string, number][], field: keyof Profile) => (
+  const choiceList = (choices: [string, number][], selected: number | null | undefined,
+    onPick: (v: number | null) => void) => (
     <div className="choice-list">
       {choices.map(([label, value]) => (
-        <button key={label} className="choice" aria-pressed={draft[field] === value}
-          onClick={() => pick({ [field]: value } as Partial<Profile>)}>
-          {label}
-        </button>
+        <button key={label} className="choice" aria-pressed={selected === value}
+          onClick={() => onPick(value)}>{label}</button>
       ))}
-      <button className="choice muted" onClick={() => pick({ [field]: null } as Partial<Profile>)}>
+      <button className="choice muted" onClick={() => onPick(null)}>
         答えたくない／分からない
       </button>
     </div>
   );
+  const textChoices = (choices: string[], selected: string | null | undefined,
+    onPick: (v: string | null) => void) => (
+    <div className="choice-list">
+      {choices.map((c) => (
+        <button key={c} className="choice" aria-pressed={selected === c}
+          onClick={() => onPick(c)}>{c}</button>
+      ))}
+      <button className="choice muted" onClick={() => onPick(null)}>
+        どれも違う／答えたくない
+      </button>
+    </div>
+  );
+
+  const wishStep = (spec: WishSpec): ReactNode => {
+    const cur = wishes[spec.key] ?? {};
+    const set = (patch: Partial<WishDetail>) =>
+      setWishes((w) => ({ ...w, [spec.key]: { ...w[spec.key], ...patch } }));
+    return (
+      <>
+        <h1>{spec.question}</h1>
+        <p className="lead">{spec.lead}</p>
+        <div className="chips">
+          {[...spec.choices, "どれも違う"].map((c) => (
+            <button key={c} className="chip" aria-pressed={cur.choice === c}
+              onClick={() => set({ choice: c })}>{c}</button>
+          ))}
+        </div>
+        {spec.timing && ["買う", "買い替える", "二拠点で買う"].includes(cur.choice ?? "") && (
+          <>
+            <label>いつ頃？</label>
+            <div className="chips">
+              {TIMING_CHOICES.map((t) => (
+                <button key={t} className="chip" aria-pressed={cur.timing === t}
+                  onClick={() => set({ timing: t })}>{t}</button>
+              ))}
+            </div>
+          </>
+        )}
+        {spec.abroad && !["子どもはいない", "対象なし"].includes(cur.choice ?? "") && (
+          <>
+            <label>留学は？</label>
+            <div className="chips">
+              {["留学させたい", "本人が望めば応援", "考えていない", "決めていない"].map((t) => (
+                <button key={t} className="chip" aria-pressed={cur.note === t}
+                  onClick={() => set({ note: t })}>{t}</button>
+              ))}
+            </div>
+          </>
+        )}
+        <label>{spec.budgetLabel}</label>
+        <div className="chips">
+          {spec.budgets.map(([label, value]) => (
+            <button key={label} className="chip" aria-pressed={cur.budgetYen === value}
+              onClick={() => set({ budgetYen: value })}>{label}</button>
+          ))}
+          <button className="chip" aria-pressed={cur.budgetYen == null}
+            onClick={() => set({ budgetYen: undefined })}>決めていない</button>
+        </div>
+        <label>一言メモを書く（任意）</label>
+        <input placeholder="「どれも違う」ときはここに一言" maxLength={200}
+          defaultValue={spec.abroad ? "" : cur.note ?? ""} key={cur.note ?? ""}
+          onBlur={(e) => { if (e.target.value) set({ note: e.target.value }); }} />
+        <button className="primary" onClick={() => {
+          if (["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない",
+            "子どもはいない", "対象なし", "特になし"].includes(cur.choice ?? ""))
+            set({ budgetYen: 0 });
+          next();
+        }}>次へ</button>
+        <button className="ghost" onClick={next}>飛ばす</button>
+      </>
+    );
+  };
+
+  const plan = lifePlan({
+    age: draft.age, monthlyLivingYen: living, wishes,
+    pensionMonthlyYen: initialAssump?.pensionMonthlyYen,
+  });
 
   return (
     <section className="onboarding">
-      <div className="progress" aria-hidden>
-        <div style={{ width: `${((step + 1) / total) * 100}%` }} />
+      <div className="progress-row">
+        <div className="progress" aria-hidden>
+          <div style={{ width: `${(Math.min(step, total) / total) * 100}%` }} />
+        </div>
+        <span className="progress-count">{step === 0 ? "" : `${step}/${total}`}</span>
+        {step > 0 && step < total && (
+          <button className="mini" onClick={() => setStep(total)}>結果を見る</button>
+        )}
       </div>
       {step === 0 && (
         <>
-          <div className="hero-logo"><Logo size={72} /></div>
+          <Scene variant="greeting" />
+          <div className="hero-logo"><Logo size={56} /></div>
           <h1>こんにちは、D.O.O.R.です</h1>
           <p className="lead">
+            人生の計画から、キャリアを設計する。
             まずは今のことを、選ぶだけで教えてください。
             分からないところは飛ばして大丈夫です。あとからいつでも直せます。
           </p>
@@ -84,7 +255,22 @@ export default function Onboarding({ initial, onFinish }: {
       )}
       {step === 2 && (
         <>
-          <h1>今の仕事は？</h1>
+          <h1>家族構成は？</h1>
+          <p className="lead">暮らしの前提にします。</p>
+          {textChoices(FAMILY_CHOICES, draft.family_type,
+            (v) => pick({ family_type: v }))}
+        </>
+      )}
+      {step === 3 && (
+        <>
+          <h1>住む地域は？</h1>
+          <p className="lead">家や生活費の目安にします。</p>
+          {textChoices(REGION_CHOICES, draft.region, (v) => pick({ region: v }))}
+        </>
+      )}
+      {step === 4 && (
+        <>
+          <h1>今の働き方は？</h1>
           <p className="lead">近いものを選んでください。一言足しても大丈夫です。</p>
           <div className="choice-list">
             {JOB_CHOICES.map((j) => (
@@ -99,53 +285,69 @@ export default function Onboarding({ initial, onFinish }: {
           <button className="ghost" onClick={() => { setJobText(""); next(); }}>飛ばす</button>
         </>
       )}
-      {step === 3 && (
-        <>
-          <h1>年収は、だいたい？</h1>
-          <p className="lead">正確でなくて大丈夫です。近いところを選んでください。</p>
-          {choiceList(INCOME_CHOICES, "current_income_yen")}
-        </>
-      )}
-      {step === 4 && (
-        <>
-          <h1>今の資産は、だいたい？</h1>
-          <p className="lead">預金と投資を合わせた、ざっくりの額で大丈夫です。</p>
-          {choiceList(ASSET_CHOICES, "current_assets_yen")}
-        </>
-      )}
       {step === 5 && (
         <>
-          <h1>毎月の積立は？</h1>
-          <p className="lead">投資や貯金に回している分です。今していなければ、それも大事な現在地です。</p>
-          {choiceList(SAVING_CHOICES, "monthly_saving_yen")}
+          <h1>今の年収は？</h1>
+          <p className="lead">レンジでOK。複数収入は合計の概算で。</p>
+          {choiceList(INCOME_CHOICES, draft.current_income_yen,
+            (v) => pick({ current_income_yen: v }))}
         </>
       )}
       {step === 6 && (
         <>
-          <h1>これから、大事にしたいのは？</h1>
-          <p className="lead">いくつ選んでも大丈夫です。ここから先の計画の当たりをつけます。</p>
-          <div className="chips">
-            {WANT_CHOICES.map((w) => (
-              <button key={w} className="chip" aria-pressed={wants.includes(w)}
-                onClick={() => setWants((prev) =>
-                  prev.includes(w) ? prev.filter((x) => x !== w) : [...prev, w])}>
-                {w}
-              </button>
-            ))}
-          </div>
-          {(draft.current_income_yen != null || draft.current_assets_yen != null
-            || draft.monthly_saving_yen != null) && (
-            <section className="card">
-              <h2>入れたこと</h2>
-              {draft.age != null && <div className="row">年齢　{draft.age}歳</div>}
-              {jobText && <div className="row">仕事　{jobText}</div>}
-              {draft.current_income_yen != null && <div className="row">年収　だいたい{manYen(draft.current_income_yen)}</div>}
-              {draft.current_assets_yen != null && <div className="row">資産　だいたい{manYen(draft.current_assets_yen)}</div>}
-              {draft.monthly_saving_yen != null && <div className="row">積立　月{manYen(draft.monthly_saving_yen)}</div>}
-            </section>
+          <h1>今の資産は？</h1>
+          <p className="lead">預金・投資の合計の目安でOK。</p>
+          {choiceList(ASSET_CHOICES, draft.current_assets_yen,
+            (v) => pick({ current_assets_yen: v }))}
+        </>
+      )}
+      {step === 7 && (
+        <>
+          <h1>月の生活費は？</h1>
+          <p className="lead">旅行・教育・住宅のような大きな出費は別に数えるので、ここには入れません。</p>
+          {(draft.family_type || draft.region) && (
+            <button className="choice" style={{ width: "100%", marginBottom: 10 }}
+              onClick={() => { setLiving(standardMonthly(draft.family_type, draft.region)); next(); }}>
+              標準の目安でいく　月{manYen(standardMonthly(draft.family_type, draft.region))}
+            </button>
           )}
+          {choiceList(LIVING_CHOICES, living ?? null,
+            (v) => { setLiving(v ?? undefined); next(); })}
+        </>
+      )}
+      {step >= 8 && step <= 13 && wishStep(WISH_SPECS[step - 8])}
+      {step === 14 && (
+        <>
+          <Scene variant="result" />
+          <h1>結果</h1>
+          {plan.requiredIncomeYen != null ? (
+            <section className="card hero-panel">
+              <p className="hero-label">必要な年収（概算）</p>
+              <p className="hero-value">{manYen(plan.requiredIncomeYen)}</p>
+              <p className="lead">
+                生涯に必要なお金 {manYen(plan.lifetimeYen)} から逆算しています。
+                内訳は「お金の内訳」でいつでも直せます。
+              </p>
+            </section>
+          ) : (
+            <p className="lead">
+              まだ数字が少ないので、必要な年収は出していません。
+              「まとめ」から、少しずつ埋めていけます。
+            </p>
+          )}
+          <section className="card">
+            <h2>入れたこと</h2>
+            {draft.age != null && <div className="row">年齢　{draft.age}歳</div>}
+            {draft.family_type && <div className="row">家族構成　{draft.family_type}</div>}
+            {draft.region && <div className="row">地域　{draft.region}</div>}
+            {jobText && <div className="row">働き方　{jobText}</div>}
+            {draft.current_income_yen != null && <div className="row">年収　だいたい{manYen(draft.current_income_yen)}</div>}
+            {draft.current_assets_yen != null && <div className="row">資産　だいたい{manYen(draft.current_assets_yen)}</div>}
+            {living != null && <div className="row">月の生活費　だいたい{manYen(living)}</div>}
+            {wants.length > 0 && <div className="row">大事にしたいこと　{wants.join("・")}</div>}
+          </section>
           <button className="primary" onClick={finish}>まとめを見る</button>
-          <button className="ghost" onClick={() => { setWants([]); finish(); }}>飛ばしてまとめへ</button>
+          <button className="ghost" onClick={() => setStep(1)}>入力に戻る</button>
         </>
       )}
       {step > 0 && <button className="back" onClick={back}>← 戻る</button>}

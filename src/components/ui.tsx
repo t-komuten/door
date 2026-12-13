@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 // プロトタイプ踏襲: 折りたたみには役割バッジを付ける。
 // 「見るだけ」= 破線バッジ / 「直せる」= ネイビーバッジ＋鉛筆。丸い＋ボタンと一行補足つき。
@@ -188,11 +188,12 @@ export function AreaChart({ points, target, targetText }: {
 }
 
 // 内訳: 横1本の積み上げ（高36px・角丸14px）。16%以上なら内部に白で%。
-export function StackedBar({ segments }: {
+export function StackedBar({ segments, colors: colorProp }: {
   segments: { label: string; value: number; text: string }[];
+  colors?: string[];
 }) {
   const total = Math.max(1, segments.reduce((a, s) => a + Math.max(0, s.value), 0));
-  const colors = ["#1e2a5a", "#5b7bc7", "#8fa3e8"];
+  const colors = colorProp ?? ["#1e2a5a", "#5b7bc7", "#8fa3e8"];
   return (
     <div className="stacked">
       <div className="stacked-bar" role="img"
@@ -201,7 +202,7 @@ export function StackedBar({ segments }: {
           const pct = (Math.max(0, s.value) / total) * 100;
           return (
             <span key={s.label} className="stacked-seg"
-              style={{ width: `${pct}%`, background: colors[Math.min(idx, 2)] }}>
+              style={{ width: `${pct}%`, background: colors[Math.min(idx, colors.length - 1)] }}>
               {pct >= 16 && <span className="stacked-pct">{Math.round(pct)}%</span>}
             </span>
           );
@@ -210,12 +211,119 @@ export function StackedBar({ segments }: {
       <div className="stacked-legend">
         {segments.map((s, idx) => (
           <div key={s.label} className="stacked-row">
-            <span className="stacked-dot" style={{ background: colors[Math.min(idx, 2)] }} />
+            <span className="stacked-dot" style={{ background: colors[Math.min(idx, colors.length - 1)] }} />
             <span className="stacked-label">{s.label}</span>
             <span className="stacked-text">{s.text}</span>
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// Sceneイラスト: 対話場面（挨拶・結果・まとめ冒頭・未入力案内）のみ。
+// iStock素材はライセンス確認待ちのため使わず、プロダクトカラーの自前SVGで置く。
+export function Scene({ variant = "greeting" }: { variant?: "greeting" | "result" | "talk" }) {
+  return (
+    <svg className="scene" viewBox="0 0 320 150" role="img" aria-hidden>
+      <circle cx="252" cy="38" r="20" fill="#dbe7f7" />
+      <circle cx="252" cy="38" r="11" fill="#8fa3e8" />
+      {/* 光の門（台形ゲート） */}
+      <path d="M118 132 L142 34 H196 L220 132" fill="none" stroke="#1e2a5a" strokeWidth="7" strokeLinejoin="round" />
+      <path d="M140 132 L154 58 H184 L198 132" fill="none" stroke="#5b7bc7" strokeWidth="5" strokeLinejoin="round" />
+      <path d="M158 132 L164 80 H176 L182 132" fill="none" stroke="#8fa3e8" strokeWidth="4" strokeLinejoin="round" />
+      {/* 人 */}
+      <circle cx="86" cy="84" r="11" fill="#1e2a5a" />
+      <path d="M86 96 v24 M86 104 l-14 10 M86 104 l16 -6 M86 120 l-12 16 M86 120 l13 16"
+        stroke="#1e2a5a" strokeWidth="6" strokeLinecap="round" fill="none" />
+      {variant !== "greeting" && (
+        <>
+          <circle cx="238" cy="92" r="9" fill="#5b7bc7" />
+          <path d="M238 102 v20 M238 109 l-12 -7 M238 122 l-10 14 M238 122 l11 14"
+            stroke="#5b7bc7" strokeWidth="5" strokeLinecap="round" fill="none" />
+        </>
+      )}
+      {variant === "talk" && (
+        <g fill="#e7eef9" stroke="#c9d6ea">
+          <rect x="34" y="34" width="58" height="30" rx="10" />
+          <rect x="228" y="52" width="58" height="30" rx="10" />
+        </g>
+      )}
+      <line x1="16" x2="304" y1="138" y2="138" stroke="#c9d6ea" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// ヒーローパネルのカウントアップ（必要な年収56px）。
+export function CountUp({ value, format }: { value: number; format: (v: number) => string }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setShown(value); return; }
+    const start = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / 900);
+      setShown(Math.round(value * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{format(shown)}</>;
+}
+
+// 資産グラフ4系列（到達詳細）: 計画=ネイビー面 / 参考・段階案=#5b7bc7 /
+export function AssetChart4({ plan, staged, targetPace, target, targetText }: {
+  plan: { year: number; value: number }[];
+  staged?: { year: number; value: number }[];
+  targetPace?: { year: number; value: number }[];
+  target?: number | null; targetText?: string;
+}) {
+  const W = 320, H = 190, L = 46, R = 8, T = 10, B = 24;
+  const all = [...plan, ...(staged ?? []), ...(targetPace ?? [])];
+  const maxY = Math.max(1, ...all.map((p) => p.value), target ?? 0) * 1.08;
+  const maxX = Math.max(1, ...plan.map((p) => p.year));
+  const x = (yr: number) => L + (yr / maxX) * (W - L - R);
+  const y = (v: number) => T + (1 - v / maxY) * (H - T - B);
+  const path = (pts: { year: number; value: number }[]) =>
+    pts.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.year).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
+  const area = `${path(plan)} L${x(maxX).toFixed(1)},${y(0)} L${x(0)},${y(0)} Z`;
+  const ticks = [0, 0.5, 1].map((f) => maxY * f);
+  return (
+    <div className="chart">
+      <svg viewBox={`0 0 ${W} ${H}`} className="area-chart" role="img"
+        aria-label={`資産の見込み4系列${targetText ? `、目標 ${targetText}` : ""}`}>
+        <defs>
+          <linearGradient id="door-area4" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1e2a5a" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="#1e2a5a" stopOpacity="0.03" />
+          </linearGradient>
+        </defs>
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="area-grid" />
+            <text x={L - 6} y={y(t) + 4} textAnchor="end" className="area-axis">
+              {t >= 1e8 ? `${(t / 1e8).toFixed(t >= 1e9 ? 0 : 1)}億` : `${Math.round(t / 1e4)}万`}
+            </text>
+          </g>
+        ))}
+        {[0, 5, 10].filter((yr) => yr <= maxX).map((yr) => (
+          <text key={yr} x={x(yr)} y={H - 6} textAnchor="middle" className="area-axis">{yr}年</text>
+        ))}
+        <path d={area} fill="url(#door-area4)" />
+        {targetPace && <path d={path(targetPace)} fill="none" stroke="#8fa3e8" strokeWidth="2.5" strokeDasharray="6 4" strokeLinejoin="round" />}
+        {staged && <path d={path(staged)} fill="none" stroke="#5b7bc7" strokeWidth="2.5" strokeLinejoin="round" />}
+        <path d={path(plan)} fill="none" stroke="#1e2a5a" strokeWidth="3" strokeLinejoin="round" />
+        {target != null && target > 0 && (
+          <line x1={L} x2={W - R} y1={y(target)} y2={y(target)}
+            stroke="#e4572e" strokeWidth="2" strokeDasharray="2 3" />
+        )}
+      </svg>
+      <p className="chart-caption">
+        実線＝今のペース{staged ? "、青線＝参考・段階案" : ""}
+        {targetPace ? "、破線＝目標ペース" : ""}
+        {targetText ? `、点線＝目標 ${targetText}` : ""}
+      </p>
     </div>
   );
 }
