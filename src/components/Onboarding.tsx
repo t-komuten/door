@@ -93,14 +93,16 @@ export interface OnboardingResult {
   patch: Partial<Assumptions>;
 }
 
-export default function Onboarding({ initial, initialAssump, onFinish, step, onStepChange }: {
+export default function Onboarding({ initial, initialAssump, onFinish, step: rawStep, onStepChange }: {
   initial: Profile;
   initialAssump?: Assumptions;
   onFinish: (result: OnboardingResult) => void;
   step: number;
   onStepChange: (step: number) => void;
 }) {
-  // step 0=挨拶（14問の外）、1..13=質問、14=結果。進捗はヘッダー（App）が表示する。
+  // 1..13=質問（挨拶は1問目に統合）、14=結果。進捗はヘッダー（App）が表示する。
+  // 範囲外のstep（初期値0など）が来ても真っ白にならないよう丸める。
+  const step = Math.min(14, Math.max(1, rawStep));
   const setStep = (v: number | ((s: number) => number)) =>
     onStepChange(typeof v === "function" ? v(step) : v);
   const [draft, setDraft] = useState<Profile>({ ...initial });
@@ -112,7 +114,7 @@ export default function Onboarding({ initial, initialAssump, onFinish, step, onS
   const total = 14;
 
   const next = () => setStep((s) => Math.min(s + 1, total));
-  const back = () => setStep((s) => Math.max(s - 1, 0));
+  const back = () => setStep((s) => Math.max(s - 1, 1));
   const pick = (patch: Partial<Profile>) => { setDraft((d) => ({ ...d, ...patch })); next(); };
   const wants = WISH_SPECS
     .filter((sp) => {
