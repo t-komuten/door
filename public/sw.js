@@ -1,6 +1,6 @@
 // D.O.O.R. service worker: アプリ本体だけをキャッシュする。
 // Supabase / AI など外部APIの応答は一切キャッシュしない（個人データを持たない）。
-const CACHE = "door-v1";
+const CACHE = "door-v2";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((c) => c.addAll(["./", "./index.html", "./manifest.webmanifest"])).then(() => self.skipWaiting())
@@ -23,15 +23,17 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(req).catch(() => caches.match("./index.html")));
     return;
   }
+  // キャッシュがあっても裏で最新を取り直す（画像差し替えが古いまま残らないように）
   event.respondWith(
-    caches.match(req).then((hit) =>
-      hit || fetch(req).then((res) => {
+    caches.match(req).then((hit) => {
+      const network = fetch(req).then((res) => {
         if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(req, copy));
         }
         return res;
-      })
-    )
+      });
+      return hit || network;
+    })
   );
 });
