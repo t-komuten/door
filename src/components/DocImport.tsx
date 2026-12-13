@@ -36,7 +36,6 @@ export default function DocImport({ onApprove, busy }: {
 
   return (
     <section className="card">
-      <h2>書類から入れる</h2>
       <p className="lead">
         前の履歴書・職務経歴書や給与明細を送ると、AIが下書きを作ります。
         あなたは確認して承認するだけです。

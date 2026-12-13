@@ -28,7 +28,6 @@ export default function ExportDocs({ careers, skills, salary, exportProfile, onS
   );
   return (
     <section className="card">
-      <h2>履歴書・職務経歴書を出す</h2>
       <p className="lead">入れた経歴から、そのまま出せます。氏名はここで入れるだけで、保存されません。</p>
       <label htmlFor="exp-name">氏名（出力用）</label>
       <input id="exp-name" value={name} onChange={(e) => setName(e.target.value)} />
