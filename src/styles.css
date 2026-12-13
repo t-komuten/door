@@ -211,17 +211,14 @@ button.choice { border-color: #d7e0f0; border-radius: 16px; }
 button.choice[aria-pressed="true"] { border-color: #1e2a5a; background: #e7eef9; }
 .chip { border-color: #c9d6ea; color: #1e2a5a; }
 .chip[aria-pressed="true"] { background: #1e2a5a; }
-.unsaved { padding: 8px 16px 0; font-size: 14px; color: #171a26; background: #fff;
-  border-top: 1px solid #e3e9f4; }
+.profile-save { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+.profile-save span { flex: 1; color: #1e2a5a; font-size: 14px; font-weight: 700; }
+.profile-save button.primary { flex: none; width: auto; min-width: 128px; margin-top: 0; }
 nav.tabs { background: #fff; border-top: 1px solid #e3e9f4; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   gap: 2px; align-items: stretch; }
 nav.tabs button { color: #5b6172; border-radius: 16px; padding: 9px 1px 8px; }
 nav.tabs button[aria-pressed="true"] { background: #1e2a5a; color: #fff; }
 .tab-label { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-nav.tabs button.tab-save { flex: none; display: flex; flex-direction: row; align-items: center; gap: 6px;
-  background: #1e2a5a; color: #fff; border-radius: 14px; padding: 0 16px; margin-left: 6px;
-  font-size: 16px; font-weight: 800; }
-nav.tabs button.tab-save:disabled { opacity: .45; }
 .onboarding h1 { font-size: 26px; }
 .age-value { color: #1e2a5a; }
 @media (max-width: 420px) { .hero-value { font-size: 46px; } .tab-label { font-size: 11.5px; } }
@@ -264,5 +261,5 @@ button.stepper { width: 56px; height: 56px; }
 .gap-amount { color: #e4572e; font-weight: 900; }
 .gap-legend { color: #e4572e; }
 .card.first-step { border: 2px solid #1e2a5a; }
-nav.tabs button[aria-pressed="true"], nav.tabs button.tab-save {
+nav.tabs button[aria-pressed="true"] {
   background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a); }

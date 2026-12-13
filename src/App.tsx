@@ -775,6 +775,14 @@ export default function App() {
                 <span className="chip static">精度：{precision.label}</span>
               </div>
               <p className="lead">分かる範囲で大丈夫です。あとから直せます。</p>
+              {profileDirty && (
+                <div className="profile-save">
+                  <span>プロフィールに未保存の変更があります</span>
+                  <button className="primary" disabled={busy} onClick={() => saveProfile()}>
+                    保存する
+                  </button>
+                </div>
+              )}
             </section>
             <Fold title={`願い（${WISH_KEYS.filter((k) => (assump.wants ?? []).includes(WISH_LABELS[k])).length}/6）`}
               role="edit" supplement="大事にしたいことを選ぶと、生涯の内訳に効きます。時期と予算は「これから」で直せます。">
@@ -830,9 +838,12 @@ export default function App() {
                 (v) => setProfile({ ...profile, current_assets_yen: v }))}
               {numField("毎月の積立（円）", profile.monthly_saving_yen,
                 (v) => setProfile({ ...profile, monthly_saving_yen: v }))}
-              <button className="primary" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
-                {profileDirty ? "保存する" : "保存済み"}
-              </button>
+              <div className="profile-save">
+                {profileDirty && <span>未保存の変更があります</span>}
+                <button className="primary" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
+                  {profileDirty ? "保存する" : "保存済み"}
+                </button>
+              </div>
               <button className="ghost" onClick={() => { setOnbStep(1); setShowOnboarding(true); }}>入口の質問をもう一度</button>
             </Fold>
             <Fold title="書類から入れる" role="edit"
@@ -1070,9 +1081,6 @@ export default function App() {
         )}
         {msg && <div className={`msg${msg.error ? " error" : ""}`}>{msg.text}</div>}
       </main>
-      {session && !showOnboarding && profileDirty && (
-        <div className="unsaved">未保存の変更があります</div>
-      )}
       {session && !showOnboarding && (
         <nav className="tabs">
           {TABS.map((t) => (
@@ -1081,14 +1089,6 @@ export default function App() {
               <span className="tab-label">{t.label}</span>
             </button>
           ))}
-          <button className="tab-save" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M5 3h11l5 5v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
-              <path d="M8 3v5h8V3M8 21v-7h8v7" />
-            </svg>
-            <span>保存</span>
-          </button>
         </nav>
       )}
     </div>
