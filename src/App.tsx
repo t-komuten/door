@@ -104,7 +104,7 @@ export default function App() {
   const [coachBusy, setCoachBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [onbStep, setOnbStep] = useState(0);
+  const [onbStep, setOnbStep] = useState(1);
   const [savedProfile, setSavedProfile] = useState<Profile>(EMPTY_PROFILE);
 
   useEffect(() => {
@@ -139,7 +139,7 @@ export default function App() {
     const empty = profile.age == null && !profile.current_job_title
       && profile.current_income_yen == null && profile.current_assets_yen == null
       && profile.monthly_saving_yen == null;
-    if (empty && !assump.onboarded) setShowOnboarding(true);
+    if (empty && !assump.onboarded) { setOnbStep(1); setShowOnboarding(true); }
   }, [session, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const say = (text: string, error = false) => setMsg({ text, error });
