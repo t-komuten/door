@@ -46,17 +46,25 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 
+// 10年後の目標から1/3/5年を等比逆算する。保存時の補完と、入力前のプレビューで共通。
+function backcastValues(target: number | null | undefined,
+  current: number | null | undefined): Record<number, number> | null {
+  if (target == null || target <= 0) return null;
+  const from = current != null && current > 0 ? current : target / 2;
+  return Object.fromEntries([1, 3, 5].map((y) =>
+    [y, Math.round(from * Math.pow(target / from, y / 10))]));
+}
+
 // 10年後の目標から1/3/5年を等比逆算で補完。手で直した目安は上書きしない。
 function backcast(a: Assumptions, profile?: Profile): Assumptions {
   const milestones = { ...a.milestones };
   const fill = (target: number | undefined, current: number | null | undefined,
     key: "incomeYen" | "assetsYen", manualKey: "income" | "assets") => {
-    if (target == null || target <= 0) return;
-    const from = current != null && current > 0 ? current : target / 2;
+    const values = backcastValues(target, current);
+    if (!values) return;
     for (const y of [1, 3, 5]) {
       if (a.milestonesManual?.[String(y)]?.[manualKey]) continue;
-      const v = Math.round(from * Math.pow(target / from, y / 10));
-      milestones[String(y)] = { ...milestones[String(y)], [key]: v };
+      milestones[String(y)] = { ...milestones[String(y)], [key]: values[y] };
     }
   };
   fill(a.targetIncomeYen, profile?.current_income_yen, "incomeYen", "income");
@@ -87,6 +95,107 @@ function TryNumbers({ profile, rate }: { profile: Profile; rate: number }) {
   );
 }
 
+// 「これから」が空（10年後の年収・資産が未設定）のときの入力スタイル。
+// 10年後だけを選ぶ形で聞き、1/3/5年は逆算プレビューを見せてから保存する。
+// 本人は入力者ではなく承認者。書くところは後回し（2026-12-13）。
+const FUTURE_INCOME_CHOICES: [string, number][] = [
+  ["〜600万円", 5_000_000], ["600〜800万円", 7_000_000], ["800〜1,000万円", 9_000_000],
+  ["1,000〜1,500万円", 12_000_000], ["1,500〜2,000万円", 18_000_000],
+  ["2,000〜3,000万円", 25_000_000], ["3,000万円〜", 35_000_000],
+];
+const FUTURE_ASSET_CHOICES: [string, number][] = [
+  ["〜500万円", 3_000_000], ["500〜1,000万円", 7_500_000],
+  ["1,000〜3,000万円", 20_000_000], ["3,000〜5,000万円", 40_000_000],
+  ["5,000万円〜1億円", 75_000_000], ["1億円〜", 120_000_000],
+];
+
+function FutureEmptyInput({ profile, onConfirm, onLater }: {
+  profile: Profile;
+  onConfirm: (incomeYen: number | null, assetsYen: number | null) => void;
+  onLater: () => void;
+}) {
+  const [step, setStep] = useState(1); // 1=年収 2=資産 3=逆算プレビュー
+  const [income, setIncome] = useState<number | null>(null);
+  const [assets, setAssets] = useState<number | null>(null);
+  const incomePath = backcastValues(income, profile.current_income_yen);
+  const assetPath = backcastValues(assets, profile.current_assets_yen);
+
+  const question = (title: string, lead: string, choices: [string, number][],
+    selected: number | null, onPick: (v: number | null) => void) => (
+    <>
+      <h2>{title}</h2>
+      <p className="lead">{lead}</p>
+      <div className="choice-list">
+        {choices.map(([label, value]) => (
+          <button key={label} className="choice" aria-pressed={selected === value}
+            onClick={() => onPick(value)}>{label}</button>
+        ))}
+        <button className="choice muted" aria-pressed={selected === null}
+          onClick={() => onPick(null)}>決めていない</button>
+      </div>
+    </>
+  );
+
+  return (
+    <section className="future-input">
+      <p className="lead">
+        10年後だけ選んでください。1年・3年・5年後は逆算で自動で埋まります。
+        書くところは後回しで大丈夫です。
+      </p>
+      {step === 1 && question("10年後の年収は？",
+        profile.current_income_yen != null
+          ? `今はだいたい${manYen(profile.current_income_yen)}。10年後はどれくらいにしたいですか。`
+          : "10年後はどれくらいにしたいですか。だいたいで大丈夫です。",
+        FUTURE_INCOME_CHOICES, income, setIncome)}
+      {step === 2 && question("10年後の資産は？",
+        profile.current_assets_yen != null
+          ? `今はだいたい${manYen(profile.current_assets_yen)}。10年後はどれくらいにしたいですか。`
+          : "10年後はどれくらいにしたいですか。だいたいで大丈夫です。",
+        FUTURE_ASSET_CHOICES, assets, setAssets)}
+      {step === 3 && (
+        <>
+          <h2>逆算すると、こうなります</h2>
+          {income == null && assets == null ? (
+            <p className="lead">まだ決めていなくて大丈夫です。言葉や暮らしの要望から見ることもできます。</p>
+          ) : (
+            <>
+              {[1, 3, 5, 10].map((y) => (
+                <div key={y} className="row">
+                  <strong>{y}年後</strong>
+                  {income != null && `　年収 ${manYen(y === 10 ? income : incomePath?.[y])}`}
+                  {assets != null && `　資産 ${manYen(y === 10 ? assets : assetPath?.[y])}`}
+                </div>
+              ))}
+              <p className="lead">途中の目安は、あとから数字で直せます。</p>
+            </>
+          )}
+        </>
+      )}
+      <div className="future-nav">
+        {step > 1 && (
+          <button className="onboarding-back" onClick={() => setStep(step - 1)}>← 戻る</button>
+        )}
+        {step < 3 ? (
+          <button className="primary future-next" onClick={() => setStep(step + 1)}>
+            次へ（{step === 1 ? "10年後の資産" : "逆算を見る"}）
+          </button>
+        ) : income == null && assets == null ? (
+          <button className="primary future-next" onClick={onLater}>あとで決める</button>
+        ) : (
+          <button className="primary future-next" onClick={() => onConfirm(income, assets)}>
+            この10年後で決める
+          </button>
+        )}
+      </div>
+      {step < 3 && (
+        <button className="future-later" onClick={onLater}>
+          あとで決める（言葉や暮らしの要望から見る）
+        </button>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabId>("summary");
   const [session, setSession] = useState<Session | null>(null);
@@ -104,6 +213,8 @@ export default function App() {
   const [coachBusy, setCoachBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  // 「これから」が空でも、あとで決めるを選んだらこのセッションは従来表示
+  const [futureShowFull, setFutureShowFull] = useState(false);
   const [onbStep, setOnbStep] = useState(1);
   const [savedProfile, setSavedProfile] = useState<Profile>(EMPTY_PROFILE);
 
@@ -580,6 +691,17 @@ export default function App() {
         ) : tab === "future" ? (
           <>
             <div className="tab-heading"><h1>これから</h1></div>
+            {assump.targetIncomeYen == null && assump.targetAssetsYen == null
+              && !futureShowFull ? (
+              <FutureEmptyInput profile={profile}
+                onLater={() => setFutureShowFull(true)}
+                onConfirm={(incomeYen, assetsYen) => saveAssump(backcast({
+                  ...assump,
+                  targetIncomeYen: incomeYen ?? undefined,
+                  targetAssetsYen: assetsYen ?? undefined,
+                }, profile))} />
+            ) : (
+            <>
             <Legend />
             <p className="lead">10年後を言葉で描いて、数字の目標を置きます。書いた言葉は「まとめ」と壁打ちに出ます。</p>
             <section className="card">
@@ -763,6 +885,8 @@ export default function App() {
                 </div>
               ))}
             </section>
+            </>
+            )}
           </>
         ) : tab === "me" ? (
           <>

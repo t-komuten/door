@@ -292,3 +292,11 @@ button.primary.onboarding-next { flex: 1; width: auto; margin-top: 0; }
   box-shadow: none; }
 .gap-label { min-height: 21px; display: flex; align-items: flex-start; }
 button.ghost.gap-set-target { display: block; margin: 14px auto 0; }
+
+/* これから空っぽ時: 10年後だけ聞く入力スタイル（選択式・逆算プレビュー） */
+.future-input { margin-top: 8px; }
+.future-input h2 { font-size: 26px; font-weight: 900; margin: 22px 0 4px; }
+.future-nav { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
+button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
+.future-later { display: block; margin: 18px auto 0; border: 0; background: transparent;
+  color: #5b6172; font-size: 14px; font-weight: 700; padding: 8px; cursor: pointer; }
