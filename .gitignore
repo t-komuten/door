@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.env.local
+# .env.production は公開可能な publishable key のみ（RLSで保護）
+
+assets/
+tsconfig.tsbuildinfo
