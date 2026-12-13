@@ -50,6 +50,10 @@ export interface Assumptions {
   scene?: string;
   story?: { origin?: string; now?: string; next?: string; tenYears?: string };
   milestones?: Record<string, { incomeYen?: number; assetsYen?: number }>;
+  // 手で直した目安は自動補完で上書きしない
+  milestonesManual?: Record<string, { income?: boolean; assets?: boolean }>;
+  // 暮らしの要望の具体選択（家・旅行・教育・車・老後）
+  wantDetails?: Record<string, { choice?: string; note?: string }>;
   exportProfile?: {
     education?: string; qualifications?: string; selfPr?: string; summary?: string;
   };
