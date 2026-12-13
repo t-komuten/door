@@ -8,7 +8,7 @@ import { projectAssets, requiredMonthlySaving } from "./lib/calc";
 import { unknownAmounts } from "./lib/coachCheck";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
-import { Bars, Fold, Legend } from "./components/ui";
+import { AreaChart, ColumnChart, CompareBars, Fold, GapChart, Legend, StackedBar } from "./components/ui";
 import { manYen, numOrNull } from "./lib/format";
 import { supabase } from "./lib/supabase";
 import {
@@ -415,26 +415,25 @@ export default function App() {
                       ? <>今のペースだと、10年後の資産は <strong>{manYen(calc.projected)}</strong> の見込みです。</>
                       : <>資産や積立を入れると、10年後の見込みが出ます。</>}
                     {calc.assetGap != null && calc.input.targetAssetsYen != null
-                      ? <> 目標 {manYen(calc.input.targetAssetsYen)} との差は {manYen(calc.assetGap)}。この差をどう埋めるかは、あなたが決めることです。</>
+                      ? <> 目標との差は下のとおりです。この差をどう埋めるかは、あなたが決めることです。</>
                       : hasProjection
                         ? <> 目標を「これから」で置くと、差が見えるようになります。</>
                         : null}
                   </p>
+                  {calc.assetGap != null && calc.input.targetAssetsYen != null && (
+                    <GapChart projected={calc.projected} target={calc.input.targetAssetsYen}
+                      projectedText={manYen(calc.projected)}
+                      targetText={manYen(calc.input.targetAssetsYen)}
+                      gapText={manYen(calc.assetGap)} />
+                  )}
+                  {assump.targetIncomeYen != null && profile.current_income_yen != null && (
+                    <GapChart projected={profile.current_income_yen} target={assump.targetIncomeYen}
+                      projectedText={manYen(profile.current_income_yen)}
+                      targetText={manYen(assump.targetIncomeYen)}
+                      gapText={manYen(calc.incomeGap)}
+                      projectedLabel="今の年収" targetLabel="必要な年収" />
+                  )}
                 </section>
-                {hasProjection && (
-                  <section className="card">
-                    <h2>時間軸</h2>
-                    <Bars items={calc.timeline.map((t) => ({
-                      label: `${t.years}年後`, value: t.assets, text: manYen(t.assets),
-                    }))} />
-                    {calc.timeline.some((t) => t.milestone?.incomeYen) && (
-                      <p className="lead">年収の目標：
-                        {calc.timeline.filter((t) => t.milestone?.incomeYen)
-                          .map((t) => `${t.years}年後 ${manYen(t.milestone?.incomeYen)}`).join("／")}
-                      </p>
-                    )}
-                  </section>
-                )}
               </>
               </>
             )}
@@ -578,6 +577,42 @@ export default function App() {
             </Fold>
             <section className="card">
               <h2>時間軸と物語</h2>
+              {assump.targetIncomeYen != null && profile.current_income_yen != null && (
+                <>
+                  <h3>年収の道</h3>
+                  <ColumnChart
+                    caption={`現在 ${manYen(profile.current_income_yen)} → 10年後 ${manYen(assump.targetIncomeYen)}`}
+                    items={[
+                      { label: "現在", value: profile.current_income_yen, text: manYen(profile.current_income_yen) },
+                      ...YEARS.map((y) => {
+                        const v = y === 10 ? assump.targetIncomeYen
+                          : assump.milestones?.[String(y)]?.incomeYen;
+                        return { label: `${y}年後`, value: v ?? 0, text: manYen(v) };
+                      }),
+                    ]} />
+                </>
+              )}
+              {hasProjection && (
+                <>
+                  <h3>資産の増え方</h3>
+                  <AreaChart
+                    points={[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((y) => ({
+                      year: y,
+                      value: projectAssets({ ...calc.input, targetAssetsYen: 0, years: y }),
+                    }))}
+                    target={calc.input.targetAssetsYen}
+                    targetText={calc.input.targetAssetsYen != null
+                      ? manYen(calc.input.targetAssetsYen) : undefined} />
+                  <CompareBars items={[
+                    { label: "今のペース", value: calc.projected,
+                      text: manYen(calc.projected), tone: "current" as const },
+                    ...(calc.input.targetAssetsYen != null ? [{
+                      label: "目標資産", value: calc.input.targetAssetsYen,
+                      text: manYen(calc.input.targetAssetsYen), tone: "target" as const,
+                    }] : []),
+                  ]} />
+                </>
+              )}
               {calc.timeline.map((t) => (
                 <div key={t.years} className="row">
                   <strong>{t.years}年後</strong>
@@ -690,6 +725,12 @@ export default function App() {
                 {assump.targetIncomeYen != null
                   ? <div className="row">年収：目標 {manYen(assump.targetIncomeYen)} に対して、いま {manYen(profile.current_income_yen)}。差は {manYen(calc.incomeGap)} です。</div>
                   : <div className="row">年収の目標はまだ置かれていません。</div>}
+                {calc.assetGap != null && calc.input.targetAssetsYen != null && (
+                  <GapChart projected={calc.projected} target={calc.input.targetAssetsYen}
+                    projectedText={manYen(calc.projected)}
+                    targetText={manYen(calc.input.targetAssetsYen)}
+                    gapText={manYen(calc.assetGap)} />
+                )}
               </section>
             )}
             <p className="lead">
@@ -729,19 +770,15 @@ export default function App() {
                     const grown = Math.round((profile.current_assets_yen ?? 0) * Math.pow(1 + calc.input.annualReturnRate, 10));
                     const contributed = (profile.monthly_saving_yen ?? 0) * 120;
                     const returns = Math.max(0, calc.projected - grown - contributed);
-                    const total = Math.max(1, calc.projected);
                     const rows: [string, number][] = [
                       ["今の資産が育つ分", grown], ["積立の元本", contributed], ["運用で増える分", returns],
                     ];
                     return (
                       <>
                         <h3>見込みの内訳</h3>
-                        {rows.map(([label, v]) => (
-                          <div key={label} className="row">
-                            {label}　{manYen(v)}（{Math.round((v / total) * 100)}%）
-                          </div>
-                        ))}
-                        <Bars items={rows.map(([label, v]) => ({ label, value: v, text: manYen(v) }))} />
+                        <StackedBar segments={rows.map(([label, v]) => ({
+                          label, value: v, text: manYen(v),
+                        }))} />
                       </>
                     );
                   })()}
