@@ -169,3 +169,100 @@ button.primary.save-btn { width: auto; margin: 0; padding: 10px 18px; background
 .hero-panel .lead { color: rgba(255,255,255,.85); }
 .hero-panel h2 { color: #fff; }
 .hero-panel button.ghost { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.5); }
+
+/* プロトタイプ再現（2026-12-13 スクショ正本）: 明るい背景、進捗バー付きヘッダー、
+   あいさつカード＋紺ヒーロー、選択中タブは紺塗り、下部に保存ボタン。
+   意図的変更（タブ小ヒントなし／ロゴ／タグライン）は維持。 */
+body { background: #eef1f8; }
+.shell { background: #f5f7fc; box-shadow: 0 0 40px rgba(30,42,90,.10); }
+header { background: transparent; color: #171a26; padding: 18px 16px 4px; display: block; }
+.header-row { display: flex; align-items: center; gap: 12px; }
+header .brand { display: flex; align-items: center; gap: 10px; color: #171a26; flex: none; }
+.brand-tile { width: 38px; height: 38px; border-radius: 10px; background: #1e2a5a; color: #fff;
+  display: flex; align-items: center; justify-content: center; }
+header .name { font-size: 19px; font-weight: 800; letter-spacing: .03em; }
+.header-progress { flex: 1; height: 10px; border-radius: 999px; background: #dde4f2; overflow: hidden; }
+.header-progress > span { display: block; height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, #34519e, #1e2a5a); transition: width .3s ease; }
+.header-tab { flex: none; font-size: 15px; font-weight: 700; color: #5b6172; min-width: 44px; text-align: right; }
+.header-sub { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.header-link { border: 0; background: transparent; padding: 4px 0; font-size: 16px; font-weight: 700; color: #1e2a5a; cursor: pointer; }
+.header-precision { font-size: 15px; font-weight: 700; color: #5b6172; display: flex; align-items: center; gap: 12px; }
+.header-logout { border: 0; background: transparent; padding: 4px 0; font-size: 13px; color: #8a93a8; cursor: pointer; }
+main { padding: 14px 16px 24px; }
+.card { border-radius: 20px; border-color: #e3e9f4; box-shadow: 0 6px 18px rgba(30,42,90,.06); margin: 16px 0; padding: 20px; }
+.greeting-card { border-radius: 20px; padding: 22px 20px 20px; margin: 6px 0 16px;
+  background: linear-gradient(180deg, #eef2fd, #e4ebfb);
+  box-shadow: 0 8px 22px rgba(30,42,90,.08); }
+.scene-img { width: 100%; max-width: 400px; height: auto; display: block; margin: 0 auto; }
+.greeting-text { color: #1e2a5a; font-size: 16px; line-height: 1.85; margin: 14px 2px 0; }
+.greeting-text strong { font-weight: 800; }
+.hero-panel { border-radius: 24px; padding: 28px 20px 24px;
+  background: radial-gradient(circle at 85% 0%, rgba(255,255,255,.25), transparent 55%),
+    linear-gradient(150deg, #35519e, #1e2a5a 55%, #141f45); }
+.hero-label { font-size: 16px; }
+.hero-value { font-size: 58px; }
+.hero-panel .lead { font-size: 16px; margin: 2px 0 18px; }
+.hero-button { border: 1.5px solid rgba(255,255,255,.55); background: rgba(255,255,255,.10); color: #fff;
+  border-radius: 999px; padding: 13px 22px; font-size: 16px; font-weight: 700; cursor: pointer; }
+button.primary { background: #1e2a5a; border-radius: 14px; box-shadow: 0 8px 18px rgba(30,42,90,.22); }
+button.ghost { border-color: #b9c6de; color: #1e2a5a; border-radius: 14px; }
+button.choice { border-color: #d7e0f0; border-radius: 16px; }
+button.choice[aria-pressed="true"] { border-color: #1e2a5a; background: #e7eef9; }
+.chip { border-color: #c9d6ea; color: #1e2a5a; }
+.chip[aria-pressed="true"] { background: #1e2a5a; }
+.unsaved { padding: 8px 16px 0; font-size: 14px; color: #171a26; background: #fff;
+  border-top: 1px solid #e3e9f4; }
+nav.tabs { background: #fff; border-top: 1px solid #e3e9f4; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  gap: 2px; align-items: stretch; }
+nav.tabs button { color: #5b6172; border-radius: 16px; padding: 9px 1px 8px; }
+nav.tabs button[aria-pressed="true"] { background: #1e2a5a; color: #fff; }
+.tab-label { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+nav.tabs button.tab-save { flex: none; display: flex; flex-direction: row; align-items: center; gap: 6px;
+  background: #1e2a5a; color: #fff; border-radius: 14px; padding: 0 16px; margin-left: 6px;
+  font-size: 16px; font-weight: 800; }
+nav.tabs button.tab-save:disabled { opacity: .45; }
+.onboarding h1 { font-size: 26px; }
+.age-value { color: #1e2a5a; }
+@media (max-width: 420px) { .hero-value { font-size: 46px; } .tab-label { font-size: 11.5px; } }
+
+/* プロトタイプ実物仕様（精査結果）: 色・カード・フォント・選択肢・ギャップ橙 */
+:root { font-family: "Zen Kaku Gothic New", system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+body { background: #eceef5; color: #171a26; }
+.shell { max-width: 576px; background: #f6f7fa; }
+header { position: sticky; top: 0; z-index: 20; background: rgba(246,247,250,.88);
+  backdrop-filter: blur(10px); padding: 14px 16px 8px; }
+.brand-tile { width: 30px; height: 30px; border-radius: 26%;
+  background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a); }
+main { padding: 10px 16px 160px; }
+.card { background: #fff; border-radius: 14px; border: 1px solid #d8dce8;
+  box-shadow: 0 1px 2px rgba(23,26,38,.05), 0 10px 28px -14px rgba(30,42,90,.22);
+  margin: 16px 0; padding: 20px; }
+.greeting-card { background: #e2e7f3; border-radius: 14px; box-shadow: none; }
+.greeting-card .scene-img { max-height: 208px; object-fit: contain; }
+.greeting-text { color: #26305c; }
+.hero-panel { border-radius: 24px; border: 0;
+  background: radial-gradient(circle at 85% 0%, rgba(255,255,255,.30), transparent 55%),
+    radial-gradient(circle at 0% 100%, rgba(143,163,232,.35), transparent 55%),
+    linear-gradient(140deg, #35519e, #1e2a5a 55%, #121e42); }
+.hero-value { font-size: 56px; font-weight: 900; }
+.tab-heading { margin: 18px 0 4px; }
+.tab-heading::before { content: ""; display: block; width: 48px; height: 6px;
+  border-radius: 999px; background: #1e2a5a; margin-bottom: 10px; }
+.tab-heading h1 { font-size: 24px; font-weight: 900; margin: 0; }
+.onboarding h1 { font-size: 28px; font-weight: 900; }
+button.choice { min-height: 52px; border-radius: 14px; border-color: #d8dce8; font-weight: 700; }
+button.choice[aria-pressed="true"] { background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a);
+  color: #fff; border-color: transparent; }
+button.choice[aria-pressed="true"]::after { content: " ✓"; }
+button.choice.muted { border-style: dashed; }
+.chip[aria-pressed="true"] { background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a); }
+button.primary { background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a); border-radius: 12px; min-height: 52px; }
+.age-value { font-size: 60px; font-weight: 900; }
+button.stepper { width: 56px; height: 56px; }
+.gap-seg { background: #e4572e; box-shadow: none; }
+.gap-amount { color: #e4572e; font-weight: 900; }
+.gap-legend { color: #e4572e; }
+.card.first-step { border: 2px solid #1e2a5a; }
+nav.tabs button[aria-pressed="true"], nav.tabs button.tab-save {
+  background: linear-gradient(135deg, #2e4484, #1e2a5a 55%, #16224a); }
