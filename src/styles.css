@@ -67,3 +67,27 @@ button.stepper { width: 48px; height: 48px; border-radius: 50%; border: 1.5px so
 input[type="range"] { padding: 0; border: 0; accent-color: #24508f; }
 button.back { margin-top: 22px; border: 0; background: transparent; color: #5a6a84; font-size: 14px; padding: 6px 0; }
 .chip { cursor: pointer; }
+
+/* プロトタイプ寄せ: 見るだけ／直せるバッジ、フォールド、棒グラフ、結論見出し */
+.legend { color: #5a6a84; font-size: 13px; margin: 4px 0 14px; line-height: 2; }
+.role-badge { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; margin-left: 8px; vertical-align: 2px; }
+.role-badge.view { border: 1.5px dashed #93a7c4; color: #5a6a84; background: #f4f7fb; }
+.role-badge.edit { border: 1.5px solid #13294b; color: #fff; background: #13294b; }
+.legend .role-badge { margin: 0 4px; }
+.card.fold { padding: 14px 16px; }
+.fold-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 0; background: transparent; padding: 2px 0; cursor: pointer; text-align: left; }
+.fold-title { font-size: 17px; font-weight: 700; color: #16233c; }
+.fold-plus { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid #c9d6ea; background: #fff; color: #13294b; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+.fold-supplement { color: #5a6a84; font-size: 13px; line-height: 1.6; margin: 6px 0 0; }
+.fold-body { margin-top: 10px; }
+.fold-body .card { box-shadow: none; margin: 0; border: 0; padding: 0; }
+.headline { font-size: 20px; font-weight: 800; color: #13294b; line-height: 1.55; margin: 6px 0; }
+.card.first-step { border: 2px solid #13294b; }
+.bars { margin: 10px 0; display: flex; flex-direction: column; gap: 10px; }
+.bar-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.bar-label { flex: none; width: 92px; color: #45536b; }
+.bar-track { flex: 1; height: 14px; border-radius: 999px; background: #e7eef9; overflow: hidden; }
+.bar-fill { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #24508f, #4a7fc4); }
+.bar-text { flex: none; min-width: 86px; text-align: right; font-weight: 700; color: #13294b; }
+.age-row.small { margin: 8px 0 4px; }
+.age-row.small .age-value { font-size: 36px; min-width: 100px; }

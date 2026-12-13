@@ -8,6 +8,7 @@ import { projectAssets, requiredMonthlySaving } from "./lib/calc";
 import { unknownAmounts } from "./lib/coachCheck";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
+import { Bars, Fold, Legend } from "./components/ui";
 import { manYen, numOrNull } from "./lib/format";
 import { supabase } from "./lib/supabase";
 import {
@@ -40,6 +41,48 @@ function TabIcon({ id }: { id: TabId }) {
   );
 }
 
+
+// 10年後の目標から1/3/5年を等比逆算で補完。手で直した目安は上書きしない。
+function backcast(a: Assumptions, profile?: Profile): Assumptions {
+  const milestones = { ...a.milestones };
+  const fill = (target: number | undefined, current: number | null | undefined,
+    key: "incomeYen" | "assetsYen", manualKey: "income" | "assets") => {
+    if (target == null || target <= 0) return;
+    const from = current != null && current > 0 ? current : target / 2;
+    for (const y of [1, 3, 5]) {
+      if (a.milestonesManual?.[String(y)]?.[manualKey]) continue;
+      const v = Math.round(from * Math.pow(target / from, y / 10));
+      milestones[String(y)] = { ...milestones[String(y)], [key]: v };
+    }
+  };
+  fill(a.targetIncomeYen, profile?.current_income_yen, "incomeYen", "income");
+  fill(a.targetAssetsYen, profile?.current_assets_yen, "assetsYen", "assets");
+  return { ...a, milestones };
+}
+
+
+// 「試す」: 本人が数字を触って反応を見る場所。提案ではなく探索。
+function TryNumbers({ profile, rate }: { profile: Profile; rate: number }) {
+  const [saving, setSaving] = useState(profile.monthly_saving_yen ?? 0);
+  const [r, setR] = useState(Math.round(rate * 100));
+  const projected = projectAssets({
+    currentIncomeYen: profile.current_income_yen ?? 0,
+    currentAssetsYen: profile.current_assets_yen ?? 0,
+    monthlySavingYen: saving, targetAssetsYen: 0, years: 10, annualReturnRate: r / 100,
+  });
+  return (
+    <>
+      <label>毎月の積立（試し）: {manYen(saving)}</label>
+      <input type="range" min={0} max={1000000} step={10000} value={saving}
+        onChange={(e) => setSaving(Number(e.target.value))} aria-label="毎月の積立（試し）" />
+      <label>想定利回り（試し）: 年{r}%</label>
+      <input type="range" min={0} max={10} step={1} value={r}
+        onChange={(e) => setR(Number(e.target.value))} aria-label="想定利回り（試し）" />
+      <p className="lead">この条件だと、10年後の資産は <strong>{manYen(projected)}</strong> の見込みです。</p>
+    </>
+  );
+}
+
 export default function App() {
   const [tab, setTab] = useState<TabId>("summary");
   const [session, setSession] = useState<Session | null>(null);
@@ -57,6 +100,7 @@ export default function App() {
   const [coachBusy, setCoachBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [savedProfile, setSavedProfile] = useState<Profile>(EMPTY_PROFILE);
 
   useEffect(() => {
     if (!supabase) { setReady(true); return; }
@@ -76,7 +120,7 @@ export default function App() {
       supabase.from("plans").select("*").eq("user_id", uid)
         .order("computed_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
-    if (p.data) setProfile({ ...EMPTY_PROFILE, ...p.data });
+    if (p.data) { const pr = { ...EMPTY_PROFILE, ...p.data }; setProfile(pr); setSavedProfile(pr); }
     if (c.data) setCareers(c.data.map((x) => ({ ...x, achievements: x.achievements ?? [] })));
     if (s.data) setSkills(s.data);
     if (sal.data) setSalary(sal.data);
@@ -114,8 +158,10 @@ export default function App() {
       user_id: session.user.id, ...next, updated_at: new Date().toISOString(),
     });
     setBusy(false);
+    if (!error) setSavedProfile(next);
     say(error ? `保存できませんでした: ${error.message}` : "保存しました。", !!error);
   }
+  const profileDirty = JSON.stringify(profile) !== JSON.stringify(savedProfile);
 
   async function saveAssump(next: Assumptions) {
     if (!supabase || !session) return;
@@ -328,7 +374,16 @@ export default function App() {
         ) : tab === "summary" ? (
           <>
             <h1>まとめ</h1>
+            <Legend />
             {!hasNumbers ? emptyGuide : (
+              <>
+                {Object.values(decisions).find(Boolean) && (
+                  <section className="card first-step">
+                    <h2>最初の一手</h2>
+                    <p className="headline">{Object.values(decisions).find(Boolean)}</p>
+                    <p className="lead">あなたが決めたことです。「やること」でいつでも書き換えられます。</p>
+                  </section>
+                )}
               <>
                 {/* いきなり資産の結論を出さない。大事にしたいことと、入力した事実の映し返しから入る。 */}
                 {assump.wants && assump.wants.length > 0 && (
@@ -369,36 +424,45 @@ export default function App() {
                 {hasProjection && (
                   <section className="card">
                     <h2>時間軸</h2>
-                    {calc.timeline.map((t) => (
-                      <div key={t.years} className="row">
-                        {t.years}年後　資産 {manYen(t.assets)}
-                        {t.milestone?.incomeYen ? `／年収の目標 ${manYen(t.milestone.incomeYen)}` : ""}
-                      </div>
-                    ))}
+                    <Bars items={calc.timeline.map((t) => ({
+                      label: `${t.years}年後`, value: t.assets, text: manYen(t.assets),
+                    }))} />
+                    {calc.timeline.some((t) => t.milestone?.incomeYen) && (
+                      <p className="lead">年収の目標：
+                        {calc.timeline.filter((t) => t.milestone?.incomeYen)
+                          .map((t) => `${t.years}年後 ${manYen(t.milestone?.incomeYen)}`).join("／")}
+                      </p>
+                    )}
                   </section>
                 )}
               </>
+              </>
             )}
             {Object.values(decisions).some(Boolean) && (
-              <section className="card">
-                <h2>決めたこと</h2>
+              <Fold title="決めたこと" role="view" supplement="「やること」で書いた言葉です。" defaultOpen>
                 {decisions.earn && <div className="row">稼ぎ方: {decisions.earn}</div>}
                 {decisions.use && <div className="row">使い方: {decisions.use}</div>}
                 {decisions.time && <div className="row">時間のかけ方: {decisions.time}</div>}
                 {decisions.goal && <div className="row">目標の置き方: {decisions.goal}</div>}
-              </section>
+              </Fold>
             )}
             {hasNumbers && (
               <section className="card">
                 <h2>AIに壁打ちする</h2>
                 <p className="lead">
-                  数字と、あなたが書いた言葉をGoogle Gemini APIに送ります。
-                  金額の提案はしません。決めるのはあなたです。
+                  数字と、あなたが書いた言葉を材料に、AIが映し返して問いを返します。
+                  送る材料は下のとおりです（Google Gemini API）。
                 </p>
                 <div className="chips">
                   {profile.current_income_yen != null && <span className="chip static">年収 {manYen(profile.current_income_yen)}</span>}
                   {calc.assetGap != null && <span className="chip static">資産の差 {manYen(calc.assetGap)}</span>}
-                  {Object.keys(coachWords).map((k) => <span key={k} className="chip static">{k}</span>)}
+                  {Object.keys(coachWords).map((k) => (
+                    <span key={k} className="chip static">{{
+                      scene: "10年後の場面", origin: "設計の原点",
+                      decision_earn: "決めたこと（稼ぎ方）", decision_use: "決めたこと（使い方）",
+                      decision_time: "決めたこと（時間のかけ方）", decision_goal: "決めたこと（目標の置き方）",
+                    }[k] ?? k}</span>
+                  ))}
                 </div>
                 <button className="primary" disabled={coachBusy} onClick={runCoach}>
                   {coachBusy ? "考えています…" : "壁打ちする"}
@@ -417,26 +481,111 @@ export default function App() {
         ) : tab === "future" ? (
           <>
             <h1>これから</h1>
+            <Legend />
             <p className="lead">10年後を言葉で描いて、数字の目標を置きます。書いた言葉は「まとめ」と壁打ちに出ます。</p>
-            <label>10年後の場面</label>
-            <textarea rows={3} defaultValue={assump.scene ?? ""} key={assump.scene ?? ""}
-              onBlur={(e) => saveAssump({ ...assump, scene: e.target.value })} />
-            <label>設計の原点（なぜやるのか）</label>
-            <textarea rows={3} defaultValue={assump.story?.origin ?? ""} key={assump.story?.origin ?? ""}
-              onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, origin: e.target.value } })} />
-            {numField("10年後の年収目標（円）", assump.targetIncomeYen,
-              (v) => saveAssump({ ...assump, targetIncomeYen: v ?? undefined }))}
-            {numField("10年後の資産目標（円）", assump.targetAssetsYen,
-              (v) => saveAssump({ ...assump, targetAssetsYen: v ?? undefined }))}
             <section className="card">
-              <h2>途中の目安</h2>
-              {YEARS.map((y) => (
+              <h2>言葉で描く10年後</h2>
+              {assump.scene
+                ? <p className="headline">{assump.scene}</p>
+                : <p className="lead">下の「10年後の場面」に書くと、ここに大きく出ます。</p>}
+              <div className="chips">
+                {(assump.wants ?? []).map((w) => <span key={w} className="chip static">{w}</span>)}
+                {assump.targetIncomeYen != null && <span className="chip static">年収の目標 {manYen(assump.targetIncomeYen)}</span>}
+                {assump.targetAssetsYen != null && <span className="chip static">資産の目標 {manYen(assump.targetAssetsYen)}</span>}
+                {skills.slice(0, 3).map((sk) => (
+                  <span key={sk.id} className="chip static">{SKILL_LABELS[sk.category_code] ?? sk.category_code}</span>
+                ))}
+              </div>
+            </section>
+            <Fold title="物語を書く" role="edit" supplement="書いた言葉は「まとめ」と壁打ちの材料になります。" defaultOpen>
+              <label>10年後の場面（「まとめ」の冒頭と壁打ちに出ます）</label>
+              <textarea rows={3} defaultValue={assump.scene ?? ""} key={assump.scene ?? ""}
+                placeholder="例：朝、庭のある家でコーヒーを飲んでから仕事を始める"
+                onBlur={(e) => saveAssump({ ...assump, scene: e.target.value })} />
+              <label>設計の原点（なぜやるのか。壁打ちの材料になります）</label>
+              <textarea rows={3} defaultValue={assump.story?.origin ?? ""} key={assump.story?.origin ?? ""}
+                onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, origin: e.target.value } })} />
+              <label>いま（現在地の物語。下の時間軸に並びます）</label>
+              <textarea rows={2} defaultValue={assump.story?.now ?? ""} key={assump.story?.now ?? ""}
+                onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, now: e.target.value } })} />
+              <label>次の一歩（1〜3年の物語。下の時間軸に並びます）</label>
+              <textarea rows={2} defaultValue={assump.story?.next ?? ""} key={assump.story?.next ?? ""}
+                onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, next: e.target.value } })} />
+              <label>10年後（到達点の物語。下の時間軸に並びます）</label>
+              <textarea rows={2} defaultValue={assump.story?.tenYears ?? ""} key={assump.story?.tenYears ?? ""}
+                onBlur={(e) => saveAssump({ ...assump, story: { ...assump.story, tenYears: e.target.value } })} />
+            </Fold>
+            <Fold title="暮らしの要望" role="edit" supplement="家・旅行・教育・車・老後。決めていないものは、そのままで大丈夫です。">
+              {([
+                ["house", "家", ["買う", "買わない", "決めていない"]],
+                ["travel", "旅行", ["年1回は行きたい", "たまにでいい", "決めていない"]],
+                ["education", "子どもの教育", ["しっかりかけたい", "ほどほどに", "決めていない"]],
+                ["car", "車", ["持ちたい", "持たない", "決めていない"]],
+                ["oldage", "老後の暮らし", ["ゆとりを持ちたい", "質素でいい", "決めていない"]],
+              ] as const).map(([key, label, choices]) => (
+                <div key={key}>
+                  <label>{label}</label>
+                  <div className="chips">
+                    {choices.map((c) => (
+                      <button key={c} className="chip"
+                        aria-pressed={assump.wantDetails?.[key]?.choice === c}
+                        onClick={() => saveAssump({ ...assump, wantDetails: {
+                          ...assump.wantDetails,
+                          [key]: { ...assump.wantDetails?.[key], choice: c },
+                        } })}>{c}</button>
+                    ))}
+                    <button className="chip"
+                      aria-pressed={assump.wantDetails?.[key]?.choice === "どれも違う"}
+                      onClick={() => saveAssump({ ...assump, wantDetails: {
+                        ...assump.wantDetails,
+                        [key]: { ...assump.wantDetails?.[key], choice: "どれも違う" },
+                      } })}>どれも違う</button>
+                  </div>
+                  <input placeholder="一言（任意）" defaultValue={assump.wantDetails?.[key]?.note ?? ""}
+                    key={assump.wantDetails?.[key]?.note ?? ""}
+                    onBlur={(e) => saveAssump({ ...assump, wantDetails: {
+                      ...assump.wantDetails,
+                      [key]: { ...assump.wantDetails?.[key], note: e.target.value },
+                    } })} />
+                </div>
+              ))}
+            </Fold>
+            <Fold title="数字の目標と途中の目安" role="edit"
+              supplement="10年後を入れると、1年・3年・5年後は等比で自動で埋まります。手で直したところは、そのまま残ります。"
+              defaultOpen>
+              {numField("10年後の年収目標（円）", assump.targetIncomeYen,
+                (v) => saveAssump(backcast({ ...assump, targetIncomeYen: v ?? undefined }, profile)))}
+              {numField("10年後の資産目標（円）", assump.targetAssetsYen,
+                (v) => saveAssump(backcast({ ...assump, targetAssetsYen: v ?? undefined }, profile)))}
+              {YEARS.filter((y) => y < 10).map((y) => (
                 <div key={y}>
                   {numField(`${y}年後の年収目標（円）`, assump.milestones?.[String(y)]?.incomeYen,
-                    (v) => saveAssump({ ...assump, milestones: {
-                      ...assump.milestones,
-                      [String(y)]: { ...assump.milestones?.[String(y)], incomeYen: v ?? undefined },
-                    } }))}
+                    (v) => saveAssump({ ...assump,
+                      milestones: { ...assump.milestones,
+                        [String(y)]: { ...assump.milestones?.[String(y)], incomeYen: v ?? undefined } },
+                      milestonesManual: { ...assump.milestonesManual,
+                        [String(y)]: { ...assump.milestonesManual?.[String(y)], income: true } },
+                    }))}
+                  {numField(`${y}年後の資産目標（円）`, assump.milestones?.[String(y)]?.assetsYen,
+                    (v) => saveAssump({ ...assump,
+                      milestones: { ...assump.milestones,
+                        [String(y)]: { ...assump.milestones?.[String(y)], assetsYen: v ?? undefined } },
+                      milestonesManual: { ...assump.milestonesManual,
+                        [String(y)]: { ...assump.milestonesManual?.[String(y)], assets: true } },
+                    }))}
+                </div>
+              ))}
+            </Fold>
+            <section className="card">
+              <h2>時間軸と物語</h2>
+              {calc.timeline.map((t) => (
+                <div key={t.years} className="row">
+                  <strong>{t.years}年後</strong>
+                  {t.milestone?.incomeYen ? `　年収 ${manYen(t.milestone.incomeYen)}` : ""}
+                  {t.milestone?.assetsYen ? `　資産 ${manYen(t.milestone.assetsYen)}` : ""}
+                  {t.years === 1 && assump.story?.now && <div className="lead">{assump.story.now}</div>}
+                  {t.years === 3 && assump.story?.next && <div className="lead">{assump.story.next}</div>}
+                  {t.years === 10 && assump.story?.tenYears && <div className="lead">{assump.story.tenYears}</div>}
                 </div>
               ))}
             </section>
@@ -444,66 +593,105 @@ export default function App() {
         ) : tab === "me" ? (
           <>
             <h1>いまの私</h1>
-            <p className="lead">分かる範囲で大丈夫です。あとから直せます。</p>
-            {numField("年齢", profile.age, (v) => setProfile({ ...profile, age: v }))}
-            <label>今の仕事・役割</label>
-            <input value={profile.current_job_title ?? ""}
-              onChange={(e) => setProfile({ ...profile, current_job_title: e.target.value })} />
-            {numField("年収（円）", profile.current_income_yen,
-              (v) => setProfile({ ...profile, current_income_yen: v }))}
-            {numField("今の資産（円）", profile.current_assets_yen,
-              (v) => setProfile({ ...profile, current_assets_yen: v }))}
-            {numField("毎月の積立（円）", profile.monthly_saving_yen,
-              (v) => setProfile({ ...profile, monthly_saving_yen: v }))}
-            <button className="primary" disabled={busy} onClick={() => saveProfile()}>保存する</button>
-            <button className="ghost" onClick={() => setShowOnboarding(true)}>入口の質問をもう一度</button>
-
-            <DocImport onApprove={approveDraft} busy={busy} />
-
-            {careers.length > 0 && (
-              <section className="card">
-                <h2>経歴</h2>
-                {careers.map((c) => (
+            <Legend />
+            <section className="card">
+              <h2>登録の状況</h2>
+              <div className="chips">
+                <span className="chip static">プロフィール {profileDirty ? "未保存の変更あり" : factRows.length ? "登録済み" : "まだ"}</span>
+                <span className="chip static">経歴 {careers.length}件</span>
+                <span className="chip static">スキル {skills.length}件</span>
+                <span className="chip static">収入の記録 {salary.length}年分</span>
+              </div>
+              <p className="lead">分かる範囲で大丈夫です。あとから直せます。</p>
+            </section>
+            <Fold title="プロフィール" role="edit" supplement="年齢・仕事・年収・資産・積立。保存ボタンで確定します。" defaultOpen>
+              <label>年齢</label>
+              <div className="age-row small">
+                <button className="stepper" aria-label="1歳下げる"
+                  onClick={() => setProfile({ ...profile, age: Math.max(18, (profile.age ?? 35) - 1) })}>−</button>
+                <div className="age-value">{profile.age ?? "—"}<span>歳</span></div>
+                <button className="stepper" aria-label="1歳上げる"
+                  onClick={() => setProfile({ ...profile, age: Math.min(85, (profile.age ?? 35) + 1) })}>＋</button>
+              </div>
+              <input type="range" min={18} max={85} value={profile.age ?? 35} aria-label="年齢"
+                onChange={(e) => setProfile({ ...profile, age: Number(e.target.value) })} />
+              <label>今の仕事・役割</label>
+              <input value={profile.current_job_title ?? ""}
+                onChange={(e) => setProfile({ ...profile, current_job_title: e.target.value })} />
+              {numField("年収（円）", profile.current_income_yen,
+                (v) => setProfile({ ...profile, current_income_yen: v }))}
+              {numField("今の資産（円）", profile.current_assets_yen,
+                (v) => setProfile({ ...profile, current_assets_yen: v }))}
+              {numField("毎月の積立（円）", profile.monthly_saving_yen,
+                (v) => setProfile({ ...profile, monthly_saving_yen: v }))}
+              <button className="primary" disabled={busy || !profileDirty} onClick={() => saveProfile()}>
+                {profileDirty ? "保存する" : "保存済み"}
+              </button>
+              <button className="ghost" onClick={() => setShowOnboarding(true)}>入口の質問をもう一度</button>
+            </Fold>
+            <Fold title="書類から入れる" role="edit"
+              supplement="選ぶ → 読み取る → 確認。承認するまで何も入りません。">
+              <DocImport onApprove={approveDraft} busy={busy} />
+            </Fold>
+            <Fold title={`経歴（${careers.length}件）`} role="view"
+              supplement={careers.length ? "書類を取り込むと、ここに増えます。" : "まだありません。書類から入れると下書きができます。"}>
+              {careers.length === 0
+                ? <p className="lead">まだありません。</p>
+                : careers.map((c) => (
                   <div key={c.id} className="row">
                     <strong>{c.company_name ?? "（会社名なし）"}</strong>
                     {c.title ? `　${c.title}` : ""}　{c.start_ym ?? ""}〜{c.end_ym ?? "現在"}
                     <button className="mini" onClick={() => deleteRow("careers", c.id)}>消す</button>
                   </div>
                 ))}
-              </section>
-            )}
-            {skills.length > 0 && (
-              <section className="card">
-                <h2>スキル</h2>
-                {skills.map((s) => (
-                  <div key={s.id} className="row">
-                    {SKILL_LABELS[s.category_code] ?? s.category_code}
-                    {s.note ? `: ${s.note}` : ""}
-                    <button className="mini" onClick={() => deleteRow("user_skills", s.id)}>消す</button>
+            </Fold>
+            <Fold title={`スキル（${skills.length}件）`} role="view"
+              supplement={skills.length ? "誰にでも使える汎用カテゴリで持っています。" : "まだありません。"}>
+              {skills.length === 0
+                ? <p className="lead">まだありません。</p>
+                : skills.map((sk) => (
+                  <div key={sk.id} className="row">
+                    {SKILL_LABELS[sk.category_code] ?? sk.category_code}
+                    {sk.note ? `: ${sk.note}` : ""}
+                    <button className="mini" onClick={() => deleteRow("user_skills", sk.id)}>消す</button>
                   </div>
                 ))}
-              </section>
-            )}
-            {salary.length > 0 && (
-              <section className="card">
-                <h2>収入の推移</h2>
-                {salary.map((s) => (
-                  <div key={s.id} className="row">
-                    {s.year}年　額面 {manYen(s.gross_yen)}／手取り {manYen(s.take_home_yen)}
-                    {s.source === "ai_payslip_estimate" ? "（推定）" : ""}
-                    <button className="mini" onClick={() => deleteRow("salary_history", s.id)}>消す</button>
+            </Fold>
+            <Fold title={`収入の推移（${salary.length}年分）`} role="view"
+              supplement={salary.length ? "額面と手取りの差が見えます。" : "まだありません。給与明細や源泉徴収票から入れられます。"}>
+              {salary.length === 0
+                ? <p className="lead">まだありません。</p>
+                : salary.map((sal) => (
+                  <div key={sal.id} className="row">
+                    {sal.year}年　額面 {manYen(sal.gross_yen)}／社保 {manYen(sal.social_insurance_yen)}／手取り {manYen(sal.take_home_yen)}
+                    {sal.source === "ai_payslip_estimate" ? "（推定）" : ""}
+                    <button className="mini" onClick={() => deleteRow("salary_history", sal.id)}>消す</button>
                   </div>
                 ))}
-              </section>
-            )}
-            <ExportDocs careers={careers} skills={skills} salary={salary}
-              exportProfile={assump.exportProfile ?? {}}
-              onSaveProfile={(p) => saveAssump({ ...assump, exportProfile: p })} />
+            </Fold>
+            <Fold title="履歴書・職務経歴書を出す" role="edit"
+              supplement="入れた経歴が、そのまま提出できる書類になります。">
+              <ExportDocs careers={careers} skills={skills} salary={salary}
+                exportProfile={assump.exportProfile ?? {}}
+                onSaveProfile={(pr) => saveAssump({ ...assump, exportProfile: pr })} />
+            </Fold>
           </>
         ) : tab === "actions" ? (
           <>
             <h1>やること</h1>
+            <Legend />
             {!hasNumbers && emptyGuide}
+            {hasNumbers && (
+              <section className="card">
+                <h2>いまの差</h2>
+                {calc.assetGap != null && calc.input.targetAssetsYen != null
+                  ? <div className="row">資産：目標 {manYen(calc.input.targetAssetsYen)} に対して、今のペースの見込み {manYen(calc.projected)}。差は {manYen(calc.assetGap)} です。</div>
+                  : <div className="row">資産の目標はまだ置かれていません。「これから」で置くと差が見えます。</div>}
+                {assump.targetIncomeYen != null
+                  ? <div className="row">年収：目標 {manYen(assump.targetIncomeYen)} に対して、いま {manYen(profile.current_income_yen)}。差は {manYen(calc.incomeGap)} です。</div>
+                  : <div className="row">年収の目標はまだ置かれていません。</div>}
+              </section>
+            )}
             <p className="lead">
               差は事実として置きます。どう埋めるかは、あなたの言葉で決めてください。
               書いたことは「まとめ」と壁打ちに出ます。
@@ -520,10 +708,15 @@ export default function App() {
                   })} />
               </div>
             ))}
+            <Fold title="試す" role="edit"
+              supplement="数字を触ると、見込みがその場で変わります。保存はされません。">
+              <TryNumbers profile={profile} rate={calc.input.annualReturnRate} />
+            </Fold>
           </>
         ) : (
           <>
             <h1>お金の内訳</h1>
+            <Legend />
             {!hasProjection ? emptyGuide : (
               <>
                 <section className="card">
@@ -532,6 +725,29 @@ export default function App() {
                   <div className="row">毎月の積立 {profile.monthly_saving_yen != null ? manYen(profile.monthly_saving_yen) : "未入力"}</div>
                   <div className="row">想定利回り 年{Math.round(calc.input.annualReturnRate * 100)}%</div>
                   <div className="row">10年後の見込み {manYen(calc.projected)}</div>
+                  {(() => {
+                    const grown = Math.round((profile.current_assets_yen ?? 0) * Math.pow(1 + calc.input.annualReturnRate, 10));
+                    const contributed = (profile.monthly_saving_yen ?? 0) * 120;
+                    const returns = Math.max(0, calc.projected - grown - contributed);
+                    const total = Math.max(1, calc.projected);
+                    const rows: [string, number][] = [
+                      ["今の資産が育つ分", grown], ["積立の元本", contributed], ["運用で増える分", returns],
+                    ];
+                    return (
+                      <>
+                        <h3>見込みの内訳</h3>
+                        {rows.map(([label, v]) => (
+                          <div key={label} className="row">
+                            {label}　{manYen(v)}（{Math.round((v / total) * 100)}%）
+                          </div>
+                        ))}
+                        <Bars items={rows.map(([label, v]) => ({ label, value: v, text: manYen(v) }))} />
+                      </>
+                    );
+                  })()}
+                  {assump.pensionMonthlyYen != null && (
+                    <div className="row">年金見込み 月{manYen(assump.pensionMonthlyYen)}（年{manYen(assump.pensionMonthlyYen * 12)}）は、老後の暮らしの支えとして別に置いています。</div>
+                  )}
                   {calc.assetGap != null && calc.input.targetAssetsYen != null ? (
                     <>
                       <div className="row">目標 {manYen(calc.input.targetAssetsYen)} との差 {manYen(calc.assetGap)}</div>
@@ -546,6 +762,9 @@ export default function App() {
                 </section>
                 {numField("想定利回り（%）", Math.round((assump.annualReturnRate ?? 0.05) * 100),
                   (v) => saveAssump({ ...assump, annualReturnRate: v != null ? v / 100 : undefined }))}
+                {assump.pensionMonthlyYen == null && (
+                  <p className="lead">年金見込みを入れると、老後の支えが内訳に出ます。分からなければ空のままで大丈夫です。</p>
+                )}
                 {numField("年金見込み（月額・円、未入力でも可）", assump.pensionMonthlyYen,
                   (v) => saveAssump({ ...assump, pensionMonthlyYen: v ?? undefined }))}
               </>
