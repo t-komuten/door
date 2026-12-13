@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { projectAssets, requiredMonthlySaving } from "../src/lib/calc";
+import { assetSeries, lifePlan, precisionLevel, projectAssets, requiredMonthlySaving } from "../src/lib/calc";
 import { unknownAmounts } from "../src/lib/coachCheck";
 import { buildCareerHtml, buildResumeHtml } from "../src/lib/exportDocs";
 
@@ -31,5 +31,19 @@ assert.ok(!career.includes("山田太郎") && !career.includes("秘密株式会�
 assert.ok(career.includes("A社") && career.includes("●●●●○") && career.includes("■実績"));
 const resume = buildResumeHtml({ ...exp, anonymous: false });
 assert.ok(resume.includes("山田太郎") && resume.includes("秘密株式会社"));
+
+// 生涯逆算: 生活費月30万×12×50年=1.8億、家4,000万 → 生涯2.2億、必要年収=2.2億÷35÷0.7
+const lp = lifePlan({ age: 35, monthlyLivingYen: 300_000,
+  wishes: { house: { budgetYen: 40_000_000 } } });
+assert.equal(lp.lifetimeYen, 220_000_000);
+assert.equal(lp.onceYen, 40_000_000);
+assert.equal(lp.yearlyYen, 180_000_000);
+assert.equal(lp.requiredIncomeYen, Math.round(220_000_000 / 30 / 0.7));
+assert.equal(lifePlan({ age: 35 }).requiredIncomeYen, null);
+assert.equal(precisionLevel([true, false, false, false]).label, "ざっくり");
+assert.equal(precisionLevel([true, true, true, true]).label, "精密");
+const series = assetSeries({ currentAssetsYen: 0, monthlySavingYen: 100_000, annualReturnRate: 0 },
+  () => 100_000);
+assert.equal(series[10].value, 12_000_000);
 
 console.log("all logic tests passed", { projected, req });

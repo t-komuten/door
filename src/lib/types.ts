@@ -1,6 +1,8 @@
 // 本番データ型。テーブルは supabase/migrations/0001_init.sql に対応。
 export interface Profile {
   age: number | null;
+  family_type: string | null;
+  region: string | null;
   current_job_title: string | null;
   current_income_yen: number | null;
   current_assets_yen: number | null;
@@ -33,11 +35,25 @@ export interface SalaryYear {
   source: string;
 }
 export const SKILL_LABELS: Record<string, string> = {
-  sales: "営業", cs: "CS", hr_org: "人事・組織", product: "プロダクト",
-  engineering: "開発", design: "デザイン", marketing: "マーケティング",
-  bizdev: "事業開発・経営企画", finance: "財務", legal: "法務",
-  operations: "オペレーション", management: "マネジメント", other: "その他",
+  sales: "営業", marketing: "マーケティング", cs: "CS（カスタマーサクセス・サポート）",
+  product: "プロダクト", hr_org: "人事・組織", bizdev: "経営企画",
+  engineering: "開発・エンジニアリング", design: "デザイン", finance: "財務・経理",
+  legal: "法務", operations: "オペレーション", data: "データ分析",
+  newbiz: "新規事業", management: "マネジメント", other: "その他",
 };
+// 願い6項目（入口14問・いまの私の願い n/6 で共通）
+export const WISH_KEYS = ["house", "car", "travel", "education", "oldage", "big"] as const;
+export type WishKey = (typeof WISH_KEYS)[number];
+export const WISH_LABELS: Record<WishKey, string> = {
+  house: "家", car: "車", travel: "旅行", education: "子どもの教育",
+  oldage: "老後の暮らし", big: "大きなやりたいこと",
+};
+export interface WishDetail {
+  choice?: string;
+  timing?: string;
+  budgetYen?: number;
+  note?: string;
+}
 // plans.assumptions に持つ、テーブル化していない設定・言葉。
 export interface Assumptions {
   onboarded?: boolean;
@@ -52,8 +68,12 @@ export interface Assumptions {
   milestones?: Record<string, { incomeYen?: number; assetsYen?: number }>;
   // 手で直した目安は自動補完で上書きしない
   milestonesManual?: Record<string, { income?: boolean; assets?: boolean }>;
-  // 暮らしの要望の具体選択（家・旅行・教育・車・老後）
-  wantDetails?: Record<string, { choice?: string; note?: string }>;
+  // 暮らしの要望の具体選択（家・車・旅行・教育・老後・大きなやりたいこと）
+  // budgetYen の意味は項目ごと: 家/教育/老後（ゆとり分）/大きなやりたいこと=総額、車=1台分、旅行=年額
+  wantDetails?: Partial<Record<WishKey, WishDetail>>;
+  monthlyLivingYen?: number;
+  spouseIncomeYen?: number;
+  decideFirst?: string;
   exportProfile?: {
     education?: string; qualifications?: string; selfPr?: string; summary?: string;
   };
