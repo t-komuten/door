@@ -388,7 +388,7 @@ export default function App() {
   const requiredIncome = assump.targetIncomeYen ?? plan.requiredIncomeYen;
   const emptyGuide = (
     <section className="card guide">
-      <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+      <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
       <h2>まだ数字が入っていません</h2>
       <p className="lead">選ぶだけの入口から始めると、ここに結論が出ます。分からないところは飛ばせます。</p>
       <button className="primary" onClick={() => { setOnbStep(1); setShowOnboarding(true); }}>入口から始める</button>
@@ -459,7 +459,7 @@ export default function App() {
             {!hasNumbers ? emptyGuide : (
               <>
                 <section className="greeting-card">
-                  <img className="scene-img" src="./illustrations/summary-stairs.png" alt="" />
+                  <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
                   <p className="greeting-text">
                     <strong>おつかれさま、まとめができました。</strong>
                     あなたの暮らしから逆算した、必要な年収と今との差、最初の一手をまとめました。
