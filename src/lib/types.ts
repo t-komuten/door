@@ -34,6 +34,8 @@ export interface SalaryYear {
   take_home_yen: number | null;
   source: string;
 }
+// スキルカテゴリの正本はこの一覧。DB（0004で不足分を追加）と AI 抽出
+// （extract-document の SKILL_CODES）は、テストでコード集合の一致を守る（H-04）。
 export const SKILL_LABELS: Record<string, string> = {
   sales: "営業", marketing: "マーケティング", cs: "CS（カスタマーサクセス・サポート）",
   product: "プロダクト", hr_org: "人事・組織", bizdev: "経営企画",
@@ -59,6 +61,9 @@ export interface Assumptions {
   onboarded?: boolean;
   wants?: string[];
   targetAssetsYen?: number;
+  // 本人が置いた10年後の年収目標。この assumptions 内の値が正本で、
+  // plans.target_income_yen はその写し。ルール逆算の「必要な年収」
+  // （calc.lifePlan().requiredIncomeYen、plans.required_income_yen）とは別物（H-06）。
   targetIncomeYen?: number;
   annualReturnRate?: number;
   pensionMonthlyYen?: number;
