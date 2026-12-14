@@ -1,6 +1,6 @@
 // D.O.O.R. service worker: アプリ本体だけをキャッシュする。
 // Supabase / AI など外部APIの応答は一切キャッシュしない（個人データを持たない）。
-const CACHE = "door-v2";
+const CACHE = "door-v5";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((c) => c.addAll(["./", "./index.html", "./manifest.webmanifest"])).then(() => self.skipWaiting())

@@ -1,8 +1,11 @@
 import { useState, type ReactNode } from "react";
 import Logo from "./Logo";
-import { lifePlan } from "../lib/calc";
+import {
+  isWishBudgetExcluded, lifePlan, normalizeWishDetails, withWishChoice,
+} from "../lib/calc";
+import { confirmOnboardingDraft } from "../lib/onboardingDraft";
 import { manYen } from "../lib/format";
-import { WISH_LABELS, type Assumptions, type Profile, type WishDetail, type WishKey } from "../lib/types";
+import { type Assumptions, type Profile, type WishDetail, type WishKey } from "../lib/types";
 
 // 入口14問（プロトタイプ踏襲）:
 // 年齢→家族構成→地域→働き方→年収→資産→月の生活費→家→車→旅行→教育→老後→大きなやりたいこと→結果
@@ -106,8 +109,10 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
   const setStep = (v: number | ((s: number) => number)) =>
     onStepChange(typeof v === "function" ? v(step) : v);
   const [draft, setDraft] = useState<Profile>({ ...initial });
-  const [age, setAge] = useState<number>(initial.age ?? 35);
+  // 未操作の年齢はnull。スライダーの初期位置（35）を本人の年齢として保存しない。
+  const [age, setAge] = useState<number | null>(initial.age);
   const [ageSkipped, setAgeSkipped] = useState(false);
+  const chooseAge = (v: number) => { setAgeSkipped(false); setAge(Math.min(85, Math.max(18, v))); };
   const [jobText, setJobText] = useState(initial.current_job_title ?? "");
   const [jobSkipped, setJobSkipped] = useState(false);
   const [living, setLiving] = useState<number | undefined>(initialAssump?.monthlyLivingYen);
@@ -122,26 +127,20 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
   const NEXT_LABELS = ["家族構成", "住む地域", "今の働き方", "今の年収", "今の資産",
     "月の生活費", "家", "車", "旅行", "子どもの教育", "老後", "大きなやりたいこと", "結果"];
   const advance = () => {
-    if (step === 1) pick({ age: ageSkipped ? null : age });
+    if (step === 1) pick({ age });
     if (step >= 8 && step <= 13) {
-      const spec = WISH_SPECS[step - 8];
-      const choice = wishes[spec.key]?.choice;
-      if (["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない",
-        "子どもはいない", "対象なし", "特になし"].includes(choice ?? ""))
-        setWishes((w) => ({ ...w, [spec.key]: { ...w[spec.key], budgetYen: 0 } }));
+      // 否定・未決定のあとに予算チップを触っても、進む時点で0円にそろえる（H-05共通規則）。
+      setWishes((w) => normalizeWishDetails(w));
     }
     next();
   };
-  const wants = WISH_SPECS
-    .filter((sp) => {
-      const c = wishes[sp.key]?.choice;
-      return c && !["買わない", "賃貸でいく", "持たない（カーシェア等）", "行かない", "子どもはいない", "対象なし", "特になし", "決めていない", "どれも違う"].includes(c);
-    })
-    .map((sp) => WISH_LABELS[sp.key]);
-  const finish = () => onFinish({
-    profile: { ...draft, current_job_title: jobText.trim() || draft.current_job_title },
-    patch: { onboarded: true, wants, wantDetails: wishes, monthlyLivingYen: living },
+  // 「次へ」でもヘッダーの結果ジャンプでも、表示・計算・保存は同じ確定結果を使う。
+  const confirmed = confirmOnboardingDraft({
+    profile: draft, age, jobText, jobSkipped,
+    monthlyLivingYen: living, wishes,
   });
+  const wants = confirmed.patch.wants ?? [];
+  const finish = () => onFinish(confirmed);
 
   const choiceList = (choices: [string, number][], selected: number | null | undefined,
     onPick: (v: number | null) => void) => (
@@ -179,7 +178,9 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
         <div className="chips">
           {[...spec.choices, "どれも違う"].map((c) => (
             <button key={c} className="chip" aria-pressed={cur.choice === c}
-              onClick={() => set({ choice: c })}>{c}</button>
+              onClick={() => setWishes((w) => ({
+                ...w, [spec.key]: withWishChoice(spec.key, w[spec.key], c),
+              }))}>{c}</button>
           ))}
         </div>
         {spec.timing && ["買う", "買い替える", "二拠点で買う"].includes(cur.choice ?? "") && (
@@ -213,6 +214,9 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <button className="chip" aria-pressed={cur.budgetYen == null}
             onClick={() => set({ budgetYen: undefined })}>決めていない</button>
         </div>
+        {isWishBudgetExcluded(spec.key, cur.choice) && (cur.budgetYen ?? 0) > 0 && (
+          <p className="note">「{cur.choice}」のため、この予算は計算に入れていません。</p>
+        )}
         <label>一言メモを書く（任意）</label>
         <input placeholder="「どれも違う」ときはここに一言" maxLength={200}
           defaultValue={spec.abroad ? "" : cur.note ?? ""} key={cur.note ?? ""}
@@ -222,16 +226,23 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
   };
 
   const plan = lifePlan({
-    age: draft.age, monthlyLivingYen: living, wishes,
+    age: confirmed.profile.age, monthlyLivingYen: living,
+    wishes: confirmed.patch.wantDetails,
     pensionMonthlyYen: initialAssump?.pensionMonthlyYen,
+    spouseIncomeYen: initialAssump?.spouseIncomeYen,
   });
 
   return (
     <section className="onboarding">
+      <p className="save-hint">
+        {step < 14
+          ? "答えはまだ保存されていません。結果画面の「まとめを見る」で保存します。途中で再読み込みすると、答えは残りません。"
+          : "まだ保存されていません。「まとめを見る」を押したときに保存します。"}
+      </p>
       {step === 1 && (
         <>
           <section className="greeting-card">
-            <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
+            <img className="scene-img" src="./illustrations/points-round-v1.png" alt="" />
             <p className="greeting-text">
               <strong>こんにちは、D.O.O.R.です。</strong>
               一緒に、人生の設計図を描きましょう。人生の計画から、キャリアを設計する。
@@ -240,17 +251,18 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
             </p>
           </section>
           <h1>年齢は？</h1>
-          <p className="lead">10年後の姿を考えるための目安にします。</p>
+          <p className="lead">10年後の姿を考えるための目安にします。触らなければ未入力のまま進みます。</p>
           <div className="age-row">
-            <button className="stepper" onClick={() => { setAgeSkipped(false); setAge((a) => Math.max(18, a - 1)); }} aria-label="1歳下げる">−</button>
-            <div className="age-value">{age}<span>歳</span></div>
-            <button className="stepper" onClick={() => { setAgeSkipped(false); setAge((a) => Math.min(85, a + 1)); }} aria-label="1歳上げる">＋</button>
+            <button className="stepper" onClick={() => chooseAge((age ?? 35) - 1)} aria-label="1歳下げる">−</button>
+            <div className="age-value">{age ?? "—"}<span>歳</span></div>
+            <button className="stepper" onClick={() => chooseAge((age ?? 35) + 1)} aria-label="1歳上げる">＋</button>
           </div>
-          <input type="range" min={18} max={85} value={age}
-            onChange={(e) => { setAgeSkipped(false); setAge(Number(e.target.value)); }} aria-label="年齢" />
+          <input type="range" min={18} max={85} value={age ?? 35}
+            onChange={(e) => chooseAge(Number(e.target.value))}
+            onClick={(e) => chooseAge(Number(e.currentTarget.value))} aria-label="年齢" />
           <div className="choice-list">
             <button className="choice muted" aria-pressed={ageSkipped}
-              onClick={() => setAgeSkipped(true)}>決めていない</button>
+              onClick={() => { setAgeSkipped(true); setAge(null); }}>決めていない</button>
           </div>
         </>
       )}
@@ -323,14 +335,16 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
       {step === 14 && (
         <>
           <section className="greeting-card">
-            <img className="scene-img" src="./illustrations/summary-stairs-v2.png" alt="" />
+            <img className="scene-img" src="./illustrations/points-road-v1.png" alt="" />
             <p className="greeting-text">
               <strong>入力、おつかれさまでした。</strong>
-              あなたの答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。
+              {plan.ageMissing
+                ? "あなたの答えをまとめました。年齢を入れると、必要な年収が出ます。"
+                : "あなたの答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。"}
               一歩ずつ進めば、その先で扉が開きます。
             </p>
           </section>
-          {plan.requiredIncomeYen != null ? (
+          {!plan.ageMissing && plan.requiredIncomeYen != null ? (
             <section className="card hero-panel">
               <p className="hero-label">◎ 必要な年収（概算）</p>
               <p className="hero-value">{manYen(plan.requiredIncomeYen)}</p>
@@ -340,6 +354,11 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
                   : manYen(plan.lifetimeYen)} から逆算
               </p>
             </section>
+          ) : plan.ageMissing ? (
+            <section className="card">
+              <p className="lead">年齢を入れると、必要な年収が出ます。</p>
+              <button className="ghost" onClick={() => setStep(1)}>年齢を入れる</button>
+            </section>
           ) : (
             <p className="lead">
               まだ数字が少ないので、必要な年収は出していません。
@@ -348,10 +367,10 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           )}
           <section className="card">
             <h2>入れたこと</h2>
-            {draft.age != null && <div className="row">年齢　{draft.age}歳</div>}
+            {confirmed.profile.age != null && <div className="row">年齢　{confirmed.profile.age}歳</div>}
             {draft.family_type && <div className="row">家族構成　{draft.family_type}</div>}
             {draft.region && <div className="row">地域　{draft.region}</div>}
-            {jobText && <div className="row">働き方　{jobText}</div>}
+            {confirmed.profile.current_job_title && <div className="row">働き方　{confirmed.profile.current_job_title}</div>}
             {draft.current_income_yen != null && <div className="row">年収　だいたい{manYen(draft.current_income_yen)}</div>}
             {draft.current_assets_yen != null && <div className="row">資産　だいたい{manYen(draft.current_assets_yen)}</div>}
             {living != null && <div className="row">月の生活費　だいたい{manYen(living)}</div>}

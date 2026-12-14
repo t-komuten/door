@@ -39,8 +39,8 @@ export function Legend() {
 // プロトタイプ（Space kiyariatoratuku）のグラフ仕様に寄せた部品。
 // 共通: 紺 #1e2a5a が主色、現状はグレー、色ランプ #8fa3e8→#5b7bc7→#34519e→#1e2a5a。
 // 目盛りはほぼ消し、ラベル・凡例・キャプションで読ませる。
-// ただし差額のオレンジ強調はしない（2026-12-13決定。強調は結論見出しだけ）。
-// 差の部分は斜線・破線で色分けし、「あと○○」も通常の文字色で置く。
+// 2026-12-14決定: グラフ内の差はオレンジ。結論文中の小さな不足額は
+// オレンジで強調しない（本文側は通常色のままにする）。
 const RAMP = ["#8fa3e8", "#5b7bc7", "#34519e", "#1e2a5a", "#e4572e"];
 
 // 縦棒（これから: 年収 現在/1/3/5/10年後）。Y軸・棒上数値なし、横破線グリッドのみ。
@@ -69,7 +69,7 @@ export function ColumnChart({ items, caption }: {
 }
 
 // ギャップ表示（まとめ: 年収の差／資産の差）。縦棒2本、高176px・棒幅64px・上端角丸12px。
-// 左=現状グレー、右=目標（下段紺＋上段は差の斜線）。軸・目盛り・グリッドなし。
+// 左=現状グレー、右=目標（下段紺＋上段は差のオレンジ）。軸・目盛り・グリッドなし。
 export function GapChart({ projected, target, projectedText, targetText, gapText,
   projectedLabel = "今のペース", targetLabel = "目標", title, onSetTarget }: {
   projected: number; target: number | null;
@@ -235,39 +235,6 @@ export function StackedBar({ segments, colors: colorProp }: {
   );
 }
 
-// Sceneイラスト: 対話場面（挨拶・結果・まとめ冒頭・未入力案内）のみ。
-// iStock素材はライセンス確認待ちのため使わず、プロダクトカラーの自前SVGで置く。
-export function Scene({ variant = "greeting" }: { variant?: "greeting" | "result" | "talk" }) {
-  return (
-    <svg className="scene" viewBox="0 0 320 150" role="img" aria-hidden>
-      <circle cx="252" cy="38" r="20" fill="#dbe7f7" />
-      <circle cx="252" cy="38" r="11" fill="#8fa3e8" />
-      {/* 光の門（台形ゲート） */}
-      <path d="M118 132 L142 34 H196 L220 132" fill="none" stroke="#1e2a5a" strokeWidth="7" strokeLinejoin="round" />
-      <path d="M140 132 L154 58 H184 L198 132" fill="none" stroke="#5b7bc7" strokeWidth="5" strokeLinejoin="round" />
-      <path d="M158 132 L164 80 H176 L182 132" fill="none" stroke="#8fa3e8" strokeWidth="4" strokeLinejoin="round" />
-      {/* 人 */}
-      <circle cx="86" cy="84" r="11" fill="#1e2a5a" />
-      <path d="M86 96 v24 M86 104 l-14 10 M86 104 l16 -6 M86 120 l-12 16 M86 120 l13 16"
-        stroke="#1e2a5a" strokeWidth="6" strokeLinecap="round" fill="none" />
-      {variant !== "greeting" && (
-        <>
-          <circle cx="238" cy="92" r="9" fill="#5b7bc7" />
-          <path d="M238 102 v20 M238 109 l-12 -7 M238 122 l-10 14 M238 122 l11 14"
-            stroke="#5b7bc7" strokeWidth="5" strokeLinecap="round" fill="none" />
-        </>
-      )}
-      {variant === "talk" && (
-        <g fill="#e7eef9" stroke="#c9d6ea">
-          <rect x="34" y="34" width="58" height="30" rx="10" />
-          <rect x="228" y="52" width="58" height="30" rx="10" />
-        </g>
-      )}
-      <line x1="16" x2="304" y1="138" y2="138" stroke="#c9d6ea" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 // ヒーローパネルのカウントアップ（必要な年収56px）。
 export function CountUp({ value, format }: { value: number; format: (v: number) => string }) {
   const [shown, setShown] = useState(0);
@@ -286,16 +253,16 @@ export function CountUp({ value, format }: { value: number; format: (v: number) 
   return <>{format(shown)}</>;
 }
 
-// 資産グラフ4系列（到達詳細）: 計画=ネイビー面 / 参考・段階案=#5b7bc7 /
-export function AssetChart4({ plan, staged, targetPace, target, targetText }: {
+// 資産グラフ: 今のペース（ネイビー面＋実線）と、本人が置いた目標ラインだけ。
+// プロトタイプの段階案線（積立1→2→3.5倍）と目標ペース線は、金額アップの
+// 提案に見えるため意図的に出さない（2026-12-14原則。実物にあるからと残さない）。
+// 数字を触って確かめる場所は「やること」の「試す」で、本人が動かす形にする。
+export function AssetChart({ plan, target, targetText }: {
   plan: { year: number; value: number }[];
-  staged?: { year: number; value: number }[];
-  targetPace?: { year: number; value: number }[];
   target?: number | null; targetText?: string;
 }) {
   const W = 320, H = 190, L = 46, R = 8, T = 10, B = 24;
-  const all = [...plan, ...(staged ?? []), ...(targetPace ?? [])];
-  const maxY = Math.max(1, ...all.map((p) => p.value), target ?? 0) * 1.08;
+  const maxY = Math.max(1, ...plan.map((p) => p.value), target ?? 0) * 1.08;
   const maxX = Math.max(1, ...plan.map((p) => p.year));
   const x = (yr: number) => L + (yr / maxX) * (W - L - R);
   const y = (v: number) => T + (1 - v / maxY) * (H - T - B);
@@ -306,7 +273,7 @@ export function AssetChart4({ plan, staged, targetPace, target, targetText }: {
   return (
     <div className="chart">
       <svg viewBox={`0 0 ${W} ${H}`} className="area-chart" role="img"
-        aria-label={`資産の見込み4系列${targetText ? `、目標 ${targetText}` : ""}`}>
+        aria-label={`資産の見込み（今のペース）${targetText ? `、目標 ${targetText}` : ""}`}>
         <defs>
           <linearGradient id="door-area4" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#1e2a5a" stopOpacity="0.34" />
@@ -325,8 +292,6 @@ export function AssetChart4({ plan, staged, targetPace, target, targetText }: {
           <text key={yr} x={x(yr)} y={H - 6} textAnchor="middle" className="area-axis">{yr}年</text>
         ))}
         <path d={area} fill="url(#door-area4)" />
-        {targetPace && <path d={path(targetPace)} fill="none" stroke="#8fa3e8" strokeWidth="2.5" strokeDasharray="6 4" strokeLinejoin="round" />}
-        {staged && <path d={path(staged)} fill="none" stroke="#5b7bc7" strokeWidth="2.5" strokeLinejoin="round" />}
         <path d={path(plan)} fill="none" stroke="#1e2a5a" strokeWidth="3" strokeLinejoin="round" />
         {target != null && target > 0 && (
           <line x1={L} x2={W - R} y1={y(target)} y2={y(target)}
@@ -334,9 +299,7 @@ export function AssetChart4({ plan, staged, targetPace, target, targetText }: {
         )}
       </svg>
       <p className="chart-caption">
-        実線＝今のペース{staged ? "、青線＝参考・段階案" : ""}
-        {targetPace ? "、破線＝目標ペース" : ""}
-        {targetText ? `、点線＝目標 ${targetText}` : ""}
+        実線＝今のペース{targetText ? `、点線＝目標 ${targetText}` : ""}
       </p>
     </div>
   );

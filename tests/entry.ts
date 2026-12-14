@@ -1,14 +1,14 @@
 import assert from "node:assert";
-import { assetSeries, lifePlan, precisionLevel, projectAssets, requiredMonthlySaving } from "../src/lib/calc";
+import { assetSeries, lifePlan, precisionLevel, projectAssets, requiredTotalMonthlySavingYen } from "../src/lib/calc";
 import { unknownAmounts } from "../src/lib/coachCheck";
 import { buildCareerHtml, buildResumeHtml } from "../src/lib/exportDocs";
 
-// 資産見込み: 2,000万 + 月20万・年5%・10年 ≈ 6,400万円前後（期末積立）
+// 資産見込み: 2,000万 + 月20万・年5%・10年 ≈ 6,345万円（表示年利どおり・月末積立。詳細は tests/numbers.ts）
 const input = { currentIncomeYen: 0, currentAssetsYen: 20_000_000, monthlySavingYen: 200_000,
   targetAssetsYen: 100_000_000, years: 10, annualReturnRate: 0.05 };
 const projected = projectAssets(input);
 assert.ok(projected > 63_000_000 && projected < 65_000_000, `projected=${projected}`);
-const req = requiredMonthlySaving(input);
+const req = requiredTotalMonthlySavingYen(input);
 assert.ok(req > 420_000 && req < 450_000, `required=${req}`);
 assert.equal(projectAssets({ ...input, annualReturnRate: 0, monthlySavingYen: 0 }), 20_000_000);
 
