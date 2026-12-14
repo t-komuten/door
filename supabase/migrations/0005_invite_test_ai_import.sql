@@ -128,9 +128,10 @@ begin
     return null;
   end if;
   -- 形が違う文字列を int へ変換しないよう、case で順序を固定する。
-  if case when v ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
+  -- PL/pgSQL の if 内では case 側の then と混ざらないよう括弧が必須。
+  if (case when v ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'
           then substring(v from 1 for 4)::int not between 1950 and 2100
-          else true end then
+          else true end) then
     raise exception '%は 2020-04 の形（1950〜2100年）で入れてください。', p_label
       using errcode = '22023';
   end if;
@@ -292,9 +293,10 @@ begin
         raise exception '経歴%の終了が開始より前です。', r.ordinality using errcode = '22023';
       end if;
       -- 配列でない値に jsonb_array_length を当てないよう、case で順序を固定する。
-      if case when jsonb_typeof(coalesce(r.value -> 'achievements', '[]'::jsonb)) = 'array'
+      -- PL/pgSQL の if 内では case 側の then と混ざらないよう括弧が必須。
+      if (case when jsonb_typeof(coalesce(r.value -> 'achievements', '[]'::jsonb)) = 'array'
               then jsonb_array_length(coalesce(r.value -> 'achievements', '[]'::jsonb)) > 20
-              else true end then
+              else true end) then
         raise exception '経歴%の実績は20項目までです。', r.ordinality using errcode = '22023';
       end if;
       v_achievements := '[]'::jsonb;

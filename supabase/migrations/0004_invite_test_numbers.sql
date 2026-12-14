@@ -81,10 +81,11 @@ begin
 
   rate := p -> 'annualReturnRate';
   -- OR の短絡評価は保証されないため、数値でない値を cast しないよう case で順序を固定する。
-  if rate is not null and case
+  -- PL/pgSQL の if 内では case 側の then と混ざらないよう括弧が必須。
+  if rate is not null and (case
     when jsonb_typeof(rate) <> 'number' then true
     else (rate #>> '{}')::numeric < -0.10 or (rate #>> '{}')::numeric > 0.30
-  end then
+  end) then
     return false;
   end if;
 
