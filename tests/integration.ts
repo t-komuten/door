@@ -63,6 +63,12 @@ assert.ok(extract.includes('["resume", "payslip", "withholding"].includes(kind)'
 // 0004: 数値でない利回りを cast しない。0005: メール正規表現のドットは
 // Postgres の文字列で単一バックスラッシュ（\\\. だとバックスラッシュ自体の一致になる）。
 assert.ok(sql4.includes("when jsonb_typeof(rate) <> 'number' then true"));
+// PL/pgSQL の if 条件に括弧なし case を置くと、case 側の then で条件が
+// 終わったと解釈され syntax error at end of input になる（2026-12-14本番0004）。
+for (const sql of [sql4, sql5])
+  assert.equal(/^\s*if\s+(?:[^\n]*\band\s+)?case\b/m.test(sql), false);
+assert.ok(sql4.includes("and (case"));
+assert.equal((sql5.match(/^\s*if \(case\b/gm) ?? []).length, 2);
 assert.ok(sql5.includes(String.raw`[A-Za-z0-9.-]+\.[A-Za-z]{2,}`));
 assert.equal(sql5.includes(String.raw`[A-Za-z0-9.-]+\\.[A-Za-z]{2,}`), false);
 
