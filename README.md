@@ -1,27 +1,46 @@
-# DOOR PROJECT — build
+# DOOR PROJECT
 
-D.O.O.R.（Dream, Objective, Onward, Reality）。プロダクト表記は「D.O.O.R.」。名前は `src/lib/config.ts` の `APP_NAME` 1箇所で管理する。
+D.O.O.R.（Dream, Objective, Onward, Reality）は、実現したい暮らしから生涯に必要な額、必要な年収、10年後の到達点とマイルストーンを逆算する、招待制のキャリア設計アプリです。
 
-## 構成
-- フロント: Vite + React + TypeScript（PWA化は後段）。試作 Space `kiyariatoratuku` の5タブ（まとめ／これから／いまの私／やること／お金の内訳）を移植する土台
-- バックエンド: Supabase（Auth: メールリンク、Postgres + RLS、Storage: 非公開バケット、Edge Functions: AI呼び出し）
-- AI: Gemini API（読み取り・壁打ち）。キーは Edge Function の環境変数のみ。ブラウザに出さない
-- ホスティング: Cloudflare Pages / Vercel 等の静的ホスティング（限定URL・noindex）
+本番: https://t-komuten.com/door/
 
-## なぜこの構成か
-- 認証と行レベルセキュリティ（RLS）が最初からあり、給与・経歴という機微データを「本人の行だけ読める」形にできる
-- 表形式（給与推移・経歴）が Postgres と素直に合う
-- AI呼び出しを Edge Function に閉じ込め、APIキー秘匿・回数制限・同意チェックをサーバー側で強制できる
-- 無料枠で限定テスト（5〜10人）が回り、一般公開時にそのまま伸ばせる
+AIコーディングエージェントは、作業前に [`AGENTS.md`](AGENTS.md) と [`docs/development-workflow.md`](docs/development-workflow.md) を読んでください。
+
+## 現在の構成
+
+- フロントエンド: React 19、TypeScript、Vite 6、カスタムCSS/SVG、PWA
+- 配信: GitHub Pages。`main` への反映で `.github/workflows/deploy.yml` が動く
+- バックエンド: Supabase Auth（メールリンク）、Postgres、RLS、Edge Functions
+- AI: Gemini。書類の下書き読み取りと言葉の壁打ちに使い、金額の計算には使わない
+- 計算: ブラウザ内の決定的なルール計算
+- 書類: 原本を保存せず、履歴書・職務経歴書はブラウザで生成する
+
+SupabaseのマイグレーションとEdge Functionsは、フロントエンドのGitHub Pages配信では更新されません。本番反映の有無は分けて確認してください。
+
+## 開発
+
+```sh
+npm ci
+npm run dev
+```
+
+ローカル接続先が必要な場合は `.env.example` を参照して `.env.local` を作ります。秘密情報、個人データ、本番エクスポートはリポジトリへ入れません。
+
+レビュー前に次をすべて実行します。
+
+```sh
+npm test
+npm run typecheck
+npm run typecheck:functions
+npm run build
+git diff --check
+```
 
 ## ドキュメント
-- docs/architecture.md … 全体設計・データモデル・認証・個人情報
-- docs/ai-design.md … AI読み取り／壁打ちのプロンプトとスキーマ、API比較と推奨
-- docs/export-format.md … 履歴書・職務経歴書出力フォーマット案
-- docs/user-actions.md … ユーザー本人のアカウント作成手順（短い版）
 
-## セットアップ（アカウント作成後）
-1. `.env.example` を `.env.local` にコピーし Supabase URL / anon key を入れる
-2. `supabase/migrations/0001_init.sql` を Supabase SQL Editor で実行
-3. Edge Functions に `GEMINI_API_KEY` を secret 設定してデプロイ
-4. `npm install && npm run dev`
+- [`AGENTS.md`](AGENTS.md) — AIエージェントの入口、現在の不変条件、レビュー規則
+- [`docs/development-workflow.md`](docs/development-workflow.md) — 正本、役割、リスク別の門番、反映手順
+- [`docs/architecture.md`](docs/architecture.md) — 初期の全体設計。現在の決定と食い違う場合は `AGENTS.md` と作業指示を優先
+- [`docs/prototype-parity.md`](docs/prototype-parity.md) — プロトタイプとの差異の履歴
+- [`docs/ai-design.md`](docs/ai-design.md) — AI読み取りと壁打ちの設計
+- [`docs/export-format.md`](docs/export-format.md) — 書類出力の形式
