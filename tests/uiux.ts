@@ -146,7 +146,22 @@ assert.ok(existsSync("public/illustrations/points-round-v1.png"));
 assert.ok(existsSync("public/illustrations/points-road-v1.png"));
 assert.equal(existsSync("public/illustrations/dialogue-route-v1.png"), false);
 assert.equal(existsSync("public/illustrations/summary-stairs-v2.png"), false);
-assert.ok(serviceWorker.includes('const CACHE = "door-v5"'));
+assert.ok(serviceWorker.includes('const CACHE = "door-v6"'));
+
+// PWAアイコンは同名差し替えにせず版付きURLを使い、manifestは古い控えを先に返さない。
+{
+  const manifest = readFileSync("public/manifest.webmanifest", "utf8");
+  const indexHtml = readFileSync("index.html", "utf8");
+  for (const icon of ["icon-192-v2.png", "icon-512-v2.png", "icon-maskable-512-v2.png"]) {
+    assert.ok(manifest.includes(`icons/${icon}`));
+    assert.ok(existsSync(`public/icons/${icon}`));
+  }
+  for (const icon of ["favicon-32-v2.png", "apple-touch-icon-v2.png"]) {
+    assert.ok(indexHtml.includes(`./icons/${icon}`));
+    assert.ok(existsSync(`public/icons/${icon}`));
+  }
+  assert.ok(serviceWorker.includes('url.pathname.endsWith("/manifest.webmanifest")'));
+}
 
 // 2026-12-14決定: 年齢未入力では仮置きの結論を出さず、短い案内と既存導線だけ。
 assert.ok(onboarding.includes("useState<number | null>(initial.age)"));
