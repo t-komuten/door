@@ -1,0 +1,159 @@
+import assert from "node:assert";
+import { existsSync, readFileSync } from "node:fs";
+import { buildCoachMaterials } from "../src/lib/coachMaterials";
+import { confirmOnboardingDraft } from "../src/lib/onboardingDraft";
+import type { Profile } from "../src/lib/types";
+
+const profile: Profile = {
+  age: 40, family_type: null, region: null, current_job_title: "営業",
+  current_income_yen: 5_000_000, current_assets_yen: null, monthly_saving_yen: null,
+};
+
+// M-02: 未入力は0で送らない。必要な年収と本人の目標は別項目で、
+// チップは送信するキー・値と完全に同じ一覧から出る。
+{
+  const m = buildCoachMaterials({
+    profile,
+    assumptions: {
+      targetIncomeYen: 8_000_000, targetAssetsYen: 30_000_000,
+      scene: "  庭のある家  ", story: { origin: "   " },
+      decisions: { earn: "役割を広げる" },
+    },
+    requiredIncomeYen: 9_000_000, projectedAssets10yYen: 0, assetGapYen: null,
+  });
+  assert.deepEqual(m.numbers, {
+    current_income_yen: 5_000_000,
+    required_income_yen: 9_000_000,
+    target_income_yen: 8_000_000,
+    income_gap_yen: 3_000_000,
+    target_assets_yen: 30_000_000,
+  }); // 資産・積立・見込み・資産の差は未入力なので項目自体がない
+  assert.deepEqual(
+    m.numberChips.map((c) => [c.key, c.value]),
+    Object.entries(m.numbers),
+  );
+  assert.ok(m.numberChips.some((c) => c.label === "必要な年収（逆算）"));
+  assert.ok(m.numberChips.some((c) => c.label === "10年後の年収目標"));
+  assert.deepEqual(m.words, { scene: "庭のある家", decision_earn: "役割を広げる" });
+  assert.deepEqual(m.wordChips.map((c) => c.key), Object.keys(m.words));
+  assert.ok(m.wordChips.every((c) => !/^[a-z_]+$/.test(c.label))); // 内部キーを出さない
+}
+{
+  // 入力済みの0は事実として送り、見込みと差もそろって出る。
+  const m = buildCoachMaterials({
+    profile: { ...profile, current_assets_yen: 0, monthly_saving_yen: 100_000 },
+    assumptions: { targetAssetsYen: 30_000_000 },
+    requiredIncomeYen: null, projectedAssets10yYen: 12_000_000, assetGapYen: 18_000_000,
+  });
+  assert.equal(m.numbers.current_assets_yen, 0);
+  assert.equal(m.numbers.projected_assets_10y_yen, 12_000_000);
+  assert.equal(m.numbers.asset_gap_yen, 18_000_000);
+  assert.equal("required_income_yen" in m.numbers, false);
+  assert.equal("income_gap_yen" in m.numbers, false);
+}
+
+// M-01（結果ジャンプ）: 年齢の確定、働き方スキップで旧職名を残さない、
+// 否定した願いの予算0円化を、表示・計算・保存で共通の確定処理が行う。
+{
+  const jumped = confirmOnboardingDraft({
+    profile: { ...profile, age: null }, age: 42,
+    jobText: "", jobSkipped: true, monthlyLivingYen: 300_000,
+    wishes: {
+      house: { choice: "買わない", budgetYen: 40_000_000 },
+      travel: { choice: "年1回", budgetYen: 500_000 },
+    },
+  });
+  assert.equal(jumped.profile.age, 42); // 明示操作した年齢はadvance()を通らなくても入る
+  assert.equal(jumped.profile.current_job_title, null); // 既存の「営業」を残さない
+  assert.equal(jumped.patch.wantDetails?.house?.budgetYen, 0);
+  assert.deepEqual(jumped.patch.wants, ["旅行"]);
+  const skipped = confirmOnboardingDraft({
+    profile, age: null, jobText: "  企画  ", jobSkipped: false,
+    monthlyLivingYen: undefined, wishes: {},
+  });
+  assert.equal(skipped.profile.age, null); // スキップも未入力
+  assert.equal(skipped.profile.current_job_title, "企画");
+  const untouched = confirmOnboardingDraft({
+    profile: { ...profile, age: null }, age: null, jobText: "", jobSkipped: true,
+    monthlyLivingYen: 300_000, wishes: {},
+  });
+  assert.equal(untouched.profile.age, null); // 未操作の初期位置35を実年齢にしない
+  const saved = confirmOnboardingDraft({
+    profile, age: profile.age, jobText: "営業", jobSkipped: false,
+    monthlyLivingYen: undefined, wishes: {},
+  });
+  assert.equal(saved.profile.age, 40); // 保存済み年齢は維持
+}
+
+// 静的確認（実画面の代わりではない）。約束文言・金額提案・二重表示・保存の置き場所。
+const app = readFileSync("src/App.tsx", "utf8");
+const ui = readFileSync("src/components/ui.tsx", "utf8");
+const css = readFileSync("src/styles.css", "utf8");
+const onboarding = readFileSync("src/components/Onboarding.tsx", "utf8");
+const exportDocs = readFileSync("src/components/ExportDocs.tsx", "utf8");
+const coach = readFileSync("supabase/functions/coach/index.ts", "utf8");
+const serviceWorker = readFileSync("public/sw.js", "utf8");
+
+// 読込失敗は空扱いにせず、再試行できる（第1束の再確認）。
+assert.ok(app.includes("保存内容を読み込めませんでした"));
+assert.ok(app.includes("空のデータとしては扱っていません"));
+assert.ok(app.includes("もう一度読み込む"));
+
+// 場面は「これから」冒頭が正。「まとめの冒頭に出ます」という誤約束を残さない。
+assert.ok(app.includes("言葉で描く10年後"));
+assert.equal(app.includes("「まとめ」の冒頭と壁打ちに出ます"), false);
+assert.ok(app.includes("場面はこのページの冒頭に"));
+
+// 金額アップ提案に見える常時表示・線を出さない。目標ラインと差の事実は残す。
+for (const gone of ["targetPace", "staged=", "目標に届く積立は", "月+1万円", "3.5))}"]) {
+  assert.equal(app.includes(gone), false, gone);
+}
+assert.equal(ui.includes("青線＝参考・段階案"), false);
+assert.equal(ui.includes("破線＝目標ペース"), false);
+assert.ok(ui.includes("実線＝今のペース"));
+assert.ok(app.includes("差は事実としてここに置きます"));
+
+// 同じ CompareBars は1つだけ。10年後行は本人の目標を出す。
+assert.equal(app.split("<CompareBars").length - 1, 1);
+assert.ok(app.includes("t.years === 10 ? assump.targetIncomeYen"));
+assert.ok(app.includes("t.years === 10 ? assump.targetAssetsYen"));
+
+// 保存の見え方: 固定トースト、未保存プロフィールの明示、入口・試す・出力の扱い。
+assert.ok(app.includes("status-toast"));
+assert.ok(app.includes("未保存の変更が含まれています"));
+assert.ok(app.includes("ここで触った数字は保存されません"));
+assert.ok(onboarding.includes("答えはまだ保存されていません"));
+assert.ok(exportDocs.includes("文章に未保存の変更があります"));
+// 保存ボタンをタブバーへ戻していない。
+const tabs = app.slice(app.indexOf('<nav className="tabs">'));
+assert.equal(tabs.includes("保存"), false);
+
+// 2026-12-14決定: グラフ内の差はオレンジ。本文（App）にオレンジの直接指定はない。
+assert.ok(css.includes(".gap-seg { background: #e4572e;"));
+assert.equal(app.includes("#e4572e"), false);
+
+// 壁打ち: クライアント再検査は caution も含み、サーバーは未入力を0と推測しない。
+assert.ok(app.includes('result.caution ?? ""'));
+assert.ok(coach.includes("数字に無い項目は未入力"));
+assert.ok(coach.includes("unknownAmounts(allText, allowed)")); // 金額検査を弱めていない
+
+// 2026-12-14決定: 旧素材を残さず、丸っぽい相棒と道の自前イラスト2場面を2か所ずつ使う。
+assert.equal((app + onboarding).split("points-round-v1.png").length - 1, 2);
+assert.equal((app + onboarding).split("points-road-v1.png").length - 1, 2);
+assert.equal((app + onboarding).includes("dialogue-route-v1.png"), false);
+assert.equal((app + onboarding).includes("summary-stairs-v2.png"), false);
+assert.ok(existsSync("public/illustrations/points-round-v1.png"));
+assert.ok(existsSync("public/illustrations/points-road-v1.png"));
+assert.equal(existsSync("public/illustrations/dialogue-route-v1.png"), false);
+assert.equal(existsSync("public/illustrations/summary-stairs-v2.png"), false);
+assert.ok(serviceWorker.includes('const CACHE = "door-v5"'));
+
+// 2026-12-14決定: 年齢未入力では仮置きの結論を出さず、短い案内と既存導線だけ。
+assert.ok(onboarding.includes("useState<number | null>(initial.age)"));
+assert.ok(onboarding.includes('{age ?? "—"}'));
+assert.ok(onboarding.includes("chooseAge(Number(e.target.value))"));
+assert.equal((app + onboarding).includes("35歳と仮置き"), false);
+assert.ok(app.includes("年齢を入れると、必要な年収が出ます。"));
+assert.ok(onboarding.includes("年齢を入れると、必要な年収が出ます。"));
+
+console.log("uiux tests passed");

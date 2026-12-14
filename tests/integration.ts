@@ -1,0 +1,69 @@
+import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { unknownAmounts } from "../src/lib/coachCheck";
+import { buildCoachMaterials } from "../src/lib/coachMaterials";
+
+// 2026-12-14 統合レビューで直した束間の回帰。実画面・SQL実行の代わりではない。
+
+// 金額検査は全角・¥表記でも、入力に無い金額を弾く。
+assert.deepEqual(unknownAmounts("月５０万円にしましょう", [200_000]), [500_000]);
+assert.deepEqual(unknownAmounts("¥500,000 を目指しましょう", [200_000]), [500_000]);
+assert.deepEqual(unknownAmounts("差は３，６００万円です", [36_000_000]), []);
+
+const app = readFileSync("src/App.tsx", "utf8");
+const coach = readFileSync("supabase/functions/coach/index.ts", "utf8");
+const extract = readFileSync("supabase/functions/extract-document/index.ts", "utf8");
+const sql4 = readFileSync("supabase/migrations/0004_invite_test_numbers.sql", "utf8");
+const sql5 = readFileSync("supabase/migrations/0005_invite_test_ai_import.sql", "utf8");
+
+// プロフィール保存中に編集された計画を、古い閉包で上書きしない。
+assert.ok(app.includes("void saveAssump(assumpRef.current)"));
+assert.ok(app.includes("assumpRef.current = next;"));
+// 入口はプロフィール保存の失敗時に onboarded だけを残さない。
+assert.ok(app.includes("if (!(await saveProfile(result.profile))) return;"));
+// 計画保存の失敗は上部バナーだけでなく固定トーストにも出る。
+assert.ok(app.includes("ページ上部からもう一度保存できます"));
+// 物語5欄の key が空文字どうしで重ならない。
+for (const k of ["scene-", "origin-", "now-", "next-", "tenYears-"])
+  assert.ok(app.includes("key={`" + k), k);
+
+// coach のホワイトリストは、画面が実際に送り得るキーと一致する。
+const full = buildCoachMaterials({
+  profile: {
+    age: 40, family_type: null, region: null, current_job_title: null,
+    current_income_yen: 5_000_000, current_assets_yen: 1_000_000, monthly_saving_yen: 100_000,
+  },
+  assumptions: {
+    targetIncomeYen: 8_000_000, targetAssetsYen: 30_000_000, scene: "場面",
+    story: { origin: "原点" },
+    decisions: { earn: "a", use: "b", time: "c", goal: "d" },
+  },
+  requiredIncomeYen: 9_000_000, projectedAssets10yYen: 12_000_000, assetGapYen: 18_000_000,
+});
+for (const k of [...Object.keys(full.numbers), ...Object.keys(full.words)])
+  assert.ok(coach.includes(`"${k}"`), k);
+assert.equal(Object.keys(full.numbers).length, 9);
+assert.equal(Object.keys(full.words).length, 6);
+assert.ok(coach.includes("AbortSignal.timeout(60_000)"));
+assert.ok(coach.includes("壁打ちの数字がありません"));
+assert.ok(coach.includes("空の結果を成功として返さない"));
+
+// 終了した gemini-2.5-flash を既定に戻さない。生成設定は構造化JSONだけにし、
+// モデル置換で壊れやすい temperature / thinking 系パラメータを足していない。
+for (const src of [coach, extract]) {
+  assert.ok(src.includes('?? "gemini-3.5-flash-lite"'));
+  assert.equal(src.includes('?? "gemini-2.5-flash"'), false);
+  assert.ok(src.includes('generationConfig: { responseMimeType: "application/json", responseSchema:'));
+  assert.equal(/temperature|thinking_?[Bb]udget|thinkingConfig|topP|topK|maxOutputTokens/.test(src), false);
+}
+
+// extract の種類は継承プロパティ（constructor 等）で通らない。
+assert.ok(extract.includes('["resume", "payslip", "withholding"].includes(kind)'));
+
+// 0004: 数値でない利回りを cast しない。0005: メール正規表現のドットは
+// Postgres の文字列で単一バックスラッシュ（\\\. だとバックスラッシュ自体の一致になる）。
+assert.ok(sql4.includes("when jsonb_typeof(rate) <> 'number' then true"));
+assert.ok(sql5.includes(String.raw`[A-Za-z0-9.-]+\.[A-Za-z]{2,}`));
+assert.equal(sql5.includes(String.raw`[A-Za-z0-9.-]+\\.[A-Za-z]{2,}`), false);
+
+console.log("all integration tests passed");
