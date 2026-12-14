@@ -44,7 +44,7 @@ AI読み取りと壁打ちは Supabase Edge Functions で動く。キーはサ�
 2. 関数名 `extract-document`、`supabase/functions/extract-document/index.ts` の全文を貼って Deploy
 3. 同じく関数名 `coach`、`supabase/functions/coach/index.ts` の全文を貼って Deploy
 4. Edge Functions → Secrets に `GEMINI_API_KEY` を追加（発行済みのキー。チャットには貼らない）
-   - モデルを変えたいときだけ `GEMINI_MODEL` も追加（既定 gemini-2.5-flash）
+   - モデルを変えたいときだけ `GEMINI_MODEL` も追加（既定 gemini-3.5-flash-lite。旧 gemini-2.5-flash は2026-12-01終了）
 5. 招待リスト: `supabase/seed_allowlist.example.sql` のアドレスを書き換えて SQL Editor で実行
    （自分のアドレス必須。入れるまではログインした全員がAIを使えるので、URL共有前に必ず）
 
