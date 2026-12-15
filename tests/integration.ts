@@ -97,17 +97,21 @@ async function submissionTests() {
   assert.equal(await aiResponse(async () => ({ data, error: null })), data);
   assert.equal(publicMessage("permission denied for function", "保存できませんでした。"), "保存できませんでした。");
 
+  // 削除のクエリも、照合後に実行されるコールバックの中で作る。
+  const deletion = app.slice(app.indexOf("async function deleteRow"), app.indexOf("const calc = useMemo"));
+  assert.ok(/saveRequest\(userId, generation, \(supabase\) =>\s*supabase\.from\(table\)\.delete\(\)/.test(deletion));
   let expiredCount = 0;
   const sent: string[] = [];
-  for (const action of ["extract-document", "coach", "save_own_plan"]) {
+  const actions = ["extract-document", "coach", "save_own_plan", "deleteRow"];
+  for (const action of actions) {
     const submit = sessionGuard("a", async () => null, () => true, () => expiredCount++);
     await expectMessage(submit(async () => sent.push(action)), expired);
   }
   assert.deepEqual(sent, []);
-  assert.equal(expiredCount, 3);
+  assert.equal(expiredCount, actions.length);
   const stale = sessionGuard("a", async () => "b", () => false, () => expiredCount++);
   await expectMessage(stale(async () => sent.push("stale")), expired);
-  assert.equal(expiredCount, 3);
+  assert.equal(expiredCount, actions.length);
   const valid = sessionGuard("a", async () => "a", () => true, () => expiredCount++);
   await valid(async () => sent.push("save"));
   assert.deepEqual(sent, ["save"]);

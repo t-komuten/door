@@ -626,8 +626,8 @@ export default function App() {
     const userId = session.user.id;
     const generation = generationRef.current;
     // RLS に加えて所有者も条件に入れ、0行削除を成功表示にしない。
-    const { data, error } = await supabase.from(table).delete()
-      .eq("id", id).eq("user_id", userId).select("id");
+    const { data, error } = await saveRequest(userId, generation, (supabase) =>
+      supabase.from(table).delete().eq("id", id).eq("user_id", userId).select("id"));
     if (!isCurrent(userId, generation)) return;
     if (error || data?.length !== 1) {
       say(`消せませんでした: ${error?.message ?? "対象を確認できませんでした。"}`, true);
