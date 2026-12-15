@@ -1,3 +1,4 @@
+import type { Submit } from "../lib/submission";
 import { useState } from "react";
 import { extractDocument } from "../lib/api";
 import {
@@ -24,7 +25,8 @@ const PAYSLIP_SPEC: NumberInputSpec = {
 // 書類から入れる: 同意 → アップロード → AI下書き → 全項目を確認・直して承認 → 保存。
 // 保存されるのはこの画面に出ている、チェックした項目だけ（H-08）。原本はサーバーに
 // 保存されない。取り込みはDB関数1回で、失敗したら下書きは画面に残る（H-07）。
-export default function DocImport({ existing, onApprove, busy }: {
+export default function DocImport({ submit, existing, onApprove, busy }: {
+  submit: Submit;
   existing: ExistingData;
   onApprove: (payload: ImportPayload) => Promise<ImportResult>;
   busy: boolean;
@@ -41,7 +43,7 @@ export default function DocImport({ existing, onApprove, busy }: {
     if (!file || !consent) return;
     setReading(true); setError(null); setApproveError(null); setEdit(null);
     try {
-      setEdit(draftToEdit(await extractDocument(kind, file), existing));
+      setEdit(draftToEdit(await extractDocument(submit, kind, file), existing));
     } catch (e) {
       setError(e instanceof Error ? e.message : "読み取りで止まりました。");
     } finally { setReading(false); }

@@ -1,3 +1,4 @@
+import { NETWORK_ERROR, SESSION_EXPIRED, publicMessage, sessionGuard } from "./lib/submission";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DocImport from "./components/DocImport";
@@ -224,6 +225,7 @@ export default function App() {
   const [careers, setCareers] = useState<Career[]>([]);
   const [skills, setSkills] = useState<UserSkill[]>([]);
   const [salary, setSalary] = useState<SalaryYear[]>([]);
+  const [confirmedExport, setConfirmedExport] = useState<Assumptions["exportProfile"]>();
   const [assump, setAssump] = useState<Assumptions>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
@@ -258,6 +260,26 @@ export default function App() {
   const isCurrent = (userId: string, generation: number) =>
     ownerIdRef.current === userId && generationRef.current === generation;
 
+  function guard(userId: string, generation: number) {
+    return sessionGuard(userId, async () => {
+      const { data, error } = await supabase!.auth.getSession();
+      // 更新失敗で SIGNED_OUT が取得結果より先に届いた場合も通知する。
+      if (!data.session && ownerIdRef.current === null && generationRef.current === generation + 1) {
+        setMsg({ text: SESSION_EXPIRED, error: true });
+      }
+      if (error && error.name !== "AuthSessionMissingError") throw error;
+      return data.session?.user.id ?? null;
+    }, () => isCurrent(userId, generation), () => {
+      applySession(null);
+      setMsg({ text: SESSION_EXPIRED, error: true });
+    });
+  }
+
+  async function saveRequest<T>(userId: string, generation: number, send: (client: NonNullable<typeof supabase>) => PromiseLike<T>) {
+    try { return await guard(userId, generation)(() => send(supabase!)); }
+    catch { return { data: null, error: { message: NETWORK_ERROR } }; }
+  }
+
   function createPlanSaver() {
     return new LatestSerialSaver<PlanSaveJob>(
       async (job): Promise<SerialSaveResult> => {
@@ -265,7 +287,7 @@ export default function App() {
           return { ok: true }; // 旧世代の仕事は送らずに捨てる
         }
         const expected = planMetaRef.current;
-        const { data, error } = await supabase.rpc("save_own_plan", {
+        const { data, error } = await saveRequest(job.userId, job.generation, (supabase) => supabase.rpc("save_own_plan", {
           p_user_id: job.userId,
           p_expected_version: expected?.version ?? null,
           p_target_years: 10,
@@ -275,9 +297,9 @@ export default function App() {
           p_required_income_yen: job.requiredIncomeYen,
           p_target_income_yen: job.assumptions.targetIncomeYen ?? null,
           p_assumptions: job.assumptions,
-        });
+        }));
         if (!isCurrent(job.userId, job.generation)) return { ok: true };
-        if (error) return { ok: false, conflict: false, message: error.message };
+        if (error) return { ok: false, conflict: false, message: publicMessage(error.message, "保存できませんでした。") };
         const rows = Array.isArray(data) ? data : null;
         if (!rows) {
           return { ok: false, conflict: false, message: "保存結果を確認できませんでした。" };
@@ -298,6 +320,7 @@ export default function App() {
       },
       (job, hasPending) => {
         if (!isCurrent(job.userId, job.generation)) return;
+        setConfirmedExport(job.assumptions.exportProfile);
         if (hasPending) setPlanSaveState({ kind: "saving" });
         else { setPlanSaveState({ kind: "idle" }); setMsg({ text: "保存しました。" }); }
       },
@@ -332,6 +355,7 @@ export default function App() {
     setSkills([]);
     setSalary([]);
     setAssump({});
+    setConfirmedExport(undefined);
     setBusy(false);
     setMsg(null);
     setCoachResult(null);
@@ -375,6 +399,7 @@ export default function App() {
     setSkills(loaded.skills);
     setSalary(loaded.salary);
     setAssump(loaded.assumptions);
+    setConfirmedExport(loaded.assumptions.exportProfile);
     planMetaRef.current = loaded.plan;
     setTab("summary");
     // 空の初回だけ入口。入力済みの再訪は「まとめ」から（2026-12-14決定）。
@@ -499,13 +524,13 @@ export default function App() {
     const generation = generationRef.current;
     if (!isCurrent(userId, generation)) return false;
     setBusy(true);
-    const { data, error } = await supabase.from("profiles").upsert({
+    const { data, error } = await saveRequest(userId, generation, (supabase) => supabase.from("profiles").upsert({
       user_id: userId, ...next, updated_at: new Date().toISOString(),
-    }).select("user_id").single();
+    }).select("user_id").single());
     if (!isCurrent(userId, generation)) return false;
     setBusy(false);
     if (error || data?.user_id !== userId) {
-      say(`保存できませんでした: ${error?.message ?? "保存先を確認できませんでした。"}`, true);
+      say(`保存できませんでした: ${publicMessage(error?.message, "保存先を確認できませんでした。")}`, true);
       return false;
     }
     setSavedProfile(next);
@@ -558,15 +583,16 @@ export default function App() {
       return { ok: false, message: "利用者が切り替わったため、取り込みを止めました。" };
     setBusy(true);
     try {
-      const { data, error } = await supabase.rpc("import_ai_draft", {
-        p_user_id: uid, p_payload: payload,
+      const { data, error } = await guard(uid, generation)(() => {
+        if (!supabase) throw new Error(NETWORK_ERROR);
+        return supabase.rpc("import_ai_draft", { p_user_id: uid, p_payload: payload });
       });
       if (!isCurrent(uid, generation))
         return { ok: false, message: "利用者が切り替わったため、結果を表示しません。" };
       if (error) {
         // DB関数の例外はトランザクション全体を戻す。一部だけ入ることはない。
         return { ok: false,
-          message: `取り込めませんでした（何も保存されていません）: ${error.message} 下書きは残っています。` };
+          message: `取り込めませんでした（何も保存されていません）: ${publicMessage(error.message, "保存できませんでした。")} 下書きは残っています。` };
       }
       if (!data || typeof data !== "object" || (data as { kind?: unknown }).kind !== payload.kind) {
         return { ok: false,
@@ -665,7 +691,7 @@ export default function App() {
     const generation = generationRef.current;
     setCoachBusy(true); setMsg(null);
     try {
-      const result = await coach(coachMaterials.numbers, coachMaterials.words);
+      const result = await coach(guard(userId, generation), coachMaterials.numbers, coachMaterials.words);
       if (!isCurrent(userId, generation)) return;
       const all = [result.mirror, ...result.questions, result.next_step_words, result.caution ?? ""].join("\n");
       if (unknownAmounts(all, Object.values(coachMaterials.numbers)).length > 0)
@@ -709,12 +735,12 @@ export default function App() {
     const generation = generationRef.current;
     const existing = skills.find((sk) => sk.category_code === code);
     if (existing) { await deleteRow("user_skills", existing.id); return; }
-    const { data, error } = await supabase.from("user_skills").insert({
+    const { data, error } = await saveRequest(userId, generation, (supabase) => supabase.from("user_skills").insert({
       user_id: userId, category_code: code, note: null, source: "manual",
-    }).select("id,user_id").single();
+    }).select("id,user_id").single());
     if (!isCurrent(userId, generation)) return;
     if (error || data?.user_id !== userId) {
-      say(`入れられませんでした: ${error?.message ?? "保存先を確認できませんでした。"}`, true);
+      say(`入れられませんでした: ${publicMessage(error?.message, "保存先を確認できませんでした。")}`, true);
     } else await reloadLists(userId, generation);
   }
   // 願い n/6 の付け外し（いまの私）
@@ -1333,7 +1359,7 @@ export default function App() {
             </Fold>
             <Fold title="書類から入れる" role="edit"
               supplement="選ぶ → 読み取る → 確認。承認するまで何も入りません。">
-              <DocImport busy={busy} onApprove={approveDraft}
+              <DocImport submit={guard(session.user.id, generationRef.current)} busy={busy} onApprove={approveDraft}
                 existing={{ careers, skills, salary,
                   currentJobTitle: savedProfile.current_job_title,
                   currentIncomeYen: savedProfile.current_income_yen }} />
@@ -1384,6 +1410,7 @@ export default function App() {
             <Fold title="履歴書・職務経歴書を出す" role="edit"
               supplement="入れた経歴が、そのまま提出できる書類になります。文章は保存ボタンで確定します。">
               <ExportDocs careers={careers} skills={skills} salary={salary}
+                confirmed={confirmedExport ?? {}} saving={planSaveState.kind === "saving"}
                 exportProfile={assump.exportProfile ?? {}}
                 onSaveProfile={(pr) => saveAssump({ ...assump, exportProfile: pr })} />
             </Fold>
