@@ -1,13 +1,16 @@
+import { exportStatus } from "../lib/submission";
 import { useState } from "react";
 import { buildCareerHtml, buildResumeHtml, downloadHtml, printHtml } from "../lib/exportDocs";
 import type { Assumptions, Career, SalaryYear, UserSkill } from "../lib/types";
 
 // 入れた経歴が、そのまま提出できる書類になる。氏名は出力時だけ入力し、保存しない。
-export default function ExportDocs({ careers, skills, salary, exportProfile, onSaveProfile }: {
+export default function ExportDocs({ careers, skills, salary, exportProfile, confirmed, saving, onSaveProfile }: {
   careers: Career[];
   skills: UserSkill[];
   salary: SalaryYear[];
   exportProfile: NonNullable<Assumptions["exportProfile"]>;
+  confirmed: NonNullable<Assumptions["exportProfile"]>;
+  saving: boolean;
   onSaveProfile: (p: NonNullable<Assumptions["exportProfile"]>) => Promise<void>;
 }) {
   const [name, setName] = useState("");
@@ -15,8 +18,7 @@ export default function ExportDocs({ careers, skills, salary, exportProfile, onS
   const [local, setLocal] = useState(exportProfile);
   // 文章はボタン確定。印刷・ダウンロードは未保存の文章でもできるので、
   // 未保存であることをボタンの近くに出す（氏名は常時無保存）。
-  const dirty = (["summary", "education", "qualifications", "selfPr"] as const)
-    .some((k) => (local[k] ?? "") !== (exportProfile[k] ?? ""));
+  const { dirty, disabled } = exportStatus(local, confirmed, saving);
   const input = {
     // 匿名版は招待テストの範囲外（H-11）。氏名・会社名の欄を伏せても、自由文・
     // 学歴・製品名・収入から特定情報が残り得て、安全に確認できる形がまだない。
@@ -56,7 +58,7 @@ export default function ExportDocs({ careers, skills, salary, exportProfile, onS
           ? "文章に未保存の変更があります。印刷やダウンロードには未保存の文章が入りますが、再読み込みでは残りません。"
           : "文章は保存済みです。氏名は保存されません。"}
       </p>
-      <button className="ghost" disabled={!dirty} onClick={() => onSaveProfile(local)}>
+      <button className="ghost" disabled={disabled} onClick={() => onSaveProfile(local)}>
         {dirty ? "この文章を保存する" : "この文章は保存済み"}
       </button>
       <div className="btnrow">

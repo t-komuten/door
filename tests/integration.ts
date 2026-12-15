@@ -72,4 +72,64 @@ assert.equal((sql5.match(/^\s*if \(case\b/gm) ?? []).length, 2);
 assert.ok(sql5.includes(String.raw`[A-Za-z0-9.-]+\.[A-Za-z]{2,}`));
 assert.equal(sql5.includes(String.raw`[A-Za-z0-9.-]+\\.[A-Za-z]{2,}`), false);
 
-console.log("all integration tests passed");
+import { aiResponse, exportStatus, publicMessage, sessionGuard } from "../src/lib/submission";
+import { LatestSerialSaver } from "../src/lib/userData";
+
+async function expectMessage(request: Promise<unknown>, expected: string) {
+  try { await request; }
+  catch (error) {
+    assert.equal((error as Error).message, expected);
+    return;
+  }
+  throw new Error("予期した失敗がありません");
+}
+
+async function submissionTests() {
+  const network = "通信で止まりました。少し待って、もう一度試してください。";
+  const expired = "ログインが切れました。もう一度ログインリンクを開いてください。";
+  const server = "書類を確認してください。";
+  const fail = (context: unknown) => aiResponse(async () => ({ data: null, error: { context } }));
+  await expectMessage(fail(new TypeError("fetch failed")), network);
+  await expectMessage(fail(new Response("invalid")), network);
+  await expectMessage(fail(Response.json({ error: server })), server);
+  await expectMessage(aiResponse(async () => { throw new TypeError(); }), network);
+  const data = { draft: {} };
+  assert.equal(await aiResponse(async () => ({ data, error: null })), data);
+  assert.equal(publicMessage("permission denied for function", "保存できませんでした。"), "保存できませんでした。");
+
+  // 削除のクエリも、照合後に実行されるコールバックの中で作る。
+  const deletion = app.slice(app.indexOf("async function deleteRow"), app.indexOf("const calc = useMemo"));
+  assert.ok(/saveRequest\(userId, generation, \(supabase\) =>\s*supabase\.from\(table\)\.delete\(\)/.test(deletion));
+  let expiredCount = 0;
+  const sent: string[] = [];
+  const actions = ["extract-document", "coach", "save_own_plan", "deleteRow"];
+  for (const action of actions) {
+    const submit = sessionGuard("a", async () => null, () => true, () => expiredCount++);
+    await expectMessage(submit(async () => sent.push(action)), expired);
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(expiredCount, actions.length);
+  const stale = sessionGuard("a", async () => "b", () => false, () => expiredCount++);
+  await expectMessage(stale(async () => sent.push("stale")), expired);
+  assert.equal(expiredCount, actions.length);
+  const valid = sessionGuard("a", async () => "a", () => true, () => expiredCount++);
+  await valid(async () => sent.push("save"));
+  assert.deepEqual(sent, ["save"]);
+
+  const local = { summary: "合成文章" };
+  let confirmed = { summary: "" };
+  let attempts = 0;
+  const saver = new LatestSerialSaver<typeof local>(
+    async () => ++attempts === 1 ? { ok: false, conflict: false, message: network } : { ok: true },
+    (saved) => { confirmed = saved; }, () => {},
+  );
+  assert.deepEqual(exportStatus(local, local, true), { dirty: true, disabled: true });
+  await saver.enqueue(local);
+  assert.deepEqual(exportStatus(local, confirmed, false), { dirty: true, disabled: false });
+  await saver.retry();
+  assert.deepEqual(exportStatus(local, confirmed, false), { dirty: false, disabled: true });
+  assert.deepEqual(exportStatus({ ...local, selfPr: "編集" }, confirmed, false), { dirty: true, disabled: false });
+}
+
+submissionTests().then(() => console.log("all integration tests passed"))
+  .catch((error) => { console.error(error); process.exitCode = 1; });
