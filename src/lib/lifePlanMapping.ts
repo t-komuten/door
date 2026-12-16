@@ -1,0 +1,159 @@
+import {
+  annualCashflowWithSeries, planYears,
+  type AnnualCashflowInput, type AnnualConstraint, type AnnualCashflow,
+} from "./annualCashflow";
+import type { FIELD_CODE_RULES, FieldState } from "./fieldStates";
+
+type Code<K extends keyof typeof FIELD_CODE_RULES> = typeof FIELD_CODE_RULES[K]["codes"][number];
+type Timing = Code<"timing_code"> | null;
+type Item<K extends keyof typeof FIELD_CODE_RULES> = {
+  state: FieldState;
+  codes: readonly Code<K>[];
+  budgetYen: number | null;
+  timing: Timing;
+};
+
+export interface LifePlanInput extends Omit<AnnualCashflowInput, "recurring" | "oneTime"> {
+  livingMonthlyYen: number | null;
+  targetAssetsYen: number | null;
+  housing?: Item<"housing"> & {
+    rentMonthlyYen: number | null;
+    currentHomeMonthlyYen: number | null;
+    rentUntilPurchaseMonthlyYen: number | null;
+  };
+  car?: Item<"wish_car"> & { twoCarTotalConfirmed: boolean };
+  travel?: Item<"wish_travel">;
+  education?: Item<"wish_education">;
+  retirement?: Item<"wish_oldage">;
+  big?: Item<"wish_big">;
+}
+
+const years = { within_1y: 1, within_3y: 3, within_5y: 5, within_10y: 10, timing_undecided: null };
+const negative = new Set(["not_buy", "no_car", "no_travel", "no_children", "not_applicable", "nothing"]);
+
+function selected(item: Item<keyof typeof FIELD_CODE_RULES>) {
+  return item.state === "confirmed" && item.codes.length > 0 && !item.codes.some(code => negative.has(code));
+}
+
+function positive(value: number | null): value is number {
+  return value != null && Number.isFinite(value) && value > 0;
+}
+
+function mapExpenses(input: LifePlanInput, age: number) {
+  const { lifeYears, workingYears } = planYears(age);
+  const clamp = (year: number) => Math.min(lifeYears, Math.max(1, year));
+  const timingYear = (timing: Timing) => timing == null ? null : years[timing];
+  const recurring: AnnualCashflowInput["recurring"][number][] = [];
+  const oneTime: AnnualCashflowInput["oneTime"][number][] = [];
+  const flags = {
+    constantThrough85: true, pensionFrom65For20Years: true, ownIncomeEndsAt65: true,
+    takeHomePercent: 70, spouseIncomeUnscaled: true,
+    interestExcluded: false, postPurchaseCostsExcluded: false,
+    rentMissing: false, currentHomeCostMissing: false,
+    prePurchaseRentTimingUnknown: false, carBudgetNeedsConfirmation: false,
+  };
+
+  function once(key: string, yen: number | null, year: number | null) {
+    if (positive(yen)) oneTime.push({ key, yen, year: year == null ? null : clamp(year) });
+  }
+  function monthly(key: string, monthlyYen: number | null, throughYear = lifeYears) {
+    if (positive(monthlyYen) && throughYear >= 1) {
+      recurring.push({ key, monthlyYen, fromYear: 1, throughYear: clamp(throughYear) });
+    }
+  }
+
+  monthly("living", input.livingMonthlyYen);
+  const home = input.housing;
+  if (home && selected(home)) {
+    const { codes, budgetYen, rentMonthlyYen, currentHomeMonthlyYen, rentUntilPurchaseMonthlyYen } = home;
+    const purchaseYear = timingYear(home.timing);
+    if (codes.includes("rent")) {
+      flags.rentMissing = !positive(rentMonthlyYen);
+      monthly("rent", rentMonthlyYen);
+    } else if (codes.includes("stay_current")) {
+      flags.currentHomeCostMissing = !positive(currentHomeMonthlyYen);
+      monthly("currentHome", currentHomeMonthlyYen);
+    } else if (codes.includes("other")) {
+      once("housing", budgetYen, purchaseYear);
+    } else {
+      flags.interestExcluded = flags.postPurchaseCostsExcluded = true;
+      if (purchaseYear == null) {
+        flags.prePurchaseRentTimingUnknown = positive(rentUntilPurchaseMonthlyYen);
+        once("purchase", budgetYen, null);
+      } else {
+        const first = clamp(purchaseYear);
+        monthly("prePurchaseRent", rentUntilPurchaseMonthlyYen, first - 1);
+        if (positive(budgetYen)) {
+          const last = Math.max(first, workingYears);
+          const installment = Math.floor(budgetYen / (last - first + 1));
+          for (let t = first; t < last; t++) once("purchase", installment, t);
+          once("purchase", budgetYen - installment * (last - first), last);
+        }
+      }
+    }
+  }
+
+  for (const key of ["car", "travel", "education", "retirement", "big"] as const) {
+    const item = input[key];
+    if (!item || !selected(item) || !positive(item.budgetYen)) continue;
+    const codes: readonly string[] = item.codes;
+    const yen = item.budgetYen;
+    if (codes.includes("other") || key === "big") {
+      once(key, yen, timingYear(item.timing));
+    } else if (key === "car") {
+      if (codes.includes("two_cars") && !input.car?.twoCarTotalConfirmed) {
+        flags.carBudgetNeedsConfirmation = true;
+        continue;
+      }
+      const first = clamp(timingYear(item.timing) ?? 5);
+      for (let t = first; t <= lifeYears; t += 10) once(key, yen, t);
+    } else if (key === "travel") {
+      recurring.push({ key, annualYen: yen, fromYear: 1, throughYear: lifeYears });
+    } else {
+      once(key, yen, key === "education" ? null : 66 - age);
+    }
+  }
+  return { recurring, oneTime, flags };
+}
+
+function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], current: number | null) {
+  const { workingYears, lifetimeYen } = cashflow;
+  const unavailable = (reason: "ageMissing" | "retired" | "incomeMissing" | "incomeInvalid" | "noExpenses") =>
+    ({ calculatedTarget: null, reason });
+  if (workingYears == null) return unavailable("ageMissing");
+  if (!workingYears) return unavailable("retired");
+  if (current == null) return unavailable("incomeMissing");
+  if (!positive(current)) return unavailable("incomeInvalid");
+  if (!lifetimeYen) return unavailable("noExpenses");
+
+  const h = Math.min(10, workingYears);
+  let currentWeight = 0;
+  let targetWeight = 0;
+  let minimum = current;
+  let bindingYear: number | null = null;
+  // 各年末で C×現在側の重み + Y×到達側の重み >= 累積不足×100×h。
+  // 年ごとに丸めず、最大の下限にだけ切り上げを適用する。
+  for (const { year, gapYen, takeHomePercent } of constraints) {
+    const step = Math.min(year, h);
+    currentWeight += takeHomePercent * (h - step);
+    targetWeight += takeHomePercent * step;
+    const lowerBound = (gapYen * 100 * h - current * currentWeight) / targetWeight;
+    if (lowerBound > minimum) {
+      minimum = lowerBound;
+      bindingYear = year;
+    }
+  }
+  const grossYen = Math.ceil(minimum);
+  const line = [1, 3, 5, h].filter((year, index, all) => year <= h && all.indexOf(year) === index)
+    .map(year => ({ year, grossYen: current + (grossYen - current) * year / h }));
+  return { calculatedTarget: { grossYen, bindingYear, line, destination: cashflow.destination }, reason: null };
+}
+
+export function calculateLifePlan(input: LifePlanInput) {
+  const { age, targetAssetsYen } = input;
+  const expenses = age != null && Number.isSafeInteger(age) && age >= 0 ? mapExpenses(input, age) : null;
+  const { cashflow, constraints } = annualCashflowWithSeries({
+    ...input, recurring: expenses?.recurring ?? [], oneTime: expenses?.oneTime ?? [],
+  });
+  return { cashflow, expenses, targetAssetsYen, ...solveLine(cashflow, constraints, input.currentIncomeYen) };
+}
