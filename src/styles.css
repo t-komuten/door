@@ -310,3 +310,48 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .msg.status-toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .status-toast-close { flex: none; border: 0; background: transparent; color: #45536b;
   font-size: 20px; line-height: 1; padding: 2px 4px; cursor: pointer; }
+
+/* 共通の項目編集。旧画面には適用しない。 */
+.field-sheet {
+ position:fixed; inset:auto 0 0; margin:0 auto; width:min(576px,100%); max-width:100%;
+ max-height:min(92dvh,var(--view,92dvh)); padding:0; overflow:auto; overscroll-behavior:contain;
+ border:0; border-radius:26px 26px 0 0; color:#171a26; background:white;
+ box-shadow:0 -14px 40px rgba(18,30,66,.3); font-family:"Zen Kaku Gothic New",sans-serif;
+ overflow-wrap:anywhere;
+}
+.field-sheet::backdrop {background:rgba(18,24,48,.46)}
+.field-sheet section {padding:10px 20px 0}
+.field-sheet h2 {font-size:20px;font-weight:900;color:#1e2a5a}
+.field-sheet p,.field-status {font-size:13.5px;color:#5b6172}
+.field-sheet strong,.field-sheet label {font-size:12.5px;font-weight:900;color:#5b7bc7}
+.field-handle {width:44px;height:5px;border-radius:999px;background:#d3daea;margin:auto}
+.field-status span,.field-status small {display:inline-block;border-radius:999px;font-size:10.5px;font-weight:900;padding:3px 9px}
+.field-status span {border:1px dashed #b7bfd2;background:white;color:#8a93a8}
+.field-status span[data-label="仮案"] {border-color:#5b7bc7;color:#5b7bc7}
+.field-status small {background:#e1e9fb;color:#34519e}
+.field-status small[data-label="推定"] {background:#fdf0ec;color:#b23c17}
+.field-status small[data-label="実績"] {background:#1e2a5a;color:white}
+.field-sheet fieldset {min-width:0;border:0;padding:0;margin:10px 0}
+.field-sheet button {min-height:46px;max-width:100%;padding:6px 12px;border:1.5px solid #c3cfe0;border-radius:999px;font-size:14.5px;font-weight:900;background:white;color:#1e2a5a}
+.field-sheet button.dashed {border-style:dashed;color:#5b6172}
+.field-sheet button[aria-pressed=true] {color:white;background:#1e2a5a}
+.field-sheet button.quiet {border:0;text-decoration:underline;font-size:12.5px;min-height:36px}
+.field-sheet input,.field-sheet textarea {box-sizing:border-box;width:100%;min-width:0;font-size:16px;padding:10px;border-radius:14px;border:1px solid #d8dce8}
+.field-sheet textarea {min-height:96px}
+.field-step {display:flex;align-items:center}
+.field-step button {flex:0 0 54px;height:54px}
+.field-sheet footer {position:sticky;bottom:0;background:white;padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
+.field-sheet [role=status] {max-height:25dvh;overflow:auto}
+.field-actions {display:grid;grid-template-columns:1fr 1.6fr;gap:8px}
+.field-actions button {border-radius:14px;min-height:50px}
+.field-actions button:nth-child(3) {grid-column:1/-1}
+.field-actions .primary {min-height:54px;background:linear-gradient(135deg,#2e4484,#1e2a5a 60%,#16224a);color:white}
+.field-sheet button:disabled {opacity:.38}
+.field-sheet :focus-visible {outline:3px solid #5b7bc7;outline-offset:2px}
+.field-impact {background:#eef2f8;border-radius:16px;font-size:14px;line-height:1.75;min-height:76px;padding:10px}
+@media(prefers-reduced-motion:no-preference){
+ .field-sheet[open] {animation:field-in .28s cubic-bezier(.2,.9,.25,1)}
+ .field-sheet[open]::backdrop {animation:field-fade .22s}
+}
+@keyframes field-in {from{transform:translateY(100%)}}
+@keyframes field-fade {from{opacity:0}}

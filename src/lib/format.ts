@@ -79,12 +79,12 @@ function normalize(raw: string): string {
     .replace(/[\s　,]/g, "");
 }
 
-export function parseNumberInput(raw: string, spec: NumberInputSpec): NumberInputResult {
+export function parseNumberInput(raw: string, spec: NumberInputSpec, kept = KEPT): NumberInputResult {
   const t = normalize(raw);
   if (t === "") {
     return spec.allowEmpty
       ? { ok: true, value: null }
-      : { ok: false, message: `空にはできません。${spec.rangeLabel}で入れてください。${KEPT}` };
+      : { ok: false, message: `空にはできません。${spec.rangeLabel}で入れてください。${kept}` };
   }
   const sign = t.startsWith("-") ? -1 : 1;
   const body = sign < 0 || t.startsWith("+") ? t.slice(1) : t;
@@ -93,26 +93,26 @@ export function parseNumberInput(raw: string, spec: NumberInputSpec): NumberInpu
   if (spec.kind === "percent") {
     if (!/^\d+(?:\.\d{1,2})?%?$/.test(body)) {
       return { ok: false,
-        message: `利回りとして読めませんでした。5 や 4.5% のように、小数第2位までの％で入れてください。${KEPT}` };
+        message: `利回りとして読めませんでした。5 や 4.5% のように、小数第2位までの％で入れてください。${kept}` };
     }
     value = sign * Number(body.replace(/%$/, ""));
   } else {
     const m = /^(?:(\d+(?:\.\d+)?)億)?(?:(\d+(?:\.\d+)?)万)?(\d+(?:\.\d+)?)?円?$/.exec(body);
     if (!m || (m[1] == null && m[2] == null && m[3] == null)) {
       return { ok: false,
-        message: `金額として読めませんでした。円の数字か、500万円・1.2億円の形で入れてください。${KEPT}` };
+        message: `金額として読めませんでした。円の数字か、500万円・1.2億円の形で入れてください。${kept}` };
     }
     const total = (m[1] ? Number(m[1]) * 100_000_000 : 0)
       + (m[2] ? Number(m[2]) * 10_000 : 0)
       + (m[3] ? Number(m[3]) : 0);
     if (Math.abs(total - Math.round(total)) > 1e-6) {
-      return { ok: false, message: `円は整数で入れてください。${KEPT}` };
+      return { ok: false, message: `円は整数で入れてください。${kept}` };
     }
     value = sign * Math.round(total);
   }
 
   if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
-    return { ok: false, message: `${spec.rangeLabel}で入れてください。${KEPT}` };
+    return { ok: false, message: `${spec.rangeLabel}で入れてください。${kept}` };
   }
   return { ok: true, value };
 }
