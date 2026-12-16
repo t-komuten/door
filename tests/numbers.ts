@@ -5,6 +5,7 @@ import {
   normalizeWishDetails, projectAssets, projectAssetsBreakdown,
   requiredTotalMonthlySavingYen, withWishChoice,
 } from "../src/lib/calc";
+import { annualCashflow, type AnnualCashflowInput } from "../src/lib/annualCashflow";
 import { NUMBER_SPECS, WISH_BUDGET_SPECS, parseNumberInput } from "../src/lib/format";
 import { SKILL_LABELS } from "../src/lib/types";
 
@@ -48,6 +49,133 @@ const series = assetSeries(
 assert.equal(series[10].value, projectAssets(input));
 assert.equal(series[5].value, projectAssets({ ...input, years: 5 }));
 assert.equal(series[0].value, 20_000_000);
+
+// --- 年次収支。対象年はこの合成データで明示し、願いからの写像は行わない。 ---
+{
+  const living = { key: "living", monthlyYen: 200_000, fromYear: 1, throughYear: 45 };
+  const base: AnnualCashflowInput = {
+    age: 40, currentAssetsYen: 0, currentIncomeYen: null, incomeAfter60: 1,
+    incomeGrowthYenPerYear: null, recurring: [living], oneTime: [],
+    spouseIncomeYen: 0, pensionMonthlyYen: 0,
+  };
+  const calculate = (changes: Partial<AnnualCashflowInput>) => annualCashflow({ ...base, ...changes });
+
+  // T1・T2
+  const missingAge = calculate({ age: null });
+  assert.deepEqual(missingAge.items, []);
+  for (const value of [missingAge.lifeYears, missingAge.workingYears, missingAge.lifetimeYen,
+    missingAge.requiredIncomeYen, missingAge.lifetimeOnlyIncomeYen, missingAge.destination]) {
+    assert.ok(value === null);
+  }
+  const empty = calculate({ recurring: [] });
+  assert.equal(empty.lifetimeYen, 0);
+  assert.ok(empty.requiredIncomeYen === null);
+
+  // T3〜T5
+  const standard = annualCashflow(base);
+  assert.equal(standard.lifeYears, 45);
+  assert.equal(standard.workingYears, 25);
+  assert.equal(standard.lifetimeYen, 108_000_000);
+  assert.equal(standard.requiredIncomeYen, 6_171_429);
+  assert.equal(standard.bindingConstraint?.year, 45);
+  assert.equal(standard.timingEffectYen, 0);
+  assert.equal(standard.destination, "in10Years");
+  assert.equal(standard.requiredUpliftYen, null);
+  const seventy = calculate({ incomeAfter60: 0.7 });
+  assert.equal(seventy.requiredIncomeYen, 6_565_350);
+  assert.equal(seventy.usedProvisionalAfter60, false);
+  assert.deepEqual(calculate({ incomeAfter60: null }), { ...seventy, usedProvisionalAfter60: true });
+  assert.equal(calculate({ incomeAfter60: 0.5 }).requiredIncomeYen, 6_857_143);
+
+  // T6
+  const rent = { key: "rent", monthlyYen: 100_000, fromYear: 1, throughYear: 45 };
+  const renting = calculate({ recurring: [living, rent] });
+  assert.equal(renting.lifetimeYen, 162_000_000);
+  assert.equal(renting.requiredIncomeYen, 9_257_143);
+  assert.deepEqual(renting.items, [
+    { key: "living", kind: "yearly", yen: 108_000_000 },
+    { key: "rent", kind: "yearly", yen: 54_000_000 },
+  ]);
+
+  // T8・T9・時期未定
+  const cost = { key: "big", yen: 14_000_000 };
+  const withCost = (year: number | null) => calculate({ oneTime: [{ ...cost, year }] });
+  const early = withCost(5);
+  assert.equal(early.requiredIncomeYen, 7_428_572);
+  assert.deepEqual(early.bindingConstraint, {
+    year: 5, expenses: [{ key: "living", yen: 2_400_000 }, cost],
+  });
+  assert.equal(early.lifetimeOnlyIncomeYen, 6_971_429);
+  assert.equal(early.timingEffectYen, 457_143);
+  const late = withCost(20);
+  assert.equal(late.requiredIncomeYen, 6_971_429);
+  assert.equal(late.timingEffectYen, 0);
+  const undated = withCost(null);
+  assert.equal(undated.lifetimeYen, 122_000_000);
+  assert.deepEqual(undated, { ...withCost(45), unscheduled: [cost] });
+  assert.deepEqual(undated.bindingConstraint, {
+    year: 45, expenses: [{ key: "living", yen: 2_400_000 }, cost],
+  });
+
+  // T10〜T14・資産未入力
+  assert.equal(calculate({ currentAssetsYen: 10_000_000 }).requiredIncomeYen, 5_600_000);
+  assert.equal(calculate({ currentAssetsYen: 120_000_000 }).requiredIncomeYen, 0);
+  assert.equal(standard.currentAssetsMissing, false);
+  assert.deepEqual(calculate({ currentAssetsYen: null }), { ...standard, currentAssetsMissing: true });
+  assert.equal(calculate({ pensionMonthlyYen: 100_000 }).requiredIncomeYen, 4_800_000);
+  assert.equal(calculate({ spouseIncomeYen: 2_000_000 }).requiredIncomeYen, 3_314_286);
+  const travel = { key: "travel", annualYen: 500_000, fromYear: 1, throughYear: 45 };
+  const traveling = calculate({ recurring: [living, travel] });
+  assert.equal(traveling.lifetimeYen, 130_500_000);
+  assert.equal(traveling.requiredIncomeYen, 7_457_143);
+
+  // T16・T17。T18・T19は上の既存複利テスト。
+  const unknown = calculate({ currentIncomeYen: 5_000_000, incomeGrowthYenPerYear: null });
+  assert.equal(unknown.requiredIncomeYen, 6_171_429);
+  assert.equal(unknown.continuedOutlook, "undetermined");
+  assert.equal(unknown.requiredUpliftYen, 1_171_429);
+  assert.equal(calculate({ incomeGrowthYenPerYear: 100_000 }).requiredIncomeYen, 6_171_429);
+  assert.equal(calculate({ currentIncomeYen: 8_000_000 }).requiredUpliftYen, 0);
+
+  // T21・T22
+  const retired = calculate({ age: 68, currentIncomeYen: 5_000_000 });
+  assert.equal(retired.workingYears, 0);
+  assert.equal(retired.requiredIncomeYen, null);
+  assert.equal(retired.destination, "none");
+  assert.equal(retired.requiredUpliftYen, null);
+  assert.equal(retired.continuedOutlook, null);
+  assert.equal(retired.uncoveredShortfallYen, 40_800_000);
+  assert.equal(calculate({ age: 58 }).destination, "age65");
+  assert.equal(calculate({ age: 55 }).destination, "in10Years");
+
+  // 分母0。翌年以降の年金で初年の不足を消さず、働く年数外の配偶者年収も入れない。
+  const noWork = calculate({ age: 65, recurring: [], oneTime: [{ ...cost, year: 1 }],
+    currentAssetsYen: 1_000_000, pensionMonthlyYen: 100_000, spouseIncomeYen: 2_000_000 });
+  assert.equal(noWork.uncoveredShortfallYen, 11_800_000);
+  assert.equal(noWork.lifetimeOnlyIncomeYen, null);
+  assert.equal(noWork.bindingConstraint, null);
+
+  // 指定された年だけ計上。60歳の手取り係数0.49で割り切れる場合も1円増やさない。
+  const limited = calculate({ age: 60, incomeAfter60: 0.7,
+    recurring: [{ key: "cost", fromYear: 2, throughYear: 3, annualYen: 735_000 }] });
+  assert.equal(limited.lifetimeYen, 1_470_000);
+  assert.equal(limited.requiredIncomeYen, 1_000_000);
+  assert.equal(limited.bindingConstraint?.year, 3);
+
+  // 否定・未決定の項目を渡さなければ、直前の試算の支出や内訳にも依存しない。
+  const omitted = [{ key: "car", yen: 4_000_000, year: 1 }, { key: "house", yen: 30_000_000, year: null }];
+  assert.equal(calculate({ oneTime: omitted }).lifetimeYen, 142_000_000);
+  assert.deepEqual(annualCashflow(base), standard);
+  assert.deepEqual(standard.items, [{ key: "living", kind: "yearly", yen: 108_000_000 }]);
+  for (const invalid of [-1, NaN, Infinity, -Infinity]) {
+    assert.deepEqual(calculate({
+      currentAssetsYen: invalid, spouseIncomeYen: invalid, pensionMonthlyYen: invalid,
+      recurring: [living, { ...rent, monthlyYen: invalid }, { ...travel, annualYen: invalid }],
+      oneTime: [{ key: "big", yen: invalid, year: 1 }],
+    }), standard);
+    assert.equal(calculate({ currentIncomeYen: invalid }).requiredUpliftYen, 6_171_429);
+  }
+}
 
 // --- H-05 否定選択・願い解除・結果ジャンプ ---
 const livingOnly = lifePlan({ age: 35, monthlyLivingYen: 300_000 });
