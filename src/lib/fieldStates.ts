@@ -112,3 +112,43 @@ export type FieldChange<K extends FieldKey> = K extends FieldKey ? {
   own_words?: string | null;
   value?: FieldValue<K> | null;
 } : never;
+
+export type CandidateKey = Exclude<FieldKey, "document_invite">;
+export type CandidateOrigin = FieldOrigin | "legacy";
+export type CandidateSnapshot<K extends CandidateKey> = K extends CandidateKey ?
+  Omit<FieldChange<K>, "origin" | "confidence" | "state" | "value"> & {
+    state: Exclude<FieldState, "unset" | "unconfirmed">;
+    value?: FieldValue<K> extends null ? null : Partial<FieldValue<K>> | null;
+  } : never;
+export type CreateFieldCandidate = {
+  [K in CandidateKey]: {
+    p_field_key: K;
+    p_origin: "draft" | "chat";
+    p_confidence: null;
+    p_document_id: null;
+    p_candidate: CandidateSnapshot<K>;
+  } | (K extends "current_income" | "income_growth" | "work_style" ? {
+    p_field_key: K;
+    p_origin: "document_actual" | "document_estimate";
+    p_confidence: Confidence | null;
+    p_document_id: string;
+    p_candidate: CandidateSnapshot<K> & { own_words?: null };
+  } : never)
+}[CandidateKey];
+export type CandidateRPCs = {
+  create_field_candidate: {
+    Args: CreateFieldCandidate;
+    Returns: { candidate_id: string; expires_at: string | null; field_version: number };
+  };
+  decide_field_candidate: {
+    Args: {
+      p_candidate_id: string;
+      p_decision: "accept" | "not_chosen";
+      p_expected_field_version: number | null;
+      p_expected_profile_version: number | null;
+      p_expected_plan_version: number | null;
+    };
+    Returns: { field_version: number | null; profile_version: number | null; plan_version: number | null };
+  };
+  delete_expired_field_candidates: { Args: Record<string, never>; Returns: number };
+};
