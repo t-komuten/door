@@ -156,3 +156,29 @@ export type CandidateRPCs = {
   };
   delete_expired_field_candidates: { Args: Record<string, never>; Returns: number };
 };
+
+export type FieldCode<K extends keyof typeof FIELD_CODE_RULES> = Code<K>;
+
+export type FieldStateRow = {
+  user_id: string;
+  field_key: FieldKey;
+  state: FieldState;
+  origin: FieldOrigin | null;
+  confidence: Confidence | null;
+  choice_codes: string[];
+  own_words: string | null;
+  approved_at: string | null;
+  version: number;
+  updated_at: string;
+};
+
+export type ApplyFieldChangeRPC = {
+  Args: { [K in FieldKey]: {
+    p_field_key: K;
+    p_expected_field_version: number | null;
+    p_expected_profile_version: number | null;
+    p_expected_plan_version: number | null;
+    p_change: FieldChange<K>;
+  } }[FieldKey];
+  Returns: { field_version: number; profile_version: number | null; plan_version: number | null };
+};
