@@ -2,12 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
 import {
-  labels, inputText, moneyText, ruleFor, savedAmounts, timings, type Definition,
+  amountHelp, timingHelp, labels, inputText, moneyText, ruleFor, savedAmounts, timings, type Definition,
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
-  answer, closeAction, controls, enter, hasAnswer, hints, impactText, inspectDraft, numberError,
-  expectedSnapshot, numberFields, showTiming, startDraft, toggleCode, validDefinition, validateNumber,
+  answer, closeAction, controls, emptyHint, enter, hasAnswer, hints, impactText, inspectDraft, numberError,
+  expectedSnapshot, numberFields, startDraft, toggleCode, validDefinition, validateNumber,
   type Draft, type FieldClient, type Impact, type Phase,
 } from "../lib/fieldSave";
 import { FieldStatus } from "./FieldStatus";
@@ -24,13 +24,14 @@ function Chip({ selected, muted, click, children }: {
     onClick={click}>{children}</button>;
 }
 
-function NumberEditor({ f, d, update, slot, config, attempted }: {
-  f: Field; d: Draft; update: (next: Draft) => void; slot: Slot; config: AmountDefinition; attempted: boolean;
+function NumberEditor({ f, def, d, update, slot, config, attempted }: {
+  f: Field; def: Definition; d: Draft; update: (next: Draft) => void; slot: Slot; config: AmountDefinition; attempted: boolean;
 }) {
   const [blurred, setBlurred] = useState(false);
   const entry = d.numbers[slot];
   const required = slot === "value";
-  const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required);
+  const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required, emptyHint(f, def));
+  const help = amountHelp(config, d.timing);
   const value = result.ok ? result.value : null;
   const error = numberError(result.ok ? null : result.message, blurred, attempted, entry);
   const change = (raw: string | null, range?: string) => {
@@ -41,8 +42,8 @@ function NumberEditor({ f, d, update, slot, config, attempted }: {
     disabled={value === null || (config.spec === "age" && (value + direction * config.step! < 18 || value + direction * config.step! > 85))} aria-label={direction === 1 ? "増やす" : "減らす"}
     onClick={() => change(inputText(f.key, value! + direction * config.step!))}>{direction === 1 ? "＋" : "−"}</button>;
   return <div className="fe-number">
-    <div className="fe-label">{config.heading} {config.unit}</div>
-    {config.boundary && <p>{config.boundary}</p>}
+    <div className="fe-label">{config.heading}</div>
+    {help && <p>{help}</p>}
     <div className="fe-chips">
       {config.ranges?.map(r => <Chip key={r.label} selected={entry.range === r.label}
         click={() => change(moneyText(r.yen), r.label)}>{r.label}</Chip>)}
@@ -64,7 +65,7 @@ function NumberEditor({ f, d, update, slot, config, attempted }: {
 // 同時に1項目。利用者・世代が替わるときはシートも破棄する。
 // 4Fで端末の戻る操作を実機確認し、履歴を導入する場合も closeAction を通す。
 export function FieldEditSheet(props: Props) {
-  if (!validDefinition(props.definition)) throw Error(hints.select);
+  if (!validDefinition(props.definition)) throw Error(hints.reselect);
   return <Editor key={props.definition.key} {...props} />;
 }
 
@@ -89,6 +90,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const related = def.related;
   const preview = impactText(def, d, impact);
   const choices = ruleFor(f.key);
+  const timing = timingHelp(f.key, d.codes, d.words);
   const fallbackChips = (def.unknown || def.undecided) && <>
     {def.unknown && <Chip muted selected={d.state === "unknown"}
       click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>}
@@ -186,14 +188,14 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
             </div>}
             {(d.state === "confirmed" || !choices) && <>
               {numberFields(def, d).map(({ slot, config }) => config &&
-                <NumberEditor key={slot} {...{ f, d, update, slot, config, attempted }} />)}
+                <NumberEditor key={slot} {...{ f, def, d, update, slot, config, attempted }} />)}
               {f.marks.includes("living_housing_unconfirmed") && <div className="fe-chips">
                 <Chip selected={d.living === "excludes"} click={() => update({ ...d, living: "excludes" })}>住まいの費用を含まない</Chip>
                 <Chip selected={d.living === "includes"} click={() => update({ ...d, living: "includes" })}>含んでいる</Chip>
               </div>}
-              {showTiming(def, d) && <>
-                <div className="fe-label">いつごろ？</div>
-                <p>時期によって、必要な年収も変わります。早い時期ほど、それまでに費用を用意する前提で計算します。決めていなければ、選ばなくて大丈夫です。</p>
+              {timing && <>
+                <div className="fe-label">{def.timingHeading ?? "いつごろ？"}</div>
+                <p>{timing}</p>
                 <div className="fe-chips">
                   {(Object.keys(timings) as Timing[]).map(t => <Chip key={t} muted={t === "timing_undecided"}
                     selected={d.timing === t} click={() => update({ ...d, state: "confirmed", timing: d.timing === t ? null : t })}>
@@ -235,7 +237,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
           </>}
           {model.warning.map(line => <p key={line}>{line}</p>)}
           {undo && <button className="fe-link" onClick={() => { update(undo); setUndo(null); }}>外すのをやめる</button>}
-          {model.error && model.error !== hints.empty && (model.error === hints.living ? d.living === "includes" :
+          {model.error && model.error !== emptyHint(f, def) && (model.error === hints.living ? d.living === "includes" :
             model.repairCodes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
             <p role="alert">{model.error}</p>}
         </fieldset>
