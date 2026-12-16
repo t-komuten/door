@@ -487,10 +487,10 @@ export default function App() {
     setBusy(true); setMsg(null);
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.href.split("#")[0] },
-    });
+      options: { shouldCreateUser: false, emailRedirectTo: window.location.href.split("#")[0] },
+    }).catch(() => ({ error: true }));
     setBusy(false);
-    say(error ? `送れませんでした: ${error.message}`
+    say(error ? "リンクを送れませんでした。時間をおいて、もう一度試してください。"
       : "ログイン用のリンクをメールに送りました。リンクを開くと戻ってきます。", !!error);
   }
 
