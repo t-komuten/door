@@ -2,7 +2,7 @@
 // 注意（H-11）: anonymous は氏名欄と会社名ラベルだけを伏せる旧実装で、自由文・学歴・
 // 収入はそのまま出る。画面からは使わないこと。再開するなら自由文の置換・学歴と収入の
 // 扱い・プレビュー確認まで作ってから。
-// 職務経歴書は neoAI 提出フォーマット（グレーの帯・スキル表・番号付き自己PR・会社別ブロック）に寄せる。
+// 職務経歴書は決めたフォーマット（グレーの帯・スキル表・番号付き自己PR・会社別ブロック）に寄せる。
 import { esc, manYen } from "./format";
 import { SKILL_LABELS, type Assumptions, type Career, type SalaryYear, type UserSkill } from "./types";
 
