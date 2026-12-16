@@ -362,3 +362,29 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   .fe-sheet, .fe-dialog::backdrop { animation: none; transition: none; }
 }
+
+/* 束4D 入口 */
+.entrance { max-width: 576px; margin: auto; padding: 0 16px 32px; overflow-wrap: anywhere; color: #171a26; }
+.entrance header { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 10px 0; }
+.entrance .progress-row { flex-basis: 100%; }
+.entrance .progress > div { background: #1e2a5a; }
+.entrance section { scroll-margin-top: 8rem; }
+.entrance .card h2 { color: #1e2a5a; font-size: 1.25rem; font-weight: 900; }
+.entrance p, .entrance [role=status] { font-size: .90625rem; color: #5b6172; line-height: 1.65; }
+.entrance fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.entrance :is(input,textarea) { min-width: 0; font-size: max(16px,1rem); border-radius: 14px; }
+.entrance button { font-family: inherit; font-weight: 900; cursor: pointer; }
+.entrance button:disabled { opacity: .55; cursor: default; }
+.entrance :focus-visible { outline: 2px solid #34519e; outline-offset: 2px; }
+.entrance :is(.fe-chip,.fe-step,.eq-reply button) { color: #1e2a5a; background: white;
+  font-size: .90625rem; border: 1.5px solid #c3cfe0; min-height: 46px; border-radius: 999px; padding: 8px 14px; }
+.entrance .fe-chip[data-muted=true] { border-style: dashed; color: #5b6172; }
+.entrance .fe-chip[aria-pressed=true] { background: #1e2a5a; color: white; }
+.entrance .fe-step { width: 54px; height: 54px; flex: none; }
+.entrance .fe-link { min-height: 40px; background: transparent; color: #1e2a5a; border: 0; text-decoration: underline; }
+.eq-reply { text-align: right; margin: 12px 0; }
+.entrance .eq-reply button { max-width: 92%; border-radius: 14px; text-align: left; background: #eef2f8; }
+.entrance .eq-reply .field-status { display: inline; color: #1e2a5a; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) {
+  .entrance .progress > div { transition: none; }
+}
