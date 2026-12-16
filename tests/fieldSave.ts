@@ -762,7 +762,9 @@ for (const remove of [true, false]) {
   assert.equal(msg(fields.age), "数字を入れてください。");
   assert.equal(msg(oldAge), remove ?
     "年齢を入れないでおくときは、下の「年齢を入れないでおく」からできます。外すと、入れた年齢は消えます。" : "数字を入れてください。");
-  assert.equal(buildChange(home, { ...def, remove }, enter(initial, "budgetYen", "")).error, remove ?
+  assert.equal(buildChange(home, { ...def, remove }, enter(initial, "budgetYen", "")).error,
+    "金額を入れないときは、「予算はあとで」を選んでください。");
+  assert.equal(buildChange(living, { ...livingDef, remove }, enter(draft, "value", "")).error, remove ?
     "この答えを外すときは、下の「この答えを外す」からできます。外すと、入れていた金額も消えます。" : "数字を入れてください。");
 }
 
@@ -803,4 +805,23 @@ for (const from of forms) {
       lost ? ["保存すると、" + lost + "は消えます。"] : [];
     assert.deepEqual(warnings(source, housing, d), expected, from + " → " + to);
   }
+}
+
+for (const [code, slot, leaf] of [
+  ["buy", "budgetYen", "budget_yen"], ["buy", "rentUntilPurchaseMonthlyYen", "rent_until_purchase_yen"],
+  ["rent", "rentMonthlyYen", "monthly_rent_yen"], ["stay_current", "currentHomeMonthlyYen", "current_home_monthly_yen"],
+] as const) {
+  const save = (raw: string | null) => buildChange(home, housing, enter({ ...initial, codes: [code] }, slot, raw));
+  for (const raw of ["", "　"]) {
+    assert.deepEqual(save(raw), { change: null, error: slot === "budgetYen" ?
+      "金額を入れないときは、「予算はあとで」を選んでください。" : "金額を入れないときは、「入れずに進む」を選んでください。" });
+  }
+  for (const raw of [null, "0"]) {
+    const value = save(raw).change?.value;
+    assert.ok(value && Object.hasOwn(value, leaf) && Reflect.get(value, leaf) === (raw === null ? null : 0));
+  }
+}
+for (const raw of ["", "　", null]) {
+  const d = enter(startDraft(pair), "budgetYen", raw);
+  assert.deepEqual(buildChange(pair, actual.wish_car, d), { change: null, error: "2台分の合計を入れてください。" });
 }

@@ -2,8 +2,8 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider,
   progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
 import { order, questions, type EntranceKey } from "../lib/fieldDefinitions";
-import { moneyText, optionsFor, readNumber, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
-import { controls, enter, hasAnswer, hints, startDraft, textError, type Draft, type FieldClient } from "../lib/fieldSave";
+import { moneyText, optionsFor, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
+import { controls, enter, hasAnswer, hints, optionalHint, startDraft, textError, validateNumber, type Draft, type FieldClient } from "../lib/fieldSave";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
 import { FieldStatus } from "./FieldStatus";
@@ -31,8 +31,8 @@ function Amount({ question, session, update, submit, omit }: {
   const raw = entry.raw ?? "";
   const [direct, setDirect] = useState(!config.ranges || !!entry.method && !entry.range);
   const [blurred, setBlurred] = useState(false);
-  const parsed = readNumber(raw, config.spec, false);
-  const error = !raw.trim() ? hints.empty : !parsed.ok ? parsed.message : parsed.value === null ? hints.empty : null;
+  const parsed = validateNumber(config, entry, false, true, slot === "value" ? hints.empty : optionalHint(config));
+  const error = parsed.ok ? null : parsed.message;
   const clear = slot !== "value" && <button className="fe-chip" data-muted="true"
     onClick={() => submit(enter(draft, slot, null))}>{fallback}</button>;
   const button = (direction: number) => {

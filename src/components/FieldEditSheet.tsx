@@ -6,8 +6,8 @@ import {
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
-  answer, closeAction, controls, emptyHint, enter, hasAnswer, hints, impactText, inspectDraft, numberError,
-  expectedSnapshot, numberFields, startDraft, toggleCode, validDefinition, validateNumber,
+  answer, closeAction, controls, enter, hasAnswer, hints, impactText, inspectDraft, numberError,
+  expectedSnapshot, numberFields, numberRules, startDraft, toggleCode, validDefinition, validateNumber,
   type Draft, type FieldClient, type Impact, type Phase,
 } from "../lib/fieldSave";
 import { FieldStatus } from "./FieldStatus";
@@ -29,8 +29,8 @@ function NumberEditor({ f, def, d, update, slot, config, attempted }: {
 }) {
   const [blurred, setBlurred] = useState(false);
   const entry = d.numbers[slot];
-  const required = slot === "value";
-  const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required, emptyHint(f, def));
+  const { required, empty } = numberRules(f, def, slot, config);
+  const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required, empty);
   const help = amountHelp(config, d.timing);
   const value = result.ok ? result.value : null;
   const error = numberError(result.ok ? null : result.message, blurred, attempted, entry);
@@ -85,6 +85,9 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const busy = useRef(false);
   const expected = useRef(opened);
   const model = inspectDraft(f, def, d, initial);
+  const numbers = numberFields(def, d);
+  const emptyError = numbers.some(({ slot, config }) => config && !d.numbers[slot].raw?.trim() &&
+    model.error === numberRules(f, def, slot, config).empty);
   const ui = controls(phase, def, model.dirty);
   const removing = !!undo;
   const related = def.related;
@@ -186,7 +189,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
                 click={() => update({ ...d, childCount: d.childCount === c.count ? null : c.count })}>{c.label}</Chip>)}
             </div>}
             {(d.state === "confirmed" || !choices) && <>
-              {numberFields(def, d).map(({ slot, config }) => config &&
+              {numbers.map(({ slot, config }) => config &&
                 <NumberEditor key={slot} {...{ f, def, d, update, slot, config, attempted }} />)}
               {f.marks.includes("living_housing_unconfirmed") && <div className="fe-chips">
                 <Chip selected={d.living === "excludes"} click={() => update({ ...d, living: "excludes" })}>住まいの費用を含まない</Chip>
@@ -236,7 +239,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
           </>}
           {model.warning.map(line => <p key={line}>{line}</p>)}
           {undo && <button className="fe-link" onClick={() => { update(undo); setUndo(null); }}>外すのをやめる</button>}
-          {model.error && model.error !== emptyHint(f, def) && (model.error === hints.living ? d.living === "includes" :
+          {model.error && !emptyError && (model.error === hints.living ? d.living === "includes" :
             model.repairCodes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
             <p role="alert">{model.error}</p>}
         </fieldset>

@@ -114,6 +114,7 @@ export const hints = {
   childCount: "子どもの数は、1人、2人、3人以上から選んでください。",
   blank: "空白だけでは保存できません。",
   long: "500文字までで書いてください。",
+  pair: "2台分の合計を入れてください。",
   empty: "数字を入れてください。",
   emptyAge: "年齢を入れないでおくときは、下の「年齢を入れないでおく」からできます。外すと、入れた年齢は消えます。",
   emptyAmount: "この答えを外すときは、下の「この答えを外す」からできます。外すと、入れていた金額も消えます。",
@@ -177,6 +178,18 @@ export function emptyHint(f: Field, def: Definition) {
   return def.remove && hasAnswer(f) ? f.key === "age" ? hints.emptyAge : hints.emptyAmount : hints.empty;
 }
 
+export function optionalHint(config: AmountDefinition) {
+  return "金額を入れないときは、「" + (config.clear ?? "予算はあとで") + "」を選んでください。";
+}
+
+// 空文字は入力途中。明示的に選んだ null だけを任意欄の削除として扱う。
+export function numberRules(f: Field, def: Definition, slot: Slot, config: AmountDefinition) {
+  if (slot === "value") return { required: true, empty: emptyHint(f, def) };
+  if (slot === "budgetYen" && f.marks.includes("two_car_total_unconfirmed"))
+    return { required: true, empty: hints.pair };
+  return { required: false, empty: optionalHint(config) };
+}
+
 export function validateNumber(config: AmountDefinition, entry: Entry, saved: boolean, required: boolean,
   empty = hints.empty) {
   if (entry.raw === null && !required) return { ok: true as const, value: null };
@@ -214,7 +227,8 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   for (const { slot, config } of numberFields(def, d)) {
     if (!config) return invalid(hints.reselect);
     const entry = d.numbers[slot];
-    const parsed = validateNumber(config, entry, amounts[slot] != null, slot === "value", emptyHint(f, def));
+    const { required, empty } = numberRules(f, def, slot, config);
+    const parsed = validateNumber(config, entry, amounts[slot] != null, required, empty);
     if (!parsed.ok) return invalid(parsed.message);
     numbers[slot] = parsed.value;
     if (entry.method === "range" && parsed.value !== null &&
@@ -223,7 +237,7 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   if (f.marks.includes("living_housing_unconfirmed") &&
       (!d.living || (d.living === "includes" && numbers.value === amounts.value))) return invalid(hints.living);
   if (f.marks.includes("two_car_total_unconfirmed") && !isNegative(codes) &&
-      (!d.numbers.budgetYen.method || numbers.budgetYen == null)) return invalid("2台分の合計を入れてください。");
+      (!d.numbers.budgetYen.method || numbers.budgetYen == null)) return invalid(hints.pair);
   const origin: "range" | "direct" = range && !d.typed && meaning(def, d) !== meaning(def, startDraft(f))
     ? "range" : "direct";
   const confirmed = { ...common, state: "confirmed" as const, origin };
