@@ -108,7 +108,7 @@ export const hints = {
   living: "住まいの費用を除いた額に直してください。",
   automatic: "決めると、ほかの答えを直しても、この値は自動では変わりません。",
   pending: "決めると、計算に入ります。",
-  codes: "選択コードまたは組み合わせが不正です。", select: "選択または言葉が必要です。",
+  select: "選択または言葉が必要です。",
   text: "文章の形式・長さ・空白を確認してください。",
   empty: "空にして外したいときは、下のリンクから外せます。",
   ageMissing: "年齢がない間は、必要な年収の変わり方は出ません。",
@@ -132,7 +132,11 @@ export function warnings(f: Field, def: Definition, d: Draft): string[] {
     if ("legacyNote" in f && f.legacyNote) notes.push(hints.note);
     if (f.key === "wish_education") notes.push(hints.abroad);
   } else if (d.state === "unknown") {
-    notes.push(hints.unknown + (d.words ? hints.words : ""));
+    const clearsValue = previous || ("codes" in f && f.codes.length > 0) ||
+      ("timing" in f && f.timing !== null) || ("text" in f && f.text !== null) ||
+      ("items" in f && f.items.length > 0) || (f.key === "family" && f.childCount !== null) ||
+      (f.key === "next_step" && f.month !== null);
+    if (clearsValue || d.words) notes.push((clearsValue ? hints.unknown : "") + (d.words ? hints.words : ""));
   } else if (d.state === "undecided") {
     if (isWish(f.key)) notes.push((previous ? hints.kept : "") + hints.later);
     else if ("codes" in f && f.codes.length) notes.push(hints.choice);
@@ -176,11 +180,11 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   const invalid = (error: string) => ({ change: null, error });
   if (!["confirmed", "unknown", "unset", "undecided"].includes(state) ||
       (d.timing !== null && !Object.hasOwn(timings, d.timing)) ||
-      (d.childCount !== null && ![1,2,3].includes(d.childCount))) return invalid(hints.codes);
+      (d.childCount !== null && ![1,2,3].includes(d.childCount))) return invalid(hints.select);
   if (key !== def.key || !validDefinition(def) || !validCodes(key, codes) ||
       (state !== "confirmed" && codes.length) || (state === "unknown" && !def.unknown) ||
       (state === "undecided" && !def.undecided) || (state === "unset" && (!def.remove || !hasAnswer(f)))) {
-    return invalid(hints.codes);
+    return invalid(hints.select);
   }
   const words = state === "unset" || !d.words ? null : d.words;
   if (words && (!validText(words) || (state === "confirmed" &&
@@ -193,7 +197,7 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   const numbers: Partial<Record<Slot, number | null>> = {};
   let range = false;
   for (const { slot, config } of numberFields(def, d)) {
-    if (!config) return invalid(hints.codes);
+    if (!config) return invalid(hints.select);
     const entry = d.numbers[slot];
     const parsed = validateNumber(config, entry, amounts[slot] != null, slot === "value");
     if (!parsed.ok) return invalid(parsed.message);
@@ -239,14 +243,15 @@ export function inspectDraft(f: Field, def: Definition, d: Draft, initial = star
   const pair = f.marks.includes("two_car_total_unconfirmed");
   const dirty = meaning(def, initial) !== meaning(def, d) || (pair && !!d.numbers.budgetYen.method);
   // 未確認の直接編集で候補は操作しない。束6の候補画面で計算除外の表示も再検討する。
-  const confirm = !dirty && !needs && !pair && (f.state === "legacy" || f.state === "auto" || f.state === "unconfirmed");
+  const confirm = !dirty && !needs && !pair && !("displayable" in f && !f.displayable) &&
+    (f.state === "legacy" || f.state === "auto" || f.state === "unconfirmed");
   const reanswered = !needs || d.state !== "confirmed" || (ruleFor(f.key)
     ? !!d.codes.length || (!!d.words.trim() && d.words !== initial.words)
     : def.kind !== "number" || !!d.numbers.value.method);
   const repairCodes = "codes" in f && !validCodes(f.key, f.codes) && !reanswered;
   const label = d.state === "unset" ? "外して保存" : confirm && built.change ? "このままで決める" : "変更を保存";
   const change = (dirty || confirm) && reanswered ? built.change : null;
-  return { dirty, confirm, change, error: repairCodes ? hints.codes : built.error ?? (!reanswered ? hints.select : null),
+  return { dirty, confirm, change, repairCodes, error: built.error ?? (!reanswered ? hints.select : null),
     warning: warnings(f, def, d), label };
 }
 
@@ -258,9 +263,9 @@ type Versions = ApplyFieldChangeRPC["Returns"];
 type Args = Omit<ApplyFieldChangeRPC["Args"], "p_field_key" | "p_change"> & {
   p_field_key: EditableKey; p_change: Change;
 };
-export function requestFrom(snapshot: Snapshot, key: EditableKey, change: Change): Args {
+export function requestFrom(snapshot: Snapshot, key: EditableKey, change: Change, shared = snapshot): Args {
   return { p_field_key: key, p_change: change, p_expected_field_version: readPlan(snapshot).fields[key].version,
-    p_expected_plan_version: snapshot.plan?.version ?? null, p_expected_profile_version: snapshot.profileVersion };
+    p_expected_plan_version: shared.plan?.version ?? null, p_expected_profile_version: shared.profileVersion };
 }
 
 type ReloadReason = "conflict" | "uncertain" | "saved";
@@ -320,8 +325,10 @@ export function classify({ data, error }: Reply): Result {
     if (conflicts.includes(message)) return { kind: "conflict" };
     if (message === "ログインが必要です") return { kind: "expired" };
     // RPC の固定された日本語の理由だけを出す。詳細・ヒントや通信例外を転記しない。
-    if (reasons.has(message.replace(/。$/, "")))
-      return { kind: "rejected", reason: message.replace(/。?$/, "。") };
+    const reason = message.replace(/。$/, "");
+    if (reasons.has(reason)) {
+      return { kind: "rejected", reason: reason.startsWith("選択コード") ? hints.select : reason + "。" };
+    }
   }
   return { kind: "uncertain" };
 }
@@ -444,14 +451,18 @@ export class FieldClient {
     this.pending.add(key);
     const job = this.tail.then(async (): Promise<Phase> => {
       if (!this.service.current()) return { kind: "stale" };
-      if (this.blocked) return { kind: "loadFailed", reason: this.blocked.reason };
+      // 先行項目の再取得待ち。後続は未送信として呼び出し元に返す。
+      // 入力を保持し、先行項目の解決後に本人が再試行する。先行項目の結果は流用しない。
+      if (this.blocked) return { kind: "before" };
       if (this.needsComparison) {
         this.blocked = { before: readPlan(snapshot).fields[key], change, reason: "conflict" };
         this.needsComparison = false;
         loading?.("conflict");
         return this.reload();
       }
-      const result = await sendChange(this.service, requestFrom(snapshot, key, change));
+      // 共有版だけ直前の再取得に追随する。項目版は編集開始時のまま照合する。
+      const args = requestFrom(snapshot, key, change, this.latest ?? snapshot);
+      const result = await sendChange(this.service, args);
       if (result.kind !== "saved" && result.kind !== "uncertain" && result.kind !== "conflict") return result;
       this.blocked = { reason: result.kind, change, before: readPlan(snapshot).fields[key] };
       if (result.kind !== "saved") return result;
@@ -517,6 +528,7 @@ export function closeAction(dirty: boolean, warned: boolean, via: "cancel" | "ba
   return !dirty || (warned && via === "cancel") ? "close" : "warn";
 }
 
-export function numberError(message: string | null, blurred: boolean, attempted: boolean) {
-  return blurred || attempted ? message : null;
+export function numberError(message: string | null, blurred: boolean, attempted: boolean, entry?: Entry) {
+  const invalidSavedValue = !!entry?.raw?.trim() && !entry.method;
+  return blurred || attempted || invalidSavedValue ? message : null;
 }

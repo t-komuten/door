@@ -102,9 +102,11 @@ export function rangeLabel(def: AmountDefinition, value: number) {
 }
 
 export function combinedSource(fields: readonly ReadField[]) {
-  const categories = fields.map(displaySource).map(s => s ? originCategory(s) : "未確認");
+  const sources = fields.map(displaySource);
+  if (sources.every(source => source === null)) return "未確認";
+  const categories = sources.map(s => s ? originCategory(s) : "未確認");
   const category = weakestOrigin(categories);
-  return !fields.length || category === "実績" ? category : category + "を含む";
+  return category === "実績" ? category : category + "を含む";
 }
 
 export const labels = {
@@ -132,6 +134,7 @@ export const labels = {
 };
 
 export function savedAmounts(f: Field): Partial<Record<Slot, number | null>> {
+  if ("displayable" in f && !f.displayable) return {};
   if ("value" in f) return { value: f.value };
   if (!("budgetYen" in f)) return {};
   if (f.key !== "housing") return { budgetYen: f.budgetYen };
@@ -170,7 +173,7 @@ export function fieldDisplay(f: Field, def: Definition) {
   if (!after && f.ownWords) parts.push(f.ownWords);
   let included = false;
   for (const [slot, n] of entries) {
-    if (n === null || ("displayable" in f && !f.displayable)) continue;
+    if (n === null) continue;
     const numeric = key === "age" || key === "annual_return_rate";
     const text = numeric ? inputText(key, n) + (key === "age" ? "歳" : "") : moneyText(n, state === "auto");
     const config = slot === "value" || slot === "budgetYen" ? amountDefinition(def, codes) : def.monthly?.[slot];

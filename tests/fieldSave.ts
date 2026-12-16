@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   answer, buildChange, classify, closeAction, conflicts, controls, enter, FieldClient, hints,
   impactText, inspectDraft, numberError, numberFields, requestFrom, resolveUncertain, sendChange,
-  startDraft, toggleCode, validDefinition, warnings, type Phase, type Services,
+  startDraft, toggleCode, validDefinition, validateNumber, warnings, type Phase, type Services,
 } from "../src/lib/fieldSave";
 import { type Definition, type Field } from "../src/lib/fieldDisplay";
 import { type FieldStateRow } from "../src/lib/fieldStates";
@@ -197,6 +197,69 @@ for (const [phase, editable, cancel, reload, close] of [
   assert.deepEqual([ui.editable,ui.cancel,!!ui.reload,ui.close], [editable,cancel,reload,close], phase.kind);
 }
 
+// PR #23: 空欄は操作後だけ、保存済みの範囲外の値は最初から表示する。
+for (const [field, config] of [
+  [fields.age, ageDef.amount!], [fields.current_income, { ...amount, spec: NUMBER_SPECS.annualIncomeYen }],
+] as const) {
+  const entry = startDraft(field).numbers.value;
+  const parsed = validateNumber(config, entry, false, true);
+  if (parsed.ok) throw Error("empty required number");
+  assert.equal(numberError(parsed.message, false, false, entry), null);
+  assert.equal(numberError(parsed.message, true, false, entry), hints.empty);
+  assert.equal(numberError(parsed.message, false, true, entry), hints.empty);
+  const cleared = enter(startDraft(field), "value", "").numbers.value;
+  assert.equal(numberError(parsed.message, false, false, cleared), null);
+}
+{
+  const entry = startDraft({ ...oldAge, value: 100 }).numbers.value;
+  const parsed = validateNumber(ageDef.amount!, entry, true, true);
+  if (parsed.ok) throw Error("out-of-range legacy age");
+  assert.equal(numberError(parsed.message, false, false, entry), parsed.message);
+  assert.equal(numberError(parsed.message, false, false, { ...entry, method: "direct" }), null);
+}
+
+// 単一・排他違反は選び直す。内部のコードや検査用語を表示しない。
+for (const [field, definition] of [
+  [{ ...pair, codes: ["maintain", "replace"] }, carDef],
+  [{ ...home, codes: ["buy", "rent"] }, def],
+] as const) {
+  const model = inspectDraft(field, definition, startDraft(field));
+  assert.equal(model.change, null);
+  assert.equal(model.error, hints.select);
+  assert.equal(model.repairCodes, true);
+}
+assert.deepEqual(classify(fail("選択コードまたは組み合わせが不正です")), { kind: "rejected", reason: hints.select });
+
+const sheetSource = readFileSync("src/components/FieldEditSheet.tsx", "utf8");
+const endChips = sheetSource.indexOf("{!choices && fallbackChips");
+for (const input of ["<NumberEditor ", "<textarea aria-label={def.heading}", "＋言葉で足す"]) {
+  const index = sheetSource.indexOf(input);
+  assert.ok(index >= 0 && index < endChips, input);
+}
+assert.ok(endChips < sheetSource.indexOf("{def.remove &&"));
+
+for (const field of [fields.monthly_living, { ...fields.monthly_living, state: "unset" as const }]) {
+  assert.deepEqual(warnings(field, livingDef, answer(startDraft(field), "unknown")), []);
+}
+const zeroLiving = { ...living, value: 0 };
+assert.deepEqual(warnings(zeroLiving, livingDef, answer(startDraft(zeroLiving), "unknown")), [hints.unknown]);
+const wordsOnly = { ...fields.housing, ownWords: "希望", state: "confirmed" as const };
+assert.deepEqual(warnings(wordsOnly, def, answer(startDraft(wordsOnly), "unknown")), [hints.words]);
+
+const milestoneDef: Definition = { ...livingDef, key: "milestone_1_income", amount, unknown: false, remove: false };
+for (const incomeYen of [0, 1000]) {
+  const f = readPlan({ ...blank, assumptions: { milestones: { 1: { incomeYen } } } }).fields.milestone_1_income;
+  assert.equal(f.displayable, false);
+  const initialMilestone = startDraft(f);
+  assert.equal(initialMilestone.numbers.value.raw, null);
+  const model = inspectDraft(f, milestoneDef, initialMilestone);
+  assert.equal(model.confirm, false);
+  assert.equal(model.change, null);
+  assert.ok(inspectDraft(f, milestoneDef, enter(initialMilestone, "value", "0")).change);
+  const visible = { ...f, displayable: true };
+  assert.ok(inspectDraft(visible, milestoneDef, startDraft(visible)).change);
+}
+
 const refreshed: Snapshot = { ...snapshot, fieldStates: [{ ...row, version: 8 },
   { ...row, field_key: "age", choice_codes: [], version: 8 }] };
 const base: Services = {
@@ -208,7 +271,71 @@ function deferred<T>() {
   const promise = new Promise<T>(resolve => { release = resolve; });
   return { promise, release };
 }
+// PR #23: 共有版だけ追随する。別画面が後続項目を先に保存したら、元の項目版で競合させる。
+async function sharedVersionTests() {
+  const change = { state: "confirmed", origin: "direct", value: { yen: 0 } } as const;
+  for (const [first, second] of [
+    ["monthly_living", "pension_monthly"], ["current_income", "current_assets"],
+  ] as const) {
+    const profile = first === "current_income";
+    for (const concurrent of [false, true]) {
+      const start: Snapshot = { ...snapshot, plan: { id: "p", version: 7 },
+        fieldStates: [{ ...row, field_key: second, choice_codes: [], own_words: null, version: 3 }] };
+      const next: Snapshot = { ...start, plan: { id: "p", version: profile ? 7 : 8 },
+        profileVersion: profile ? 5 : 4,
+        fieldStates: [{ ...row, field_key: first, choice_codes: [], version: 1 },
+          { ...start.fieldStates[0], version: concurrent ? 4 : 3 }] };
+      const sent: Parameters<Services["rpc"]>[1][] = [];
+      const client = new FieldClient({ ...base, rpc: async (_, request) => {
+        sent.push(request);
+        if (request.p_field_key === second && request.p_expected_field_version !== next.fieldStates[1].version)
+          return fail(conflicts[2]);
+        return { error: null, data: { field_version: request.p_field_key === first ? 1 : 4,
+          plan_version: profile ? null : 7 + sent.length, profile_version: profile ? 4 + sent.length : null } };
+      }, load: async () => ({ ok: true, data: sent.length === 1 ? next : {
+        ...next, plan: { id: "p", version: profile ? 7 : 9 }, profileVersion: profile ? 6 : 4,
+        fieldStates: [next.fieldStates[0], { ...next.fieldStates[1], version: 4 }],
+      } }) });
+      const results = await Promise.all([client.save(start, first, change), client.save(start, second, change)]);
+      assert.deepEqual(results.map(r => r.kind), ["success", concurrent ? "conflict" : "success"]);
+      assert.deepEqual(sent.map(r => [r.p_field_key, r.p_expected_plan_version, r.p_expected_profile_version,
+        r.p_expected_field_version]), [[first, 7, 4, null], [second, profile ? 7 : 8, profile ? 5 : 4, 3]]);
+      assert.deepEqual(sent[1].p_change, change);
+    }
+  }
+
+  // 先行項目の競合・結果不明・再読込失敗は後続に転用しない。入力を保持して明示的に再試行する。
+  for (const reason of ["conflict", "uncertain", "loadFailed"] as const) {
+    const requests: Parameters<Services["rpc"]>[1][] = [];
+    let reads = 0;
+    const client = new FieldClient({ ...base, rpc: async (_, request) => {
+      requests.push(request);
+      if (request.p_field_key === "housing" && reason !== "loadFailed")
+        return fail(reason === "conflict" ? conflicts[1] : "offline");
+      return ok;
+    }, load: async () => {
+      if (++reads === 1 && reason === "loadFailed") return { ok: false, message: "offline" };
+      return { ok: true, data: { ...refreshed, plan: { id: "p", version: 9 } } };
+    } });
+    const first = client.save(snapshot, "housing", args.p_change);
+    const second = client.save(snapshot, "age", emptyArgs.p_change);
+    assert.equal((await first).kind, reason);
+    const unsent = await second;
+    assert.equal(unsent.kind, "before");
+    const ui = controls(unsent, "年齢", true);
+    assert.ok(ui.editable && ui.retry && !ui.close && !ui.reload);
+    await client.reload();
+    assert.equal(requests.length, 1);
+    assert.equal((await client.save(snapshot, "age", emptyArgs.p_change)).kind, "success");
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1].p_change, emptyArgs.p_change);
+    assert.equal(requests[1].p_expected_field_version, null);
+    assert.equal(requests[1].p_expected_plan_version, 9);
+  }
+}
+
 async function clientTests() {
+  await sharedVersionTests();
   for (const [message, kind] of [[SESSION_EXPIRED, "expired"], ["offline","before"]]) {
     const result = await sendChange({ ...base, submit: async () => { throw Error(message); } }, args);
     assert.equal(result.kind, kind);

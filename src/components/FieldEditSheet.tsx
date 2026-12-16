@@ -32,8 +32,7 @@ function NumberEditor({ f, d, update, slot, config, attempted }: {
   const required = slot === "value";
   const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required);
   const value = result.ok ? result.value : null;
-  const error = numberError(result.ok ? null : result.message,
-    blurred || (entry.raw !== null && !entry.method) || (required && !entry.raw), attempted);
+  const error = numberError(result.ok ? null : result.message, blurred, attempted, entry);
   const change = (raw: string | null, range?: string) => {
     setBlurred(false);
     update(enter(d, slot, raw, range));
@@ -65,7 +64,7 @@ function NumberEditor({ f, d, update, slot, config, attempted }: {
 // 同時に1項目。利用者・世代が替わるときはシートも破棄する。
 // 4Fで端末の戻る操作を実機確認し、履歴を導入する場合も closeAction を通す。
 export function FieldEditSheet(props: Props) {
-  if (!validDefinition(props.definition)) throw Error(hints.codes);
+  if (!validDefinition(props.definition)) throw Error(hints.select);
   return <Editor key={props.definition.key} {...props} />;
 }
 
@@ -90,6 +89,12 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const related = def.related;
   const preview = impactText(def, d, impact);
   const choices = ruleFor(f.key);
+  const fallbackChips = (def.unknown || def.undecided) && <>
+    {def.unknown && <Chip muted selected={d.state === "unknown"}
+      click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>}
+    {def.undecided && <Chip muted selected={d.state === "undecided"}
+      click={() => update(answer(d, "undecided"))}>{labels.undecided}</Chip>}
+  </>;
   const current = readPlan(expected.current).fields[def.key];
 
   useLayoutEffect(() => {
@@ -173,10 +178,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
               {def.options?.map(o => <Chip key={o.code} selected={d.codes.includes(o.code)}
                 muted={o.dashed || (choices?.exclusive as readonly string[] | undefined)?.includes(o.code)}
                 click={() => update(toggleCode(f.key, d, o.code))}>{o.label}</Chip>)}
-              {def.unknown && <Chip muted selected={d.state === "unknown"}
-                click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>}
-              {def.undecided && <Chip muted selected={d.state === "undecided"}
-                click={() => update(answer(d, "undecided"))}>{labels.undecided}</Chip>}
+              {choices && fallbackChips}
             </div>
             {d.codes.includes("children") && <div className="fe-chips">
               {def.childCounts?.map(c => <Chip key={c.count} selected={d.childCount === c.count}
@@ -223,6 +225,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
               </label>
               <p>書かなくても大丈夫です。言葉に書いた数字は、金額には入りません。</p>
             </> : <button className="fe-link" onClick={() => setAdding(true)}>＋言葉で足す</button>)}
+            {!choices && fallbackChips && <div className="fe-chips">{fallbackChips}</div>}
             {related && <p>{related.open ? <button className="fe-link" onClick={() => close("related")}>
               {related.heading}</button> : related.heading}は別の行で直せます（いま：{related.current}）。</p>}
             {preview && <div className="fe-impact">{preview}</div>}
@@ -232,8 +235,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
           </>}
           {model.warning.map(line => <p key={line}>{line}</p>)}
           {undo && <button className="fe-link" onClick={() => { update(undo); setUndo(null); }}>外すのをやめる</button>}
-          {model.error && (model.error === hints.living ? d.living === "includes" :
-            model.error === hints.codes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
+          {model.error && model.error !== hints.empty && (model.error === hints.living ? d.living === "includes" :
+            model.repairCodes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
             <p role="alert">{model.error}</p>}
         </fieldset>
       </div>

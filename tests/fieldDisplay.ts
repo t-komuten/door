@@ -85,6 +85,8 @@ for (const [code, timingCode, expected] of [["buy", undefined, labels.noTiming],
 }
 const actual = { ...own, origin: "document_actual" as const };
 assert.equal(combinedSource([]), "未確認");
+assert.equal(combinedSource([pension]), "未確認");
+assert.equal(combinedSource([pension, fields().current_income]), "未確認");
 assert.equal(combinedSource([actual]), "実績");
 assert.equal(combinedSource([actual, own]), "回答を含む");
 assert.equal(combinedSource([own, { ...own, origin: "derived" }]), "推定を含む");
