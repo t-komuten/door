@@ -19,3 +19,11 @@ if result=$("${db[@]}" -f "$migration" 2>&1); then
 fi
 grep -F '0006: field tables or profiles.version already present' <<<"$result"
 echo "0006 preflight stopped as expected"
+
+save=supabase/migrations/0007_field_save_rpc.sql
+"${db[@]}" -f "$save" -f tests/postgres/field_save.sql
+if result=$("${db[@]}" -f "$save" 2>&1); then
+  echo "Unexpected success applying 0007 twice" >&2
+  exit 1
+fi
+grep -F '0007: 保存関数が既に存在します' <<<"$result"
