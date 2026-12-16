@@ -8,6 +8,7 @@ type Code<K extends keyof typeof FIELD_CODE_RULES> = typeof FIELD_CODE_RULES[K][
 type Timing = Code<"timing_code"> | null;
 type Item<K extends keyof typeof FIELD_CODE_RULES> = {
   state: FieldState | "legacy";
+  wordsOnly?: boolean;
   codes: readonly Code<K>[];
   budgetYen: number | null;
   timing: Timing;
@@ -35,6 +36,10 @@ function selected(item: Item<keyof typeof FIELD_CODE_RULES>) {
   const { state, codes } = item;
   return (state === "confirmed" || state === "auto" || state === "legacy")
     && codes.length > 0 && !codes.some(code => negative.has(code));
+}
+
+function confirmedWords(item: Item<keyof typeof FIELD_CODE_RULES>) {
+  return item.state === "confirmed" && !item.codes.length && item.wordsOnly === true;
 }
 
 function positive(value: number | null): value is number {
@@ -66,7 +71,9 @@ function mapExpenses(input: LifePlanInput, age: number) {
 
   monthly("living", input.livingMonthlyYen);
   const home = input.housing;
-  if (home && selected(home)) {
+  if (home && confirmedWords(home)) {
+    once("housing", home.budgetYen, timingYear(home.timing));
+  } else if (home && selected(home)) {
     const { codes, budgetYen, rentMonthlyYen, currentHomeMonthlyYen, rentUntilPurchaseMonthlyYen } = home;
     const purchaseYear = timingYear(home.timing);
     if (codes.includes("rent")) {
@@ -97,7 +104,7 @@ function mapExpenses(input: LifePlanInput, age: number) {
 
   for (const key of ["car", "travel", "education", "retirement", "big"] as const) {
     const item = input[key];
-    if (!item || !selected(item) || !positive(item.budgetYen)) continue;
+    if (!item || !(selected(item) || confirmedWords(item)) || !positive(item.budgetYen)) continue;
     const codes: readonly string[] = item.codes;
     const yen = item.budgetYen;
     if (codes.includes("other") || key === "big") {

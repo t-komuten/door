@@ -267,7 +267,10 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
   const hasAmount = budgetYen !== null || Object.values(home).some(v => v !== null);
   const present = hasAmount || timing !== null || legacyNote !== null;
   const state = r.common(present).state;
-  const missingChoice = r.legacy ? !detail.choice : calculable(state) && !codes.length;
+  // 月額には対応する選択が必要。本人の言葉で確定できるのは総額と時期だけ。
+  const wordsOnly = state === "confirmed" && !codes.length && !!body(row?.own_words)
+    && Object.values(home).every(v => v === null);
+  const missingChoice = r.legacy ? !detail.choice : calculable(state) && !codes.length && !wordsOnly;
   if (missingChoice && (hasAmount || timing !== null)) r.invalid();
   const has = (value: string) => (codes as readonly string[]).includes(value);
   const twoCarTotalConfirmed = !(r.legacy && has("two_cars"));
@@ -281,7 +284,7 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
           (!timing || timing === "timing_undecided"))) r.mark("amount_unreflected");
     const withoutBudget = ["rent", "stay_current", "not_buy", "no_car", "no_travel",
       "no_children", "not_applicable", "nothing"];
-    if (codes.length && !withoutBudget.some(has) && budgetYen === null && !r.marks.has("needs_confirmation")) {
+    if ((codes.length || (wordsOnly && name !== "house")) && !withoutBudget.some(has) && budgetYen === null && !r.marks.has("needs_confirmation")) {
       r.mark("budget_later");
     }
   }
@@ -453,9 +456,11 @@ export function lifePlanInputFrom({ fields: f }: ReadPlan): LifePlanInput {
     incomeAfter60: after.state === "confirmed" && !after.marks.includes("needs_confirmation")
       ? rates[after.codes[0]] ?? null : null,
   };
-  function item<C extends string>({ state, marks, codes, budgetYen, timing }:
+  function item<C extends string>({ state, marks, codes, budgetYen, timing, ownWords }:
     ReadField & { codes: readonly C[]; budgetYen: number | null; timing: FieldCode<"timing_code"> | null }) {
-    return { state: state!, codes: marks.includes("needs_confirmation") ? [] : codes, budgetYen, timing };
+    // 要確認で空にしたコードと、本人が言葉だけで確定した願いを区別する。
+    const wordsOnly = state === "confirmed" && !codes.length && !!ownWords && !marks.includes("needs_confirmation");
+    return { ...(wordsOnly ? { wordsOnly: true } : {}), state: state!, codes: marks.includes("needs_confirmation") ? [] : codes, budgetYen, timing };
   }
   const { housing, wish_car } = f;
   if (housing.state) input.housing = { ...item(housing), rentMonthlyYen: housing.rentMonthlyYen,

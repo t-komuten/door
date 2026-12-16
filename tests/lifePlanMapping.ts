@@ -154,3 +154,13 @@ const funded = plan({ currentAssetsYen: 1_000_000, spouseIncomeYen: 200_000, pen
 assert.equal(funded.cashflow.requiredIncomeYen, Math.ceil(90_000_000 / 17.5));
 assert.equal(funded.calculatedTarget?.grossYen, Math.ceil((900_000_000 - 7 * 22_500_000) / (7 * 20.5)));
 assert.ok(plan({ currentAssetsYen: null }).cashflow.currentAssetsMissing);
+
+for (const state of ["auto", "legacy", "undecided", "unconfirmed", "confirmed"] as const) {
+  const item = { ...travel, codes: [], state, wordsOnly: true };
+  assert.equal(plan({ travel: item }).cashflow.lifetimeYen, state === "confirmed" ? 112_500_000 : 108_000_000);
+  assert.equal(plan({ travel: { ...item, wordsOnly: false } }).cashflow.lifetimeYen, 108_000_000);
+}
+assert.equal(
+  plan({ age: 70, retirement: { ...travel, codes: [], wordsOnly: true } }).expenses?.oneTime[0].year,
+  1,
+);

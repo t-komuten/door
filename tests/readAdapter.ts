@@ -502,3 +502,51 @@ for (const state of ["unconfirmed", "undecided", "unset", "unknown"] as const) {
   }
 }
 console.log("readAdapter tests passed (88 labels, 38 fields)");
+
+for (const k of Object.keys(names) as (keyof typeof names)[]) {
+  const n = names[k];
+  const words = { ...row(k), own_words: "合成の希望" };
+  const budget = { wantDetails: { [n]: { budgetYen: 100 } } };
+  const timing =
+    n === "house" ? { housingRent: { timingCode: "within_3y" } } : { wishTiming: { [n]: "within_3y" } };
+  for (const [data, rows] of [
+    [budget, []],
+    [{ wantDetails: { [n]: { ...detail, choice: "どれも違う" } } }, []],
+    [budget, [{ ...words, state: "unconfirmed" }]],
+    [budget, [{ ...words, state: "auto" }]],
+  ] as const) {
+    const p = read(data, [...rows]);
+    assert.deepEqual(p.fields[k].marks, needs);
+    assert.deepEqual(money(p), baseline);
+  }
+  for (const a of [{}, timing, { wantDetails: { [n]: { budgetYen: 0 } } }]) {
+    const p = read(a, [words]);
+    assert.deepEqual(p.fields[k].marks, n === "house" || "wantDetails" in a ? [] : ["budget_later"]);
+  }
+  for (const timed of [true, false]) {
+    const a = { ...budget, ...(timed ? timing : {}) };
+    const p = read(a, [words]);
+    assert.deepEqual(input(p)[keys[k]]?.codes, []);
+    assert.deepEqual(p.fields[k].marks, []);
+    const c = calc(p);
+    const first = timed ? 3 : 5;
+    assert.equal(c.cashflow.lifetimeYen, n === "travel" ? 5000 : n === "car" ? 500 : 100);
+    assert.deepEqual(
+      c.expenses?.oneTime.map((x) => x.year),
+      n === "travel"
+        ? []
+        : n === "car"
+          ? [first, first + 10, first + 20, first + 30, first + 40]
+          : [n === "education" ? null : n === "oldage" ? 31 : timed ? 3 : null],
+    );
+    assert.deepEqual(
+      calc(read(a, [row(k, ["other"])])).expenses?.oneTime.map((x) => x.year),
+      [timed ? 3 : null],
+    );
+  }
+}
+assert.deepEqual(
+  read({ housingRent: { monthlyRentYen: 100 } }, [{ ...row("housing"), own_words: "合成" }]).fields.housing
+    .marks,
+  needs,
+);
