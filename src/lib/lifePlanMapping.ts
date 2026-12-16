@@ -7,7 +7,7 @@ import type { FIELD_CODE_RULES, FieldState } from "./fieldStates";
 type Code<K extends keyof typeof FIELD_CODE_RULES> = typeof FIELD_CODE_RULES[K]["codes"][number];
 type Timing = Code<"timing_code"> | null;
 type Item<K extends keyof typeof FIELD_CODE_RULES> = {
-  state: FieldState;
+  state: FieldState | "legacy";
   codes: readonly Code<K>[];
   budgetYen: number | null;
   timing: Timing;
@@ -32,7 +32,9 @@ const years = { within_1y: 1, within_3y: 3, within_5y: 5, within_10y: 10, timing
 const negative = new Set(["not_buy", "no_car", "no_travel", "no_children", "not_applicable", "nothing"]);
 
 function selected(item: Item<keyof typeof FIELD_CODE_RULES>) {
-  return item.state === "confirmed" && item.codes.length > 0 && !item.codes.some(code => negative.has(code));
+  const { state, codes } = item;
+  return (state === "confirmed" || state === "auto" || state === "legacy")
+    && codes.length > 0 && !codes.some(code => negative.has(code));
 }
 
 function positive(value: number | null): value is number {

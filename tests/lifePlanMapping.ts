@@ -64,7 +64,20 @@ assert.equal(plan({ travel }).cashflow.lifetimeYen, 112_500_000);
 assert.equal(plan({ travel: { ...travel, codes: ["other"], timing: "within_3y" } }).expenses?.oneTime[0].year, 3);
 assert.deepEqual(plan({ housing: { ...home, codes: ["other"] } }).expenses?.oneTime, [{ key: "housing", year: 5, yen: 30_000_000 }]);
 
-for (const state of ["undecided", "unset"] as const) {
+assert.deepEqual(plan({ big: { ...big, state: "auto" } }), early);
+assert.deepEqual(plan({ housing: { ...home, state: "auto" } }), purchase);
+const legacyRent = { ...rent, state: "legacy" } as const;
+assert.deepEqual(plan({ housing: legacyRent }), plan({ housing: rent }));
+assert.ok(check({ housing: { ...legacyRent, rentMonthlyYen: null } }, 108_000_000, 6_171_429).expenses?.flags.rentMissing);
+assert.deepEqual(plan({ car: { ...car, state: "legacy" } }), cars);
+assert.deepEqual(plan({ car: { ...pair, state: "legacy" } }), plan({ car: pair }));
+for (const state of ["auto", "legacy"] as const) {
+  assert.deepEqual(plan({
+    housing: { ...rent, state, codes: ["not_buy"] },
+    big: { ...big, state, codes: ["nothing"] },
+  }), standard);
+}
+for (const state of ["undecided", "unset", "unknown", "unconfirmed"] as const) {
   assert.deepEqual(plan({ housing: { ...rent, state }, big: { ...big, state } }), standard);
 }
 for (const budgetYen of [null, 0, -1, Infinity, NaN]) assert.deepEqual(plan({ car: { ...car, budgetYen } }), standard);
