@@ -151,10 +151,76 @@ function mock(overrides: Partial<Services> = {}) {
     },
     load: async () => ({ ok: true, data: latest }), ...overrides,
   });
-  return { calls, save: new EntranceSave(client) };
+  return { calls, client, save: new EntranceSave(client) };
+}
+
+// ヘッダーの両方がシートと同じ離脱条件を使う。
+for (const callback of ["onLeave", "onSummary"])
+  assert.ok(component.includes("disabled={!ui.cancel} onClick={() => save.leave(s, " + callback + ")}"));
+
+async function reenter(reason: "saved" | "conflict" | "uncertain", failRead: boolean) {
+  const car = begin(empty, "review", 8);
+  const request = step(car, draft("wish_car", "no_car")).next;
+  const saved = { ...empty, fieldStates: [row("wish_car", ["no_car"])] };
+  let loads = 0, sent = 0, exits = 0;
+  const results: Snapshot[] = [];
+  const { client, save } = mock({
+    rpc: async () => ++sent === 1 && reason !== "saved" ?
+      error(reason === "conflict" ? "項目の更新が競合しました" : "未知") : success,
+    load: async () => ++loads === 1 && failRead ? { ok: false, message: "" } :
+      { ok: true, data: results.shift() ?? (reason === "saved" || sent > 1 ? saved : empty) },
+  });
+  let current = request;
+  const exit = () => { exits++; };
+  const update = (s: Session) => {
+    current = s;
+    if (s.phase.kind === "saving" || s.phase.kind === "loading") {
+      assert.equal(entranceView(s).ui.cancel, false);
+      save.leave(s, exit);
+    }
+  };
+  await save.run(request, update);
+  if (reason !== "saved" && failRead) await save.run(current, update, "reload");
+  assert.equal(current.phase.kind, failRead ? "loadFailed" : reason);
+  if (reason === "saved") {
+    assert.equal(entranceView(current).ui.cancel, false);
+    save.leave(current, exit);
+    assert.equal(exits, 0);
+    await save.run(current, update, "reload");
+    assert.equal(current.snapshot, saved);
+    assert.equal(sent, 1);
+  }
+  save.leave(current, exit);
+  assert.equal(exits, 1);
+
+  const again = new EntranceSave(client);
+  if (reason !== "saved") {
+    const before = loads;
+    await again.run(request, update);
+    assert.equal(loads, before + 1);
+    assert.equal(current.phase.kind, "compare");
+    assert.equal(sent, 1);
+    await again.run(current, update);
+    assert.equal(current.snapshot, saved);
+  }
+  // 同じクライアントを使い続け、入口とシートの保存がどちらも再取得まで進む。
+  const next = begin(saved, "resume", 1);
+  const family = { ...saved, fieldStates: [...saved.fieldStates, row("family", ["alone"])] };
+  const travel = { ...family, fieldStates: [...family.fieldStates, row("wish_travel", ["no_travel"])] };
+  results.push(family, travel);
+  await again.run(step(next, draft("family", "alone")).next, update);
+  assert.equal(current.snapshot, family);
+  const sheet = pending({ ...begin(family, "review", 9), draft: draft("wish_travel", "no_travel") });
+  assert.equal((await client.save(family, sheet.key, sheet.change!)).kind, "success");
+  assert.equal(client.latest, travel);
 }
 
 async function check() {
+  await reenter("saved", true);
+  for (const reason of ["conflict", "uncertain"] as const) {
+    await reenter(reason, false);
+    await reenter(reason, true);
+  }
   for (const skipAge of [false,true]) {
     const { save, calls } = mock();
     let s = begin(empty, "resume");

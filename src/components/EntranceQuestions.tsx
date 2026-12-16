@@ -123,9 +123,9 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
   }
   return <div className="entrance">
     <header>
-      {onLeave && <button className="fe-link" onClick={() => onLeave(s.snapshot)}>‹ まとめに戻る</button>}
+      {onLeave && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onLeave)}>‹ まとめに戻る</button>}
       <strong>チャットで答える</strong>
-      {key && onSummary && <button className="fe-link" onClick={() => onSummary(s.snapshot)}>まとめへ ›</button>}
+      {key && onSummary && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onSummary)}>まとめへ ›</button>}
       <div className="progress-row">
         <div className="progress"><div style={{ width: progress(s) / order.length * 100 + "%" }} /></div>
         <span className="progress-count">{progress(s)} / 13</span>

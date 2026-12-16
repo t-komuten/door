@@ -213,6 +213,13 @@ export class EntranceSave {
   private busy = false;
   constructor(private client: FieldClient) {}
 
+  leave(s: Session, navigate: (snapshot: Snapshot) => void) {
+    if (this.busy || !controls(s.phase, "", true).cancel) return;
+    // 競合・結果不明は次の保存前に再取得する。教育の部分保存後は留学が対象。
+    this.client.abandon(pending(s).key);
+    navigate(s.snapshot);
+  }
+
   // 同じ操作からの二重送信を防ぎ、教育と留学の間にも再取得を挟む。
   async run(s: Session, publish: (s: Session) => void, action: Action = "save"): Promise<Session | null> {
     const ui = controls(s.phase, "", true);
