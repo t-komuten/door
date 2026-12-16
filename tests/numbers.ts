@@ -1,3 +1,4 @@
+import "./lifePlanMapping";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {

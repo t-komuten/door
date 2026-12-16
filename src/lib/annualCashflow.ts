@@ -47,7 +47,27 @@ function constraintYear(year: number | null, lifeYears: number): number {
   return year ?? lifeYears;
 }
 
+export function planYears(age: number) {
+  return { lifeYears: Math.max(10, 85 - age), workingYears: Math.max(0, 65 - age) };
+}
+
+export interface AnnualConstraint {
+  year: number;
+  gapYen: number;
+  takeHomePercent: number;
+}
+
 export function annualCashflow(input: AnnualCashflowInput): AnnualCashflow {
+  return calculate(input);
+}
+
+export function annualCashflowWithSeries(input: AnnualCashflowInput) {
+  const constraints: AnnualConstraint[] = [];
+  const cashflow = calculate(input, constraints);
+  return { cashflow, constraints };
+}
+
+function calculate(input: AnnualCashflowInput, constraints?: AnnualConstraint[]): AnnualCashflow {
   const { age, currentAssetsYen, currentIncomeYen, incomeAfter60 } = input;
   const currentAssetsMissing = currentAssetsYen == null;
   if (age == null || !Number.isSafeInteger(age) || age < 0) {
@@ -60,8 +80,7 @@ export function annualCashflow(input: AnnualCashflowInput): AnnualCashflow {
     };
   }
 
-  const lifeYears = Math.max(10, 85 - age);
-  const workingYears = Math.max(0, 65 - age);
+  const { lifeYears, workingYears } = planYears(age);
   const expenses = Array.from({ length: lifeYears }, (): Expense[] => []);
   const items: AnnualCashflow["items"] = [];
   const unscheduled: Expense[] = [];
@@ -99,9 +118,11 @@ export function annualCashflow(input: AnnualCashflowInput): AnnualCashflow {
     for (const expense of yearExpenses) lifetimeYen += expense.yen;
     if (t <= workingYears) availableYen += spouseIncomeYen;
     if (yearAge >= 65 && yearAge < 85) availableYen += pensionAnnualYen;
-    cumulativePercent += yearAge < 60 ? 70 : yearAge < 65 ? after60Percent : 0;
+    const takeHomePercent = yearAge < 60 ? 70 : yearAge < 65 ? after60Percent : 0;
 
     const gap = Math.max(0, lifetimeYen - availableYen);
+    cumulativePercent += takeHomePercent;
+    constraints?.push({ year: t, gapYen: gap, takeHomePercent });
     if (cumulativePercent === 0) {
       // 各年の不足は累積額。重ねて足さず、全ての年を満たす不足額を残す。
       uncoveredShortfallYen = Math.max(uncoveredShortfallYen, gap);
