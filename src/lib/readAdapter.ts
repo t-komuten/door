@@ -264,11 +264,14 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
     rentUntilPurchaseMonthlyYen: r.number(rent?.rentUntilPurchaseYen),
     currentHomeMonthlyYen: r.number(rent?.currentHomeMonthlyYen),
   };
-  const hasAmount = budgetYen !== null || Object.values(home).some(v => v !== null);
+  const hasMonthly = Object.values(home).some(v => v !== null);
+  const hasAmount = budgetYen !== null || hasMonthly;
   const present = hasAmount || timing !== null || legacyNote !== null;
   const state = r.common(present).state;
+  // 許可外コードを落とした結果の空配列や旧一言を、本人の確定と取り違えない。
+  const wordsOnly = row?.state === "confirmed" && !row.choice_codes.length && !!body(row.own_words);
   const missingChoice = r.legacy ? !detail.choice : calculable(state) && !codes.length;
-  if (missingChoice && (hasAmount || timing !== null)) r.invalid();
+  if (missingChoice && (hasMonthly || (!wordsOnly && (budgetYen !== null || timing !== null)))) r.invalid();
   const has = (value: string) => (codes as readonly string[]).includes(value);
   const twoCarTotalConfirmed = !(r.legacy && has("two_cars"));
   if (!twoCarTotalConfirmed && (budgetYen ?? 0) > 0) r.mark("two_car_total_unconfirmed");
@@ -281,7 +284,8 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
           (!timing || timing === "timing_undecided"))) r.mark("amount_unreflected");
     const withoutBudget = ["rent", "stay_current", "not_buy", "no_car", "no_travel",
       "no_children", "not_applicable", "nothing"];
-    if (codes.length && !withoutBudget.some(has) && budgetYen === null && !r.marks.has("needs_confirmation")) {
+    const expectsBudget = codes.length ? !withoutBudget.some(has) : wordsOnly && name !== "house";
+    if (expectsBudget && budgetYen === null && !r.marks.has("needs_confirmation")) {
       r.mark("budget_later");
     }
   }
@@ -453,9 +457,12 @@ export function lifePlanInputFrom({ fields: f }: ReadPlan): LifePlanInput {
     incomeAfter60: after.state === "confirmed" && !after.marks.includes("needs_confirmation")
       ? rates[after.codes[0]] ?? null : null,
   };
-  function item<C extends string>({ state, marks, codes, budgetYen, timing }:
+  function item<C extends string>({ state, marks, codes, budgetYen, timing, ownWords }:
     ReadField & { codes: readonly C[]; budgetYen: number | null; timing: FieldCode<"timing_code"> | null }) {
-    return { state: state!, codes: marks.includes("needs_confirmation") ? [] : codes, budgetYen, timing };
+    const invalid = marks.includes("needs_confirmation");
+    const confirmedWords = !invalid && state === "confirmed" && !codes.length && !!ownWords;
+    return { state: state!, codes: invalid ? [] : codes, budgetYen, timing,
+      ...(confirmedWords ? { confirmedWords: true } : {}) };
   }
   const { housing, wish_car } = f;
   if (housing.state) input.housing = { ...item(housing), rentMonthlyYen: housing.rentMonthlyYen,

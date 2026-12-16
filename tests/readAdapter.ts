@@ -502,3 +502,33 @@ for (const state of ["unconfirmed", "undecided", "unset", "unknown"] as const) {
   }
 }
 console.log("readAdapter tests passed (88 labels, 38 fields)");
+
+// コードなしの確定は本人の言葉があるときだけ。空にした許可外コードでは代用できない。
+for (const key of Object.keys(names) as (keyof typeof names)[]) {
+  const name = names[key];
+  const words = { ...row(key), own_words: "自分で決めた希望" };
+  const budget = { wantDetails: { [name]: { budgetYen: 100 } } };
+  const timed = name === "house" ? { housingRent: { timingCode: "within_3y" } }
+    : { wishTiming: { [name]: "within_3y" } };
+  const p = read({ ...budget, ...timed }, [words]);
+  assert.deepEqual(p.fields[key].codes, []);
+  assert.deepEqual(input(p)[keys[key]]?.codes, []);
+  assert.equal(input(p)[keys[key]]?.confirmedWords, true);
+  assert.deepEqual(p.fields[key].marks, []);
+  assert.equal(calc(p).cashflow.lifetimeYen, name === "travel" ? 5000 : name === "car" ? 500 : 100);
+  assert.deepEqual(read({}, [words]).fields[key].marks, name === "house" ? [] : ["budget_later"]);
+  assert.deepEqual(read({ wantDetails: { [name]: { budgetYen: 0 } } }, [words]).fields[key].marks, []);
+  assert.equal(read(timed, [words]).fields[key].marks.includes("needs_confirmation"), false);
+  for (const excluded of [
+    read(budget), read(budget, [row(key)]), read(budget, [{ ...words, own_words: "　" }]),
+    read(budget, [{ ...words, state: "unconfirmed" }]), read(budget, [{ ...words, state: "auto" }]),
+    read(budget, [{ ...words, choice_codes: ["invalid"] }]),
+    ...["どれも違う", "ある"].map(choice => read({ wantDetails: { [name]: { choice, budgetYen: 100 } } })),
+  ]) {
+    assert.ok(excluded.fields[key].marks.includes("needs_confirmation"));
+    assert.deepEqual(money(excluded), baseline);
+  }
+  const other = calc(read({ ...budget, ...timed }, [row(key, ["other"])]));
+  assert.deepEqual(other.expenses?.oneTime, [{ key: keys[key], yen: 100, year: 3 }]);
+}
+assert.deepEqual(money(read(mixed, [{ ...row("housing"), own_words: "家" }])), baseline);
