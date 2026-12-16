@@ -1,6 +1,6 @@
 import { lifePlan } from "../src/lib/calc";
 import { activeMilestones, backcast, backcastValues, editMilestone } from "../src/lib/milestones";
-import { editWishNote, wishNotes } from "../src/lib/wishNotes";
+import { editWishNote, selectStudyAbroad, studyAbroadChoices, wishNotes } from "../src/lib/wishNotes";
 import assert from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { buildCoachMaterials } from "../src/lib/coachMaterials";
@@ -183,6 +183,21 @@ for (const note of ["留学させたい", "本人が望めば応援", "考えて
   assert.equal(editWishNote("education", old, "").note, note);
   assert.equal(editWishNote("education", old, "自由文").studyAbroadChoice, note);
   assert.equal(wishNotes("education", editWishNote("education", {}, note)).note, note);
+  for (const choice of studyAbroadChoices) {
+    const saved = JSON.parse(JSON.stringify(selectStudyAbroad(old, choice)));
+    assert.deepEqual(wishNotes("education", saved), { studyAbroadChoice: choice, note: "" });
+    assert.deepEqual(old, { note });
+  }
+  const sameText = editWishNote("education", {}, note);
+  assert.equal(selectStudyAbroad(sameText, "本人が望めば応援").note, note);
+}
+
+for (const studyAbroadChoice of studyAbroadChoices) {
+  assert.deepEqual(selectStudyAbroad(undefined, studyAbroadChoice), { studyAbroadChoice, note: "" });
+  const detail = { note: "短期なら相談", timing: "大学" };
+  assert.deepEqual(selectStudyAbroad(detail, studyAbroadChoice), { ...detail, studyAbroadChoice });
+  const answered = { studyAbroadChoice: "考えていない", note: "留学させたい" };
+  assert.deepEqual(selectStudyAbroad(answered, studyAbroadChoice), { ...answered, studyAbroadChoice });
 }
 
 {

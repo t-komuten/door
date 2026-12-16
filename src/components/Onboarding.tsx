@@ -1,4 +1,4 @@
-import { editWishNote, studyAbroadChoices, wishNotes } from "../lib/wishNotes";
+import { editWishNote, selectStudyAbroad, studyAbroadChoices, wishNotes } from "../lib/wishNotes";
 import { useEffect, useState, type ReactNode } from "react";
 import Logo from "./Logo";
 import {
@@ -203,7 +203,9 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
             <div className="chips">
               {studyAbroadChoices.map((t) => (
                 <button key={t} className="chip" aria-pressed={notes.studyAbroadChoice === t}
-                  onClick={() => set({ studyAbroadChoice: t })}>{t}</button>
+                  onClick={() => setWishes((w) => ({
+                    ...w, education: selectStudyAbroad(w.education, t),
+                  }))}>{t}</button>
               ))}
             </div>
           </>

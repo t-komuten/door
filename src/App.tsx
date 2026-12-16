@@ -133,7 +133,7 @@ function FutureEmptyInput({ profile, onConfirm, onLater }: {
   return (
     <section className="future-input">
       <p className="lead">
-        10年後だけ選んでください。1年・3年・5年後は逆算で自動で埋まります。
+        10年後だけ選んでください。現在の額と目標がともに0円を超える項目だけ、1・3・5年後の目安を逆算します。
         書くところは後回しで大丈夫です。
       </p>
       <p className="save-hint">選んでいる間はまだ保存されません。「この10年後で決める」を押したときに保存します。</p>

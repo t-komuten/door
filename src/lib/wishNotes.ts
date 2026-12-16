@@ -18,3 +18,9 @@ export function editWishNote(key: WishKey, detail: WishDetail = {}, note: string
     ? { ...detail, studyAbroadChoice: current.studyAbroadChoice ?? "", note }
     : { ...detail, note };
 }
+
+// 旧回答が一言に戻らないよう、回答の変更前に一言を読み分ける。
+export function selectStudyAbroad(detail: WishDetail | undefined, studyAbroadChoice: string): WishDetail {
+  const { note } = wishNotes("education", detail);
+  return { ...detail, studyAbroadChoice, note };
+}
