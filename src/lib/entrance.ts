@@ -198,7 +198,7 @@ export function entranceView(s: Session, openAbroad?: () => void) {
   const { fields } = plan;
   const defs = definitions(plan, openAbroad);
   const target = pending(s, plan, defs);
-  const ui = controls(s.phase, target.def.heading, true);
+  const ui = controls(s.phase, target.def, true);
   const hasValues = hasAnswer(fields.values) && !target.draft.items.length;
   const editable = ui.editable && !s.partial;
   return { fields, defs, target, ui, hasValues, editable, review: reviewing(s, fields),

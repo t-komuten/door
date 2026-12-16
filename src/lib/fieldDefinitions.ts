@@ -133,15 +133,15 @@ export function fieldDefinitions(age: number | null, abroad?: Definition["relate
     current_assets: numeric("current_assets", numbers.assetsYen, 50 * man, amounts.assets),
     monthly_living: numeric("monthly_living", numbers.monthlyYen, man, amounts.living),
     housing: { ...wish("housing", "家は、いつごろ？", {
-      heading: "家の総額は、だいたいどれくらい？", spec: budgets.house, step: 100 * man, ranges: amounts.house, unit: "",
+      heading: "家の総額は、だいたいどれくらい？", shortName: "家の総額", spec: budgets.house, step: 100 * man, ranges: amounts.house, unit: "",
       boundary: "家そのものの総額です。車や、家電・家具などの大きな買い替えは含めません。", note: purchase,
     }, total, total),
     monthly: {
-      rentMonthlyYen: { ...monthly, heading: "家賃は、月にいくらくらい？",
+      rentMonthlyYen: { ...monthly, heading: "家賃は、月にいくらくらい？", shortName: "家賃",
         boundary: "これから払っていく家賃の目安です。" + ongoing("同じ額") },
-      currentHomeMonthlyYen: { ...monthly, heading: "今の家の費用は、月にいくらくらい？（任意）",
+      currentHomeMonthlyYen: { ...monthly, heading: "今の家の費用は、月にいくらくらい？（任意）", shortName: "今の家の費用",
         boundary: "家賃、住宅ローンの返済、維持費など、住まいにかかる毎月の目安です。" + ongoing("入れた額") },
-      rentUntilPurchaseMonthlyYen: { ...monthly, heading: "買うまでの家賃は、月にいくらくらい？（任意）", boundary: "",
+      rentUntilPurchaseMonthlyYen: { ...monthly, heading: "買うまでの家賃は、月にいくらくらい？（任意）", shortName: "買うまでの家賃", boundary: "",
         note: t => !t ? labels.noTiming : t === "timing_undecided" ? labels.laterTiming : t === "within_1y" ?
           "買うのが1年以内なので、それまでの家賃は計算に入れていません。入れた額は残ります。" : "買う時期までだけ、計算に入れます。" },
     } },
@@ -163,7 +163,7 @@ export function fieldDefinitions(age: number | null, abroad?: Definition["relate
       boundary: "子ども全員分の合計です。毎月の暮らしとは別に置きます。",
       note: () => "時期を決めずに、一度きりの総額として、生涯に必要なお金に入れています。",
     }), related: abroad ?? { heading: "留学", current: labels.empty } },
-    education_abroad: { key: "education_abroad", kind: "choice", heading: "留学は、どう考えていますか？",
+    education_abroad: { key: "education_abroad", kind: "choice", heading: "留学は、どう考えていますか？", shortName: "留学",
       description: "このあと聞く教育費の合計に含めるかどうかを考える目安です。", options: choices.education_abroad,
       unknown: false, undecided: true, words: false, remove: true, calculated: false },
     wish_oldage: wish("wish_oldage", "その分は、いつごろ？", {
@@ -176,7 +176,7 @@ export function fieldDefinitions(age: number | null, abroad?: Definition["relate
       heading: "その総額は、だいたいどれくらい？", unit: "", spec: budgets.big, step: 50 * man, ranges: amounts.big,
       boundary: "家・車を除きます。旅行や教育で置いたものも、ここには入れません。", note: once,
     }),
-    values: { key: "values", kind: "values", heading: "大事にしたいこと（任意・いくつでも）",
+    values: { key: "values", kind: "values", heading: "大事にしたいこと（任意・いくつでも）", shortName: "大事にしたいこと",
       description: "1つに絞らなくて大丈夫です。書かなくても進めます。", itemActions: { add: "足す", remove: "外す" },
       calculated: false, remove: true, unknown: false, undecided: false, words: false },
   };

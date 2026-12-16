@@ -156,7 +156,7 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
           <button className="primary" onClick={() => submit(d)}>次へ</button>
         </> : partial ? <>
           <FieldStatus field={fields.wish_education} definition={defs.wish_education} />
-          <p>{controls({ kind: "success" }, defs.wish_education.heading, false).message}</p>
+          <p>{controls({ kind: "success" }, defs.wish_education, false).message}</p>
           <h3>{defs.education_abroad.heading}</h3>
           <fieldset disabled={!ui.editable}><Choices def={defs.education_abroad} draft={abroad}
             pick={code => set({ ...s, abroad: choose("education_abroad", abroad, code), phase: { kind: "dirty" } })} />

@@ -85,7 +85,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const busy = useRef(false);
   const expected = useRef(opened);
   const model = inspectDraft(f, def, d, initial);
-  const ui = controls(phase, def.heading, model.dirty);
+  const ui = controls(phase, def, model.dirty);
   const removing = !!undo;
   const related = def.related;
   const preview = impactText(def, d, impact);
@@ -154,7 +154,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
     if (!dialog.current || next.kind === "stale") return;
     expected.current = expectedSnapshot(expected.current, next, client.latest);
     // 4D/4Fではガードによる初期化後にもログイン切れの知らせを残す。
-    const result = controls(next, def.heading, model.dirty);
+    const result = controls(next, def, model.dirty);
     if (result.close) onClose(result.message);
     else setPhase(next);
   }

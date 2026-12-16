@@ -5,6 +5,7 @@ import {
   expectedSnapshot, saveBasis, impactText, inspectDraft, numberError, numberFields, requestFrom, resolveUncertain, sendChange,
   startDraft, toggleCode, validDefinition, validateNumber, warnings, type Phase, type Services,
 } from "../src/lib/fieldSave";
+import { fieldDefinitions } from "../src/lib/fieldDefinitions";
 import { type Definition, type Field } from "../src/lib/fieldDisplay";
 import { type FieldStateRow } from "../src/lib/fieldStates";
 import { NUMBER_SPECS, WISH_BUDGET_SPECS } from "../src/lib/format";
@@ -763,4 +764,43 @@ for (const remove of [true, false]) {
     "年齢を入れないでおくときは、下の「年齢を入れないでおく」からできます。外すと、入れた年齢は消えます。" : "数字を入れてください。");
   assert.equal(buildChange(home, { ...def, remove }, enter(initial, "budgetYen", "")).error, remove ?
     "この答えを外すときは、下の「この答えを外す」からできます。外すと、入れていた金額も消えます。" : "数字を入れてください。");
+}
+
+// 実定義の質問文を、消失警告・保存通知の主語に使わない。
+const actual = fieldDefinitions(40);
+const notice = (def: Definition) => controls({ kind: "success" }, def, true).message;
+assert.equal(actual.education_abroad.heading, "留学は、どう考えていますか？");
+assert.equal(notice(actual.education_abroad), "留学を保存しました");
+assert.equal(notice(actual.housing), "これからの家を保存しました");
+for (const item of Object.values(actual)) assert.equal(/[？?]/.test(notice(item)), false);
+
+const housing = actual.housing;
+const forms = [...housing.options!.map(o => o.code), "words", "undecided"];
+const buying = (code: string) => ["buy", "replace", "second_home"].includes(code);
+const total = (code: string) => buying(code) || code === "other" || code === "words";
+for (const from of forms) {
+  const source = readPlan({ ...blank, fieldStates: [{ ...row,
+    state: from === "undecided" ? "undecided" : "confirmed",
+    choice_codes: from === "words" || from === "undecided" ? [] : [from],
+    own_words: from === "words" ? "希望" : null }],
+    assumptions: {
+      wantDetails: total(from) ? { house: { budgetYen: 10000000 } } : {},
+      housingRent: { timingCode: total(from) ? "within_5y" : undefined,
+        monthlyRentYen: from === "rent" ? 100000 : undefined,
+        currentHomeMonthlyYen: from === "stay_current" ? 80000 : undefined,
+        rentUntilPurchaseYen: buying(from) ? 90000 : undefined },
+    } }).fields.housing;
+  for (const to of forms) {
+    const d = { ...startDraft(source), state: to === "undecided" ? "undecided" as const : "confirmed" as const,
+      codes: to === "words" || to === "undecided" ? [] : [to], words: to === "words" ? "希望" : "" };
+    const previous = from !== "not_buy" && from !== "undecided";
+    const lost = to === "stay_current" || from === to ? "" :
+      from === "rent" ? "家賃" : from === "stay_current" ? "今の家の費用" :
+      total(from) && to === "rent" ? (buying(from) ? "家の総額・買うまでの家賃・時期" : "家の総額・時期") :
+      buying(from) && !buying(to) ? "買うまでの家賃" : "";
+    const expected = to === "undecided" ? [(previous ? hints.kept : "") + hints.later] :
+      to === "not_buy" ? (previous ? [hints.kept + hints.negative] : []) :
+      lost ? ["保存すると、" + lost + "は消えます。"] : [];
+    assert.deepEqual(warnings(source, housing, d), expected, from + " → " + to);
+  }
 }

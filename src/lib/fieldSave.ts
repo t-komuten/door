@@ -3,7 +3,7 @@ import { readPlan } from "./readAdapter";
 import { SESSION_EXPIRED, type Submit } from "./submission";
 import { validVersion, type LoadUserDataResult, type Snapshot } from "./userData";
 import {
-  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, slots, validCodes,
+  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, shortName, slots, validCodes,
   type AmountDefinition, type Definition, type EditableKey, type Field, type Slot, type Timing,
 } from "./fieldDisplay";
 
@@ -157,7 +157,8 @@ export function warnings(f: Field, def: Definition, d: Draft): string[] {
       const leaves = (Object.keys(amounts) as Slot[]).filter(slot => amounts[slot] != null &&
         (active.includes(slot) ? slot !== "budgetYen" && d.numbers[slot].raw === null :
           !d.codes.includes("stay_current")));
-      const lost = leaves.map(s => s === "budgetYen" || s === "value" ? def.amount!.heading : def.monthly?.[s]?.heading);
+      const lost = leaves.map(slot => shortName(slot === "budgetYen" || slot === "value"
+        ? def.amount! : def.monthly![slot]!));
       if (f.timing && !d.codes.includes("stay_current") && (!active.includes("budgetYen") || !d.timing)) lost.push("時期");
       if (lost.length) notes.push("保存すると、" + lost.join("・") + "は消えます。");
     }
@@ -573,7 +574,8 @@ const notices = {
   expired: SESSION_EXPIRED,
   expiredDirty: "ログインが切れました。直していた内容は保存されていません。もう一度ログインリンクを開いてください。",
 };
-export function controls(p: Phase, heading: string, dirty: boolean) {
+export function controls(p: Phase, target: Definition | string, dirty: boolean) {
+  const heading = typeof target === "string" ? target : shortName(target);
   const k = p.kind;
   const savedFailure = p.kind === "loadFailed" && p.reason === "saved";
   const message = p.kind === "rejected" ? p.reason + "　直した内容は、この画面に残っています。" :

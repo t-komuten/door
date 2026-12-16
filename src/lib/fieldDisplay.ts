@@ -12,12 +12,12 @@ export const timings = {
 export type Slot = "value" | "budgetYen" | "rentMonthlyYen" | "currentHomeMonthlyYen" | "rentUntilPurchaseMonthlyYen";
 export type Range = { label: string; yen: number };
 export type AmountDefinition = {
-  heading: string; unit: string; boundary: string; ranges?: readonly Range[];
+  heading: string; shortName?: string; unit: string; boundary: string; ranges?: readonly Range[];
   note?: (timing: Timing | null) => string | null;
   spec: NumberInputSpec | "age"; step?: number; clear?: string;
 };
 export type Definition = {
-  key: EditableKey; heading: string; description: string;
+  key: EditableKey; heading: string; shortName?: string; description: string;
   kind: "number" | "choice" | "wish" | "text" | "values" | "next_step";
   options?: readonly { code: string; label: string; dashed?: boolean }[];
   amount?: AmountDefinition;
@@ -33,6 +33,11 @@ export type Definition = {
   itemActions?: { add: string; remove: string };
   monthLabel?: string; timingHeading?: string;
 };
+
+// 見出しが質問文のときは、警告・通知には項目名だけを使う。
+export function shortName(def: Definition | AmountDefinition) {
+  return def.shortName ?? def.heading;
+}
 
 export function amountDefinition(def: Definition, codes: readonly string[]) {
   const override = codes.length ? def.byCode?.[codes[0]] : def.noCode;
