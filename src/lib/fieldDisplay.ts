@@ -44,6 +44,15 @@ export function amountDefinition(def: Definition, codes: readonly string[]) {
   return { ...def.amount!, ...override };
 }
 
+export function optionsFor(def: Definition) {
+  const choices = [...(def.options ?? [])];
+  if (def.undecided) {
+    const at = choices.findIndex(c => c.code === "other");
+    choices.splice(at < 0 ? choices.length : at, 0, { code: "undecided", label: "決めていない", dashed: true });
+  }
+  return choices;
+}
+
 export function ruleFor(key: EditableKey) {
   return Object.hasOwn(FIELD_CODE_RULES, key)
     ? FIELD_CODE_RULES[key as EditableKey & keyof typeof FIELD_CODE_RULES] : null;

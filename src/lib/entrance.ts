@@ -1,5 +1,5 @@
 import { fieldDefinitions, order, questions, type EntranceKey, type Question } from "./fieldDefinitions";
-import { amountDefinition, amountHelp, fieldDisplay, inputText, isWish, labels, readNumber, ruleFor, slots,
+import { amountDefinition, amountHelp, fieldDisplay, inputText, isWish, labels, optionsFor, readNumber, ruleFor, slots,
   timingHelp, timings, timingVisible, validCodes, type Definition,
   type AmountDefinition, type Field, type Slot } from "./fieldDisplay";
 import { answer, toggleCode, buildChange, controls, hasAnswer, startDraft, type Draft, type FieldClient, type Phase } from "./fieldSave";
@@ -153,15 +153,6 @@ export function pending(s: Session, plan = readPlan(s.snapshot), defs = definiti
   const def = defs[key];
   const built = buildChange(field, def, draft);
   return { key, draft, def, field, ...built };
-}
-
-export function optionsFor(def: Definition) {
-  const choices = [...(def.options ?? [])];
-  if (def.undecided) {
-    const at = choices.findIndex(c => c.code === "other");
-    choices.splice(at < 0 ? choices.length : at, 0, { code: "undecided", label: "決めていない", dashed: true });
-  }
-  return choices;
 }
 
 export function prompt(s: Session, defs: ReturnType<typeof fieldDefinitions>) {

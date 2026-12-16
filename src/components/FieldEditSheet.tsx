@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
 import {
-  amountHelp, timingHelp, labels, inputText, moneyText, ruleFor, savedAmounts, timings, type Definition,
+  amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
@@ -91,12 +91,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const preview = impactText(def, d, impact);
   const choices = ruleFor(f.key);
   const timing = timingHelp(f.key, d.codes, d.words);
-  const fallbackChips = (def.unknown || def.undecided) && <>
-    {def.unknown && <Chip muted selected={d.state === "unknown"}
-      click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>}
-    {def.undecided && <Chip muted selected={d.state === "undecided"}
-      click={() => update(answer(d, "undecided"))}>{labels.undecided}</Chip>}
-  </>;
+  const fallbackChips = def.unknown && <Chip muted selected={d.state === "unknown"}
+    click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>;
   const current = readPlan(expected.current).fields[def.key];
 
   useLayoutEffect(() => {
@@ -177,9 +173,12 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
             {def.kind === "number" && <p>直すと、まとめの表示も変わります。</p>}
             {choices && !choices.single && <p>あてはまるものをいくつでも</p>}
             <div className="fe-chips">
-              {def.options?.map(o => <Chip key={o.code} selected={d.codes.includes(o.code)}
-                muted={o.dashed || (choices?.exclusive as readonly string[] | undefined)?.includes(o.code)}
-                click={() => update(toggleCode(f.key, d, o.code))}>{o.label}</Chip>)}
+              {optionsFor(def).map(o => o.code === "undecided" ?
+                <Chip key={o.code} muted selected={d.state === "undecided"}
+                  click={() => update(answer(d, "undecided"))}>{o.label}</Chip> :
+                <Chip key={o.code} selected={d.codes.includes(o.code)}
+                  muted={o.dashed || (choices?.exclusive as readonly string[] | undefined)?.includes(o.code)}
+                  click={() => update(toggleCode(f.key, d, o.code))}>{o.label}</Chip>)}
               {choices && fallbackChips}
             </div>
             {d.codes.includes("children") && <div className="fe-chips">

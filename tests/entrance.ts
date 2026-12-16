@@ -1,7 +1,8 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { adjust, askOne, begin, budgetPrompt, choose, copy, EntranceSave, entranceView, followups, optionsFor, pending, progress, prompt,
+import { adjust, askOne, begin, budgetPrompt, choose, copy, EntranceSave, entranceView, followups, pending, progress, prompt,
   revisit, sequence, skip, skipLabel, step, type Session } from "../src/lib/entrance";
+import { optionsFor } from "../src/lib/fieldDisplay";
 import { fieldDefinitions, order, type Question } from "../src/lib/fieldDefinitions";
 import { enter, FieldClient, startDraft, type Services } from "../src/lib/fieldSave";
 import type { FieldStateRow } from "../src/lib/fieldStates";
@@ -99,6 +100,10 @@ assert.equal(skipLabel("housing", "timing"), null);
 assert.equal(skipLabel("age", "question"), "入れずに進む");
 
 const defs = fieldDefinitions(null);
+for (const key of order.slice(7))
+  assert.deepEqual(optionsFor(defs[key]).slice(-2).map(o => o.label), ["決めていない", "どれも違う"]);
+assert.equal(defs.wish_car.description,
+  "車を持つ場合は、次に買う車の予算を聞きます。2台持ちなら、2台分の合計です。今の車を維持する場合も、次の買い替えの目安で大丈夫です。");
 const car = optionsFor(defs.wish_car);
 assert.deepEqual(car.slice(-3).map(c => c.label), ["持たない（カーシェア等）","決めていない","どれも違う"]);
 assert.equal(adjust("age", defs.age.amount!, "", 1), null);
@@ -129,6 +134,13 @@ const source = (path: string) => readFileSync("src/" + path, "utf8");
 assert.equal(/EntranceQuestions|fieldDefinitions|lib\/entrance/.test(source("App.tsx")), false);
 const component = source("components/EntranceQuestions.tsx");
 assert.equal(/準備中|聞いてみる|計画の仮案を見る|書類で確かめる|href=|navigate\(/.test(component), false);
+assert.ok(component.includes("optionsFor(def).map("));
+assert.ok(source("components/FieldEditSheet.tsx").includes("optionsFor(def).map("));
+const amountUI = component.slice(component.indexOf("{direct ?"), component.indexOf("function Values("));
+const [direct, ranges] = amountUI.split("</> : <>");
+assert.ok(direct.includes("{clear}") && ranges.includes("{clear}"));
+assert.ok(component.includes('submit(enter(draft, slot, null))'));
+assert.equal(skipLabel("wish_travel", "budgetYen"), "予算はあとで");
 const display = [component, source("components/FieldEditSheet.tsx"), source("components/FieldStatus.tsx"),
   source("lib/entrance.ts"), source("lib/fieldDisplay.ts"), source("lib/fieldDefinitions.ts"),
   source("lib/fieldSave.ts").replace(/const reasons = [\s\S]+?\n\]\);/, "")].join("\n").replace(/\/\/[^\n]*/g, "");

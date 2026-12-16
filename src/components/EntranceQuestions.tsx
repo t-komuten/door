@@ -1,8 +1,8 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider, optionsFor,
+import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider,
   progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
 import { order, questions, type EntranceKey } from "../lib/fieldDefinitions";
-import { moneyText, readNumber, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
+import { moneyText, optionsFor, readNumber, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
 import { controls, enter, hasAnswer, hints, startDraft, textError, type Draft, type FieldClient } from "../lib/fieldSave";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
@@ -33,6 +33,8 @@ function Amount({ question, session, update, submit, omit }: {
   const [blurred, setBlurred] = useState(false);
   const parsed = readNumber(raw, config.spec, false);
   const error = !raw.trim() ? hints.empty : !parsed.ok ? parsed.message : parsed.value === null ? hints.empty : null;
+  const clear = slot !== "value" && <button className="fe-chip" data-muted="true"
+    onClick={() => submit(enter(draft, slot, null))}>{fallback}</button>;
   const button = (direction: number) => {
     const next = adjust(key!, config, raw, direction);
     return <button type="button" className="fe-step" disabled={next === null}
@@ -50,13 +52,13 @@ function Amount({ question, session, update, submit, omit }: {
       </div>
       {blurred && error && <p role="alert">{error}</p>}
       <button className="primary" disabled={!!error} onClick={() => submit(draft)}>これで進む</button>
+      {clear}
       {config.ranges && <button className="fe-link" onClick={() => setDirect(false)}>レンジに戻る</button>}
     </> : <>
       <div className="fe-chips">{config.ranges?.map(r =>
         <button className="fe-chip" key={r.label} aria-pressed={entry.range === r.label}
           onClick={() => submit(enter(draft, slot, moneyText(r.yen), r.label))}>{r.label}</button>)}
-        {slot !== "value" && <button className="fe-chip" data-muted="true"
-          onClick={() => submit(enter(draft, slot, null))}>{fallback}</button>}
+        {clear}
       </div>
       <button className="fe-link" onClick={() => setDirect(true)}>数字で入れる</button>
     </>}
