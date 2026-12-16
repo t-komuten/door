@@ -28,7 +28,7 @@ import {
   type Profile, type SalaryYear, type UserSkill, type WishKey,
 } from "./lib/types";
 import {
-  EMPTY_PROFILE, LatestSerialSaver, normalizeLoadedUserData, type SerialSaveResult,
+  EMPTY_PROFILE, LatestSerialSaver, normalizeLoadedUserData, normalizeLists, type Snapshot, type SerialSaveResult,
 } from "./lib/userData";
 
 // 本番: メールリンク認証 + Supabase保存 + 書類AI読み取り + 書類出力 + AI壁打ち。
@@ -221,6 +221,8 @@ export default function App() {
   const ownerIdRef = useRef<string | null>(null);
   const generationRef = useRef(0);
   const dataReadyRef = useRef(false);
+  // 旧保存では更新されない。4Dで最初に編集する前に正本3点を必ず再取得する。
+  const snapshotRef = useRef<Snapshot | null>(null);
   const planMetaRef = useRef<{ id: string; version: number } | null>(null);
   const planSaverRef = useRef<LatestSerialSaver<PlanSaveJob> | null>(null);
   const authEventSeenRef = useRef(false);
@@ -321,6 +323,7 @@ export default function App() {
     dataReadyRef.current = false;
     profileRef.current = { ...EMPTY_PROFILE };
     assumpRef.current = {};
+    snapshotRef.current = null;
     planMetaRef.current = null;
     planSaverRef.current = createPlanSaver();
     setTab("summary");
@@ -349,15 +352,16 @@ export default function App() {
     setLoadError(null);
     let result;
     try {
-      const [profile, careers, skills, salary, plan] = await Promise.all([
+      const [profile, careers, skills, salary, plan, fieldStates] = await Promise.all([
         supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
         supabase.from("careers").select("*").eq("user_id", userId).order("sort_order"),
         supabase.from("user_skills").select("*").eq("user_id", userId),
         supabase.from("salary_history").select("*").eq("user_id", userId).order("year"),
         // 1利用者1計画（unique）。「最新行」を選んで重複を覆い隠さない。
         supabase.from("plans").select("*").eq("user_id", userId).maybeSingle(),
+        supabase.from("field_states").select("*").eq("user_id", userId),
       ]);
-      result = normalizeLoadedUserData(userId, { profile, careers, skills, salary, plan });
+      result = normalizeLoadedUserData(userId, { profile, careers, skills, salary, plan, fieldStates });
     } catch (e) {
       result = { ok: false as const, message: e instanceof Error ? e.message : "通信で止まりました。" };
     }
@@ -369,6 +373,7 @@ export default function App() {
       return;
     }
     const loaded = result.data;
+    snapshotRef.current = loaded.snapshot;
     setProfile(loaded.profile);
     setSavedProfile(loaded.profile);
     setCareers(loaded.careers);
@@ -457,10 +462,7 @@ export default function App() {
         supabase.from("salary_history").select("*").eq("user_id", userId).order("year"),
       ]);
       if (!isCurrent(userId, generation)) return false;
-      const checked = normalizeLoadedUserData(userId, {
-        profile: { data: null, error: null }, careers, skills, salary,
-        plan: { data: null, error: null },
-      });
+      const checked = normalizeLists(userId, { careers, skills, salary });
       if (!checked.ok) {
         setMsg({ text: `保存後の内容を読み直せませんでした: ${checked.message}`, error: true });
         return false;

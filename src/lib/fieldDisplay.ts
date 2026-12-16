@@ -1,0 +1,222 @@
+import { FIELD_CODE_RULES, originCategory, weakestOrigin, type FieldCode, type FieldKey } from "./fieldStates";
+import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
+import { parseNumberInput, percentLabel, type NumberInputSpec } from "./format";
+
+export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite">;
+export type Field = ReadPlan["fields"][EditableKey];
+export type Timing = FieldCode<"timing_code">;
+export const timings = {
+  within_1y: "1年以内", within_3y: "3年以内", within_5y: "5年以内",
+  within_10y: "10年以内", timing_undecided: "決めていない",
+} satisfies Record<Timing, string>;
+export type Slot = "value" | "budgetYen" | "rentMonthlyYen" | "currentHomeMonthlyYen" | "rentUntilPurchaseMonthlyYen";
+export type Range = { label: string; yen: number };
+export type AmountDefinition = {
+  heading: string; unit: string; boundary: string; ranges?: readonly Range[];
+  spec: NumberInputSpec | "age"; step?: number; clear?: string;
+};
+export type Definition = {
+  key: EditableKey; heading: string; description: string;
+  kind: "number" | "choice" | "wish" | "text" | "values" | "next_step";
+  options?: readonly { code: string; label: string; dashed?: boolean }[];
+  amount?: AmountDefinition;
+  monthly?: Partial<Record<Exclude<Slot, "value" | "budgetYen">, AmountDefinition>>;
+  // 4Dの定義では入力時に計算形を明示する。旅行は毎年、車は10年ごと（時期なしは
+  // 5年目から）、住まいは家賃でなく一度きりの総額、老後は65歳の年。other は一度きり。
+  noCode?: Partial<AmountDefinition>;
+  byCode?: Record<string, Partial<AmountDefinition>>;
+  unknown?: boolean; undecided?: boolean; remove?: boolean; words?: boolean;
+  empty?: string; calculated: boolean; automatic?: boolean;
+  related?: { heading: string; current: string; open?: () => void };
+  childCounts?: readonly { count: 1 | 2 | 3; label: string }[];
+  itemActions?: { add: string; remove: string };
+  monthLabel?: string;
+};
+
+export function amountDefinition(def: Definition, codes: readonly string[]) {
+  const override = codes.length ? def.byCode?.[codes[0]] : def.noCode;
+  return { ...def.amount!, ...override };
+}
+
+export function ruleFor(key: EditableKey) {
+  return Object.hasOwn(FIELD_CODE_RULES, key)
+    ? FIELD_CODE_RULES[key as EditableKey & keyof typeof FIELD_CODE_RULES] : null;
+}
+export function validCodes(key: EditableKey, codes: readonly string[]) {
+  const rule = ruleFor(key);
+  if (!rule) return !codes.length;
+  return codes.every(code => (rule.codes as readonly string[]).includes(code))
+    && new Set(codes).size === codes.length
+    && (codes.length < 2 || (!rule.single && !codes.some(c => (rule.exclusive as readonly string[]).includes(c))));
+}
+export const isWish = (key: EditableKey) => key === "housing" || key.startsWith("wish_");
+export const isNegative = (codes: readonly string[]) =>
+  codes.some(c => ["no_car", "no_children", "not_applicable", "nothing", "no_travel", "not_buy"].includes(c));
+
+export function slots(key: EditableKey, codes: readonly string[], words: string): Slot[] {
+  if (!isWish(key)) return ruleFor(key) || ["values", "next_step", "scene"].includes(key)
+    || key.startsWith("story_") ? [] : ["value"];
+  if (isNegative(codes) || (!codes.length && !words.trim())) return [];
+  if (key !== "housing") return ["budgetYen"];
+  if (codes.includes("rent")) return ["rentMonthlyYen"];
+  if (codes.includes("stay_current")) return ["currentHomeMonthlyYen"];
+  return codes.some(c => ["buy","replace","second_home"].includes(c))
+    ? ["budgetYen", "rentUntilPurchaseMonthlyYen"] : ["budgetYen"];
+}
+
+export function moneyText(value: number | null, auto = false) {
+  if (value === null) return "";
+  const fmt = (n: number) => n.toLocaleString("ja-JP");
+  const man = value / 10000;
+  const text = !value || value % 10000 ? fmt(value) :
+    man < 10000 ? fmt(man) + "万" : fmt(Math.floor(man / 10000)) + "億" +
+      (man % 10000 ? fmt(man % 10000) + "万" : "");
+  return (auto ? "約" : "") + text + "円";
+}
+export function inputText(key: EditableKey, value: number | null) {
+  if (value === null) return "";
+  if (key === "age") return String(value);
+  if (key === "annual_return_rate") return percentLabel(value);
+  return moneyText(value);
+}
+export function readNumber(raw: string, spec: AmountDefinition["spec"], saved: boolean) {
+  const kept = saved ? "保存してある値は、そのままです。" : "";
+  if (spec === "age") {
+    const text = raw.normalize("NFKC").trim();
+    return /^\d+$/.test(text) && +text >= 18 && +text <= 85
+      ? { ok: true as const, value: +text }
+      : { ok: false as const, message: "18歳から85歳の間で入れてください。" + kept };
+  }
+  const result = parseNumberInput(raw, spec, reason => {
+    if (reason === "yen") return "金額として読めませんでした。3000000、500万円、1.2億円のような形で入れてください。" + kept;
+    if (reason === "percent") return "利回りとして読めませんでした。5 や 4.5% のように、小数第2位までの％で入れてください。" + kept;
+    if (reason === "integer") return "円は整数で入れてください。" + kept;
+    return spec.rangeLabel.replace(/（.*）$/, "") + "で入れてください。" + kept;
+  });
+  return result.ok && result.value !== null && spec.kind === "percent"
+    ? { ok: true as const, value: Number((result.value / 100).toFixed(4)) } : result;
+}
+export function rangeLabel(def: AmountDefinition, value: number) {
+  const found = def.ranges?.filter(r => r.yen === value);
+  return found?.length === 1 ? found[0].label : null;
+}
+
+export function combinedSource(fields: readonly ReadField[]) {
+  const categories = fields.map(displaySource).map(s => s ? originCategory(s) : "未確認");
+  const category = weakestOrigin(categories);
+  return !fields.length || category === "実績" ? category : category + "を含む";
+}
+
+export const labels = {
+  empty: "まだ答えていない", removed: "置かないことにした", ageRemoved: "入れないことにした",
+  unknown: "分からない", undecided: "決めていない", pending: "未確認", auto: "仮案", legacy: "以前の入力",
+  legacyHelp: "質問の形が変わる前に入れた値です。", counted: "このまま計算に入れています。",
+  legacyUndecided: "質問の形が変わる前の答えです。",
+  pendingValue: "いま見えているのは以前の入力です。", pendingHelp: "確かめるまで、計算には入れていません。",
+  needs: "以前の入力は、書いてあったまま残しています。確かめるまで、計算には入れていません。答え直すと、計算に入ります。",
+  living: "この額に家賃などの住まいの費用が入っているかは、まだ確かめていません。この額のまま計算に入れています。",
+  pair: "以前の入力は1台分の額でした。いまは2台分を合わせて計算するので、合計が入るまで、車は計算に入れていません。",
+  rent: "家賃が入っていないので、住まいの費用は計算に入れていません。",
+  stay: "今の家の月々の費用が入っていないので、住まいの費用は計算に入れていません。",
+  noTiming: "買う時期が入っていないので、それまでの家賃は計算に入れていません。",
+  laterTiming: "買う時期を決めていない間は、それまでの家賃は計算に入れていません。",
+  budget: "金額はまだ置いていません（決まったら足せます）",
+  zero: "入っていないので、計算では0円として置いています。",
+  zeroRemoved: "置かないことにしたので、計算では0円として置いています。",
+  zeroUnknown: "分からない間は、計算では0円として置いています。",
+  zeroUndecided: "決めていない間は、計算では0円として置いています。",
+  zeroPending: "確かめるまで、計算では0円として置いています。",
+  after: "60歳以降の収入は、それまでの7割として仮に置いています。保つ・7割・5割から選べます。",
+  later: "前の金額は残しています。決めていない間は、計算に入れていません。",
+  negative: "前の金額は残しています。計算には入れていません。",
+};
+
+export function savedAmounts(f: Field): Partial<Record<Slot, number | null>> {
+  if ("value" in f) return { value: f.value };
+  if (!("budgetYen" in f)) return {};
+  if (f.key !== "housing") return { budgetYen: f.budgetYen };
+  return { budgetYen: f.budgetYen, rentMonthlyYen: f.rentMonthlyYen,
+    currentHomeMonthlyYen: f.currentHomeMonthlyYen, rentUntilPurchaseMonthlyYen: f.rentUntilPurchaseMonthlyYen };
+}
+
+export function fieldDisplay(f: Field, def: Definition) {
+  const { state, marks, key } = f;
+  const source = displaySource(f);
+  const category = source && originCategory(source);
+  const origin = category === "回答" && f.origin === "range" ? "回答（範囲から）" : category;
+  const codes: readonly string[] = "codes" in f ? f.codes : [];
+  const needs = marks.includes("needs_confirmation") || !validCodes(key, codes);
+  const pair = marks.includes("two_car_total_unconfirmed");
+  const after = key === "income_after_60" && (state !== "confirmed" || needs || !codes.length);
+  const eligible = !needs && !pair && !after && (state === "confirmed" || state === "legacy" || state === "auto");
+  const amounts = savedAmounts(f);
+  const entries = Object.entries(amounts) as [Slot, number | null][];
+  const active = slots(key, codes, f.ownWords ?? "");
+  const parts: string[] = [], previous: string[] = [], help: string[] = [];
+  if (!after && !needs) {
+    for (const code of codes) {
+      const option = def.options?.find(o => o.code === code);
+      if (option) parts.push(option.label);
+    }
+    if (f.key === "family" && f.childCount) {
+      const count = def.childCounts?.find(c => c.count === f.childCount);
+      if (count) parts.push(count.label);
+    }
+    if ("timing" in f && f.timing && active.includes("budgetYen")) parts.push(timings[f.timing]);
+  }
+  if ("month" in f && f.month) parts.push(f.month);
+  if ("text" in f && f.text) parts.push(f.text);
+  if ("items" in f) parts.push(...f.items);
+  if (!after && f.ownWords) parts.push(f.ownWords);
+  let included = false;
+  for (const [slot, n] of entries) {
+    if (n === null || ("displayable" in f && !f.displayable)) continue;
+    const numeric = key === "age" || key === "annual_return_rate";
+    const text = numeric ? inputText(key, n) + (key === "age" ? "歳" : "") : moneyText(n, state === "auto");
+    const config = slot === "value" || slot === "budgetYen" ? amountDefinition(def, codes) : def.monthly?.[slot];
+    const unit = numeric ? "" : config?.unit ?? "";
+    if (!eligible || !active.includes(slot) || (slot === "rentUntilPurchaseMonthlyYen" &&
+        (marks.includes("amount_unreflected") || (f.key === "housing" && f.timing === "within_1y")))) {
+      previous.push(numeric ? text : "前の金額 " + unit + text);
+      continue;
+    }
+    included = def.calculated;
+    const range = f.origin === "range" && config && rangeLabel(config, n);
+    parts.push(range ? range + "　" + unit + text + "で置いています" : unit + text);
+  }
+  let badge: string | null = null;
+  const zero = marks.includes("zero_for_calculation");
+  if (after) {
+    badge = labels.auto;
+    help.push(labels.after);
+  } else if (needs || pair || state === "unconfirmed") {
+    badge = labels.pending;
+    if (!zero) help.push(pair ? labels.pair : needs ? labels.needs :
+      (parts.length || previous.length ? labels.pendingValue : "") + labels.pendingHelp);
+    if (needs) {
+      for (const raw of [f.legacyText, "legacyTimingText" in f && f.legacyTimingText]) {
+        if (raw) help.push("以前の入力：「" + raw + "」");
+      }
+    }
+  } else if (state === null) badge = def.empty ?? labels.empty;
+  else if (state === "unset") badge = key === "age" ? labels.ageRemoved : labels.removed;
+  else if (state === "unknown") badge = labels.unknown;
+  else if (state === "undecided") {
+    badge = labels.undecided;
+    if (f.source === "legacy") help.push(labels.legacyUndecided);
+    if (previous.length) help.push(labels.later);
+  } else if (state === "auto") badge = labels.auto;
+  else if (state === "legacy") {
+    badge = labels.legacy;
+    help.push(marks.includes("living_housing_unconfirmed") ? labels.living :
+      labels.legacyHelp + (included ? labels.counted : ""));
+  }
+  if (eligible && previous.length && isNegative(codes)) help.push(labels.negative);
+  if (zero) help.push(state === "unset" ? labels.zeroRemoved : state === "unknown" ? labels.zeroUnknown :
+    state === "undecided" ? labels.zeroUndecided : needs || previous.length ? labels.zeroPending : labels.zero);
+  if (marks.includes("budget_later")) help.push(labels.budget);
+  if (marks.includes("amount_unreflected") && f.key === "housing") help.push(
+    codes.includes("rent") ? labels.rent : codes.includes("stay_current") ? labels.stay :
+    f.timing === "timing_undecided" ? labels.laterTiming : labels.noTiming);
+  return { badge, value: parts.join("・"), previous, help, included, origin, category };
+}

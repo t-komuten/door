@@ -1,12 +1,12 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
-  LatestSerialSaver, normalizeLoadedUserData, type QueryResult, type SerialSaveResult,
+  LatestSerialSaver, normalizeLoadedUserData, normalizeLists, type QueryResult, type SerialSaveResult,
 } from "../src/lib/userData";
 
 const ok = (data: unknown): QueryResult<unknown> => ({ data, error: null });
 const empty = () => ({
-  profile: ok(null), careers: ok([]), skills: ok([]), salary: ok([]), plan: ok(null),
+  profile: ok(null), careers: ok([]), skills: ok([]), salary: ok([]), plan: ok(null), fieldStates: ok([]),
 });
 
 // C-01/C-02: 行なしは明示的な空。エラーや形の崩れを空として扱わない。
@@ -31,7 +31,7 @@ for (const key of ["profile", "careers", "skills", "salary", "plan"] as const) {
 }
 {
   const results = empty();
-  results.profile = ok({ user_id: "user-a", age: 40, current_income_yen: 123 });
+  results.profile = ok({ user_id: "user-a", version: 2, age: 40, current_income_yen: 123 });
   assert.equal(normalizeLoadedUserData("user-b", results).ok, false); // 別利用者の行
 }
 {
@@ -42,7 +42,7 @@ for (const key of ["profile", "careers", "skills", "salary", "plan"] as const) {
 {
   const results = empty();
   results.profile = ok({
-    user_id: "user-a", age: 40, current_income_yen: 123,
+    user_id: "user-a", version: 2, age: 40, current_income_yen: 123,
     created_at: "2026-01-01", updated_at: "2026-01-02",
   });
   results.plan = ok({
@@ -187,3 +187,39 @@ assert.equal(login.includes("error.message"), false);
 const aiApi = readFileSync("src/lib/api.ts", "utf8");
 assert.ok(aiApi.includes("idempotencyKey: crypto.randomUUID()"));
 assert.equal(/localStorage|sessionStorage/.test(aiApi), false);
+
+// 4C-LOAD: 状態行の破損・読込失敗を legacy として続行しない。
+{
+  const id = "synthetic";
+  const row = { user_id: id, field_key: "age", state: "confirmed", choice_codes: [], origin: "direct",
+    confidence: null, own_words: null, approved_at: null, updated_at: "now", version: 1 };
+  const load = (fieldStates: QueryResult<unknown>) => normalizeLoadedUserData(id, { ...empty(), fieldStates });
+  for (const data of [null, {}, [null], [row, row], ...[
+    { user_id: "other" }, { field_key: "extra" }, { state: "invalid" }, { origin: "bad" },
+    { confidence: "bad" }, { choice_codes: [3] }, { choice_codes: null }, { own_words: 1 },
+    { approved_at: false }, { updated_at: null }, { version: 0 }, { version: Number.MAX_SAFE_INTEGER + 1 },
+  ].map(change => [{ ...row, ...change }])]) assert.equal(load(ok(data)).ok, false);
+  assert.equal(load({ data: [], error: { message: "failure" } }).ok, false);
+  const blank = load(ok([]));
+  assert.ok(blank.ok && blank.data.snapshot.profile === null && blank.data.snapshot.profileVersion === null);
+  for (const version of [undefined, null, "1", 0, 1.1, Infinity]) {
+    assert.equal(normalizeLoadedUserData(id, { ...empty(), profile: ok({ user_id: id, version }) }).ok, false);
+  }
+  const result = normalizeLoadedUserData(id, { ...empty(), fieldStates: ok([row]),
+    profile: ok({ user_id: id, version: 3, age: 30 }),
+    plan: ok({ user_id: id, id: "p", version: 8, assumptions: { story: { now: "原文" } } }) });
+  if (!result.ok) throw Error("4C-LOAD");
+  const { profile, snapshot, assumptions, plan } = result.data;
+  assert.equal("version" in profile, false);
+  profile.age = 31;
+  assumptions.story!.now = "変更";
+  plan!.version++;
+  row.version++;
+  const lists = normalizeLists(id, empty());
+  assert.ok(lists.ok && Object.keys(lists.data).sort().join() === "careers,salary,skills");
+  assert.equal(snapshot.profile?.age, 30);
+  assert.equal(snapshot.profileVersion, 3);
+  assert.equal(snapshot.plan?.version, 8);
+  assert.equal(snapshot.assumptions.story?.now, "原文");
+  assert.equal(snapshot.fieldStates[0].version, 1);
+}
