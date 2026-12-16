@@ -1,0 +1,227 @@
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider, optionsFor,
+  progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
+import { order, questions, type EntranceKey } from "../lib/fieldDefinitions";
+import { moneyText, readNumber, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
+import { controls, enter, hasAnswer, hints, startDraft, textError, type Draft, type FieldClient } from "../lib/fieldSave";
+import type { Snapshot } from "../lib/userData";
+import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
+import { FieldStatus } from "./FieldStatus";
+
+type Callback = (snapshot: Snapshot) => void;
+type Props = {
+  initial: Snapshot; client: FieldClient; mode: Mode;
+  onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
+};
+
+function Choices({ def, draft, pick }: { def: Definition; draft: Draft; pick: (code: string) => void }) {
+  return <div className="fe-chips">{optionsFor(def).map(o =>
+    <button type="button" className="fe-chip" key={o.code} data-muted={o.dashed}
+      aria-pressed={o.code === "undecided" ? draft.state === "undecided" : draft.codes.includes(o.code)}
+      onClick={() => pick(o.code)}>{o.label}</button>)}</div>;
+}
+
+type NumberPrompt = Extract<ReturnType<typeof prompt>, { kind: "number" }>;
+function Amount({ question, session, update, submit, omit }: {
+  question: NumberPrompt; session: Session; update: (d: Draft) => void; submit: (d: Draft) => void; omit: () => void;
+}) {
+  const { slot, config, fallback } = question;
+  const { draft, key } = session;
+  const entry = draft.numbers[slot];
+  const raw = entry.raw ?? "";
+  const [direct, setDirect] = useState(!config.ranges || !!entry.method && !entry.range);
+  const [blurred, setBlurred] = useState(false);
+  const parsed = readNumber(raw, config.spec, false);
+  const error = !raw.trim() ? hints.empty : !parsed.ok ? parsed.message : parsed.value === null ? hints.empty : null;
+  const button = (direction: number) => {
+    const next = adjust(key!, config, raw, direction);
+    return <button type="button" className="fe-step" disabled={next === null}
+      aria-label={direction > 0 ? "増やす" : "減らす"} onClick={() => update(enter(draft, slot, next))}>
+      {direction > 0 ? "＋" : "−"}</button>;
+  };
+  return <>
+    {direct ? <>
+      <div className="fe-stepper">
+        {button(-1)}
+        <input aria-label={question.heading} inputMode="numeric" autoComplete="off" placeholder="—"
+          value={raw} aria-invalid={!!error && blurred} onBlur={() => setBlurred(true)}
+          onChange={e => update(enter(draft, slot, e.target.value))} />
+        {key === "age" && "歳"}{button(1)}
+      </div>
+      {blurred && error && <p role="alert">{error}</p>}
+      <button className="primary" disabled={!!error} onClick={() => submit(draft)}>これで進む</button>
+      {config.ranges && <button className="fe-link" onClick={() => setDirect(false)}>レンジに戻る</button>}
+    </> : <>
+      <div className="fe-chips">{config.ranges?.map(r =>
+        <button className="fe-chip" key={r.label} aria-pressed={entry.range === r.label}
+          onClick={() => submit(enter(draft, slot, moneyText(r.yen), r.label))}>{r.label}</button>)}
+        {slot !== "value" && <button className="fe-chip" data-muted="true"
+          onClick={() => submit(enter(draft, slot, null))}>{fallback}</button>}
+      </div>
+      <button className="fe-link" onClick={() => setDirect(true)}>数字で入れる</button>
+    </>}
+    {entry.range && <p>{entry.range}　{config.unit}{raw}で置きます</p>}
+    {slot === "value" && <button className="fe-link" onClick={omit}>{fallback}</button>}
+  </>;
+}
+
+function Values({ def, draft, update, error }: {
+  def: Definition; draft: Draft; update: (draft: Draft) => void; error?: string;
+}) {
+  const add = () => update(valuesDraft(draft));
+  return <>
+    <h3>{def.heading}</h3><p>{def.description}</p>
+    {draft.items.map((item, i) => <div key={i}>「{item}」
+      <button className="fe-link" onClick={() => update({ ...draft, items: draft.items.filter((_, j) => j !== i) })}>
+        {def.itemActions!.remove}</button></div>)}
+    <input aria-label={def.heading} autoComplete="off" placeholder="そのままの言葉で" value={draft.text}
+      onChange={e => update({ ...draft, text: e.target.value })}
+      onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing && draft.text && !error) add(); }} />
+    <button className="fe-chip" onClick={add} disabled={!draft.text || !!error}>{def.itemActions!.add}</button>
+    {error && draft.text && <p role="alert">{error}</p>}
+  </>;
+}
+
+// 利用者・世代が変わるときは呼び出し側でシートと一緒に破棄する。
+export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, onSummary }: Props) {
+  const [s, set] = useState(() => begin(initial, mode));
+  const save = useMemo(() => new EntranceSave(client), [client]);
+  const [sheet, open] = useState<EntranceKey | null>(null);
+  const [notice, notify] = useState<{ key: EntranceKey; message: string }>();
+  const [adding, setAdding] = useState(false);
+  const top = useRef<HTMLElement>(null);
+  const { key, draft: d, partial } = s;
+  const { fields, defs, target, ui, hasValues, editable, review, q, status, details, canFinish, editBubble, log } =
+    entranceView(s, () => open("education_abroad"));
+  const abroad = s.abroad ?? startDraft(fields.education_abroad);
+  const finish = onComplete ?? onSummary;
+
+  useLayoutEffect(() => {
+    setAdding(false);
+    top.current?.focus({ preventScroll: true });
+    (key === "age" ? top.current?.parentElement : top.current)?.scrollIntoView({ block: "start" });
+  }, [key, s.part]);
+
+  function update(draft: Draft) { set({ ...s, draft, phase: { kind: "dirty" } }); }
+  function submit(draft: Draft, study = s.abroad) {
+    const { next, save: required } = step(s, draft, study);
+    if (required) void save.run(next, set);
+    else set(next);
+  }
+  async function complete(action?: Callback, one = false) {
+    const next = hasValues ? s : await save.run(s, set);
+    if (next && one) set(askOne(next));
+    else if (next) action?.(next.snapshot);
+  }
+  function bubble(k: EntranceKey) {
+    return <div className="eq-reply">
+      <button disabled={!editBubble} onClick={() => open(k)}>
+        <FieldStatus field={fields[k]} definition={defs[k]} /> ✎
+      </button>
+      {notice?.key === k && <FieldNotice message={notice.message} />}
+    </div>;
+  }
+  return <div className="entrance">
+    <header>
+      {onLeave && <button className="fe-link" onClick={() => onLeave(s.snapshot)}>‹ まとめに戻る</button>}
+      <strong>チャットで答える</strong>
+      {key && onSummary && <button className="fe-link" onClick={() => onSummary(s.snapshot)}>まとめへ ›</button>}
+      <div className="progress-row">
+        <div className="progress"><div style={{ width: progress(s) / order.length * 100 + "%" }} /></div>
+        <span className="progress-count">{progress(s)} / 13</span>
+      </div>
+    </header>
+    <div className="card"><strong>{copy.hello}</strong><p>{copy.start}</p></div>
+    {log.map(k => <Fragment key={k}>
+      {k === "monthly_living" && <p>{copy.divider}</p>}
+      <div className="card"><strong>{questions[k].title}</strong><p>{questions[k].description}</p></div>
+      {hasAnswer(fields[k]) ? bubble(k) :
+        <div className="eq-reply"><button disabled={!editBubble} onClick={() => open(k)}>
+          {k === "age" ? "入れずに進みました" : "飛ばしました"} ✎</button></div>}
+      {k === "wish_education" && hasAnswer(fields.education_abroad) && bubble("education_abroad")}
+    </Fragment>)}
+    <section className="card" ref={top} tabIndex={-1}>
+      {key === "monthly_living" && <p>{copy.divider}</p>}
+      {key && q ? <>
+        {!partial && <>
+          {s.part !== "question" && <>
+            <strong>{questions[key].title}</strong>
+            <div className="eq-reply"><button disabled={!editable} onClick={() => set(reconsider(s))}>
+              {details} {s.abroad && draftText(s.abroad, defs.education_abroad)} ✎</button></div>
+          </>}
+          <h2>{q.heading}</h2><p>{q.description}</p>
+        </>}
+        {review ? <>
+          {bubble(key)}
+          <button className="primary" onClick={() => submit(d)}>次へ</button>
+        </> : partial ? <>
+          <FieldStatus field={fields.wish_education} definition={defs.wish_education} />
+          <p>{controls({ kind: "success" }, defs.wish_education.heading, false).message}</p>
+          <h3>{defs.education_abroad.heading}</h3>
+          <fieldset disabled={!ui.editable}><Choices def={defs.education_abroad} draft={abroad}
+            pick={code => set({ ...s, abroad: choose("education_abroad", abroad, code), phase: { kind: "dirty" } })} />
+            <button className="primary" disabled={!target.change}
+              onClick={() => save.run(s, set)}>{ui.retry ?? "変更を保存"}</button></fieldset>
+        </> : <fieldset disabled={!editable}>
+          {q.kind === "choice" && <>
+            {!ruleFor(key)?.single && <p>あてはまるものをいくつでも</p>}
+            <Choices def={defs[key]} draft={d} pick={code => update(choose(key, d, code))} />
+            {d.codes.includes("children") && <>
+              <p>子どもの数（任意）</p><div className="fe-chips">
+                {defs[key].childCounts?.map(c => <button className="fe-chip" key={c.count}
+                  aria-pressed={d.childCount === c.count} onClick={() =>
+                    update({ ...d, childCount: d.childCount === c.count ? null : c.count })}>{c.label}</button>)}
+              </div>
+            </>}
+            {adding || d.words ? <>
+              <label>言葉で足す（任意）<textarea placeholder="そのままの言葉で" autoComplete="off"
+                value={d.words} onChange={e => update({ ...d, words: e.target.value })} /></label>
+              <p>書かずに進んでも大丈夫です。言葉の中の数字は、金額にはしません。</p>
+              {d.words && textError(d.words) && <p role="alert">{textError(d.words)}</p>}
+            </> : <button className="fe-link" onClick={() => setAdding(true)}>＋言葉で足す</button>}
+            <button className="primary" disabled={!target.change} onClick={() => submit(d)}>選んだ内容で次へ</button>
+            <button className="fe-link" onClick={() => set(skip(s))}>{q.fallback}</button>
+          </>}
+          {q.kind === "timing" && <div className="fe-chips">
+            {(Object.keys(timings) as Timing[]).map(t => <button key={t} className="fe-chip"
+              data-muted={t === "timing_undecided"} aria-pressed={d.timing === t}
+              onClick={() => submit({ ...d, timing: t })}>{timings[t]}</button>)}
+          </div>}
+          {q.kind === "abroad" && <>
+            {hasAnswer(fields.education_abroad) ? <>{bubble("education_abroad")}
+              <button className="primary" onClick={() => submit(d, null)}>次へ</button></> :
+              <Choices def={defs.education_abroad} draft={abroad}
+                pick={code => submit(d, choose("education_abroad", abroad, code))} />}
+            <button className="fe-link" onClick={() => submit(d, null)}>{q.fallback}</button>
+          </>}
+          {q.kind === "number" && <Amount key={key + q.slot} question={q} session={s} update={update}
+            submit={submit} omit={() => set(skip(s))} />}
+        </fieldset>}
+      </> : <>
+        <h2>{s.reflected ? copy.reflected : copy.thanks}</h2><p>{status.completion}</p>
+        {hasValues ? bubble("values") : <fieldset disabled={!editable}>
+          <Values def={defs.values} draft={d} update={update} error={target.error} />
+          {!finish && target.change && <button className="primary" onClick={() => complete()}>変更を保存</button>}
+        </fieldset>}
+        {finish && <button className="primary" disabled={!editable || !canFinish} onClick={() => complete(finish)}>まとめを見る</button>}
+        {status.one && <button className="fe-link" disabled={!editable || !canFinish}
+          onClick={() => complete(undefined, true)}>{copy.one[0]}</button>}
+      </>}
+      <div role="status">{ui.message}</div>
+      {ui.reload && <button className="primary" onClick={() => save.run(s, set, "reload")}>{ui.reload}</button>}
+      {ui.retry && !partial && <button className="primary" onClick={() => save.run(s, set)}>{ui.retry}</button>}
+      {ui.compare && <>
+        <FieldStatus field={target.field} definition={target.def} sheet />
+        <h3>直した内容</h3><p>{details}</p>
+        {target.error && <p role="alert">{target.error}</p>}
+        <button className="fe-link" onClick={() => save.run(s, set, "keep")}>保存されている方にする</button>
+        <button className="primary" disabled={!target.change} onClick={() => save.run(s, set)}>直した内容で保存</button>
+      </>}
+    </section>
+    {sheet && <FieldEditSheet definition={defs[sheet]} snapshot={s.snapshot} client={client} onClose={message => {
+      open(null);
+      if (client.latest && client.latest !== s.snapshot) set(afterSheet(s, client.latest, sheet));
+      if (message) notify({ key: sheet, message });
+    }} />}
+  </div>;
+}

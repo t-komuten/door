@@ -1,5 +1,6 @@
-import { fieldDefinitions, order, type EntranceKey, type Question } from "./fieldDefinitions";
-import { amountHelp, fieldDisplay, isWish, ruleFor, slots, timingVisible, validCodes,
+import { fieldDefinitions, order, questions, type EntranceKey, type Question } from "./fieldDefinitions";
+import { amountDefinition, amountHelp, fieldDisplay, inputText, isWish, labels, readNumber, ruleFor, slots,
+  timingHelp, timings, timingVisible, validCodes, type Definition,
   type AmountDefinition, type Field, type Slot } from "./fieldDisplay";
 import { answer, toggleCode, buildChange, controls, hasAnswer, startDraft, type Draft, type FieldClient, type Phase } from "./fieldSave";
 import { lifePlanInputFrom, readPlan, type ReadPlan } from "./readAdapter";
@@ -96,12 +97,11 @@ function advance(s: Session, snapshot = s.snapshot, saved = false): Session {
 // 関連項目をシートで直しても、別の質問の入力途中の内容は維持する。
 export function afterSheet(s: Session, snapshot: Snapshot, edited: EntranceKey): Session {
   const fields = readPlan(snapshot).fields;
-  if (s.key === edited || (!s.key && edited === "values")) {
+  if (s.key === edited || (!s.key && edited === "values") || (s.key && hasAnswer(fields[s.key]))) {
     const next = begin(snapshot, "review", s.key ? order.indexOf(s.key) : order.length, s.single);
     return { ...next, mode: s.mode };
   }
-  return { ...s, snapshot, abroad: edited === "education_abroad" ? null : s.abroad,
-    draft: s.key && hasAnswer(fields[s.key]) ? startDraft(fields[s.key]) : s.draft };
+  return { ...s, snapshot, abroad: edited === "education_abroad" || hasAnswer(fields.education_abroad) ? null : s.abroad };
 }
 
 export function choose(key: EntranceKey, d: Draft, code: string) {
@@ -109,9 +109,25 @@ export function choose(key: EntranceKey, d: Draft, code: string) {
   return next.codes.includes("children") ? next : { ...next, childCount: null };
 }
 
+// 途中で選び直すときに、以前の分岐の金額や時期を新しい選択に流用しない。
+export function reconsider(s: Session): Session {
+  if (!s.key) return s;
+  const { words, codes, state } = s.draft;
+  return { ...s, draft: { ...startDraft(readPlan(s.snapshot).fields[s.key]), words, codes, state },
+    part: "question", phase: { kind: "dirty" }, abroad: null };
+}
+
+export function draftText(d: Draft, def: Definition) {
+  const picked = optionsFor(def).filter(o => d.codes.includes(o.code)).map(o => o.label);
+  const count = def.childCounts?.find(c => c.count === d.childCount)?.label;
+  const amounts = slots(def.key, d.codes, d.words).map(k => d.numbers[k].raw);
+  return [...picked, count, d.words, d.state === "undecided" && labels.undecided, d.timing && timings[d.timing],
+    ...amounts, ...(def.kind === "values" ? d.items : [])].filter(Boolean).join("・");
+}
+
 export function step(s: Session, draft = s.draft, abroad = s.abroad) {
   const key = s.key;
-  if (!key || hasAnswer(readPlan(s.snapshot).fields[key])) return { next: advance(s), save: false };
+  if (!key || reviewing(s, readPlan(s.snapshot).fields)) return { next: advance(s), save: false };
   const parts = followups(key, draft);
   const part = parts[s.part === "question" ? 0 : parts.indexOf(s.part) + 1];
   return { next: { ...s, draft, abroad, part: part ?? s.part }, save: !part };
@@ -126,14 +142,70 @@ export function skipLabel(key: Question, part: Part) {
 export function valuesDraft(d: Draft) {
   return d.text === "" ? d : { ...d, items: [...d.items, d.text], text: "" };
 }
-export function pending(s: Session) {
+function reviewing(s: Session, fields: Fields) {
+  return !!s.key && hasAnswer(fields[s.key]) && s.phase.kind === "clean" && !s.partial;
+}
+
+export function pending(s: Session, plan = readPlan(s.snapshot), defs = definitions(plan)) {
   const key: EntranceKey = s.partial ? "education_abroad" : s.key ?? "values";
   const draft = s.partial ? s.abroad! : s.key ? s.draft : valuesDraft(s.draft);
-  const plan = readPlan(s.snapshot);
   const field: Field = plan.fields[key];
-  const def = definitions(plan)[key];
+  const def = defs[key];
   const built = buildChange(field, def, draft);
   return { key, draft, def, field, ...built };
+}
+
+export function optionsFor(def: Definition) {
+  const choices = [...(def.options ?? [])];
+  if (def.undecided) {
+    const at = choices.findIndex(c => c.code === "other");
+    choices.splice(at < 0 ? choices.length : at, 0, { code: "undecided", label: "決めていない", dashed: true });
+  }
+  return choices;
+}
+
+export function prompt(s: Session, defs: ReturnType<typeof fieldDefinitions>) {
+  const { key, draft: d, part } = s;
+  if (!key) return null;
+  const def = defs[key];
+  const fallback = skipLabel(key, part);
+  if (part === "abroad") {
+    const { heading, description } = defs.education_abroad;
+    return { kind: "abroad", fallback, heading, description } as const;
+  }
+  if (part === "timing") return { kind: "timing", heading: def.timingHeading!,
+    description: timingHelp(key, d.codes, d.words), fallback } as const;
+  const question = { heading: questions[key].title, description: def.description };
+  if (part === "question" && def.kind !== "number") return { kind: "choice", ...question, fallback } as const;
+  const slot = part === "question" ? "value" : part;
+  const config = slot === "value" || slot === "budgetYen" ? amountDefinition(def, d.codes) : def.monthly![slot]!;
+  const text = slot === "value" ? question : slot === "budgetYen" ? budgetPrompt(key, d, config) :
+    { heading: config.heading, description: amountHelp(config, d.timing) };
+  return { kind: "number", slot, config, fallback, ...text } as const;
+}
+
+export function adjust(key: Question, config: AmountDefinition, raw: string, direction: number) {
+  const age = config.spec === "age";
+  if (!raw.trim()) return age ? null : inputText(key, direction > 0 ? config.step! : 0);
+  const parsed = readNumber(raw, config.spec, false);
+  if (!parsed.ok || parsed.value === null) return null;
+  const next = inputText(key, parsed.value + direction * config.step!);
+  return readNumber(next, config.spec, false).ok ? next : null;
+}
+
+export function entranceView(s: Session, openAbroad?: () => void) {
+  const plan = readPlan(s.snapshot);
+  const { fields } = plan;
+  const defs = definitions(plan, openAbroad);
+  const target = pending(s, plan, defs);
+  const ui = controls(s.phase, target.def.heading, true);
+  const hasValues = hasAnswer(fields.values) && !target.draft.items.length;
+  const editable = ui.editable && !s.partial;
+  return { fields, defs, target, ui, hasValues, editable, review: reviewing(s, fields),
+    q: prompt(s, defs), status: revisit(fields), details: draftText(target.draft, target.def),
+    canFinish: !target.draft.items.length || !!target.change,
+    editBubble: editable && s.phase.kind !== "rejected" && !ui.retry,
+    log: order.slice(0, s.key ? progress(s) - 1 : order.length) };
 }
 
 type Action = "save" | "reload" | "keep";
@@ -143,12 +215,14 @@ export class EntranceSave {
 
   // 同じ操作からの二重送信を防ぎ、教育と留学の間にも再取得を挟む。
   async run(s: Session, publish: (s: Session) => void, action: Action = "save"): Promise<Session | null> {
-    if (this.busy) return null;
+    const ui = controls(s.phase, "", true);
+    if (this.busy || (action === "reload" ? !ui.reload : action === "keep" ? !ui.compare :
+      !ui.editable && !ui.compare)) return null;
     this.busy = true;
     try {
       for (;;) {
         const { key, change, field, draft } = pending(s);
-        if ((!s.key && !draft.items.length) || action === "keep") {
+        if ((!s.key && !draft.items.length) || action === "keep" || reviewing(s, readPlan(s.snapshot).fields)) {
           const next = advance(s);
           publish(next);
           return next;

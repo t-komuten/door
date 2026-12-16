@@ -1,5 +1,6 @@
 import assert from "node:assert";
-import { askOne, begin, budgetPrompt, choose, copy, EntranceSave, followups, pending, progress,
+import { readFileSync } from "node:fs";
+import { adjust, askOne, begin, budgetPrompt, choose, copy, EntranceSave, entranceView, followups, optionsFor, pending, progress, prompt,
   revisit, sequence, skip, skipLabel, step, type Session } from "../src/lib/entrance";
 import { fieldDefinitions, order, type Question } from "../src/lib/fieldDefinitions";
 import { enter, FieldClient, startDraft, type Services } from "../src/lib/fieldSave";
@@ -50,7 +51,9 @@ const mixed: Snapshot = { ...empty, assumptions: { monthlyLivingYen: 1, wantDeta
 assert.deepEqual(revisit(readPlan(mixed).fields).review, ["region","monthly_living","wish_car","wish_travel"]);
 for (const k of ["age","region","monthly_living","wish_car","wish_travel"] as const) {
   assert.equal(revisit(readPlan(mixed).fields).missing.includes(k), false);
-  assert.equal(step(begin(mixed, "review", order.indexOf(k))).save, false);
+  const review = begin(mixed, "review", order.indexOf(k));
+  assert.equal(entranceView(review).review, true);
+  assert.equal(step(review).save, false);
 }
 const draft = (key: Question, ...codes: string[]) => codes.reduce((d,c) => choose(key,d,c), startDraft(fields[key]));
 const family = { ...draft("family", "partner", "children"), childCount: 3 as const };
@@ -95,6 +98,44 @@ for (const [code, slot, field] of [["rent","rentMonthlyYen","monthly_rent_yen"],
 assert.equal(skipLabel("housing", "timing"), null);
 assert.equal(skipLabel("age", "question"), "入れずに進む");
 
+const defs = fieldDefinitions(null);
+const car = optionsFor(defs.wish_car);
+assert.deepEqual(car.slice(-3).map(c => c.label), ["持たない（カーシェア等）","決めていない","どれも違う"]);
+assert.equal(adjust("age", defs.age.amount!, "", 1), null);
+assert.equal(adjust("age", defs.age.amount!, "18", -1), null);
+assert.equal(adjust("age", defs.age.amount!, "85", 1), null);
+assert.equal(adjust("current_income", defs.current_income.amount!, "読めない", 1), null);
+assert.equal(adjust("current_income", defs.current_income.amount!, "", 1), "10万円");
+for (const code of ["maintain", "two_cars", "", "other"]) {
+  const s = begin(empty, "review", 8);
+  const choice = code ? draft("wish_car", code) : { ...s.draft, words: "車" };
+  const t = step(s, choice).next;
+  assert.equal(prompt(t, defs)?.description?.includes("5年目"), code !== "other");
+  assert.equal(progress(t), 9);
+  const amount = step(t, { ...choice, timing: "within_3y" }).next;
+  assert.equal(progress(amount), 9);
+  assert.equal(prompt(amount, defs)?.description?.endsWith("決めていなければ、予算はあとで大丈夫です。"), true);
+}
+const home = step(begin(empty, "review", 7), draft("housing", "buy")).next;
+const price = step(home, { ...home.draft, timing: "within_1y" }).next;
+const monthly = step(price, enter(price.draft, "budgetYen", null)).next;
+assert.deepEqual([home.part,price.part,monthly.part], ["timing","budgetYen","rentUntilPurchaseMonthlyYen"]);
+assert.equal(prompt(monthly, defs)?.description, "買うのが1年以内なので、それまでの家賃は計算に入れていません。入れた額は残ります。");
+assert.equal(progress(monthly), 8);
+assert.equal(pending(monthly).change?.state, "confirmed");
+
+// 4Fで旧入口を撤去し、正式な配線を行うときにだけ外す。
+const source = (path: string) => readFileSync("src/" + path, "utf8");
+assert.equal(/EntranceQuestions|fieldDefinitions|lib\/entrance/.test(source("App.tsx")), false);
+const component = source("components/EntranceQuestions.tsx");
+assert.equal(/準備中|聞いてみる|計画の仮案を見る|書類で確かめる|href=|navigate\(/.test(component), false);
+const display = [component, source("components/FieldEditSheet.tsx"), source("components/FieldStatus.tsx"),
+  source("lib/entrance.ts"), source("lib/fieldDisplay.ts"), source("lib/fieldDefinitions.ts"),
+  source("lib/fieldSave.ts").replace(/const reasons = [\s\S]+?\n\]\);/, "")].join("\n").replace(/\/\/[^\n]*/g, "");
+assert.equal(/早い時期ほど|0円として|置かないことにした|月々|聞かなければ|生涯の分|空にして|前の金額|計算には効かせていません/.test(display), false);
+assert.equal(/選択コード|オブジェクト|配列で指定|正本|\bRPC\b|jsonb|スロット/.test(display), false);
+assert.equal(/>[^<{}]*(?:two_cars|needs_confirmation|budget_later|wish_|timing_code|unknown|confirmed)[^<{}]*</.test(component), false);
+
 const success = { data: { field_version: 1, plan_version: null, profile_version: null }, error: null };
 const error = (message: string) => ({ data: null, error: { message } });
 function mock(overrides: Partial<Services> = {}) {
@@ -135,6 +176,9 @@ async function check() {
     assert.equal(s.key, null);
   }
 
+  const unchanged = mock();
+  await unchanged.save.run(begin(mixed, "review"), () => {});
+  assert.deepEqual(unchanged.calls, []);
   const age = begin(empty, "resume");
   const request = step(age, enter(age.draft, "value", "18")).next;
   let state = request;
@@ -155,6 +199,21 @@ async function check() {
     assert.equal(state.key, "age");
     assert.equal(state.draft.numbers.value.raw, "18");
   }
+  let loads = 0;
+  const recover = mock({ load: async () => ++loads === 1 ? { ok: false, message: "" } : { ok: true, data: fresh } });
+  await recover.save.run(request, update);
+  assert.equal(await recover.save.run(state, update), null);
+  await recover.save.run(state, update, "reload");
+  assert.equal(state.snapshot, fresh);
+  assert.deepEqual(recover.calls, ["age"]);
+  const conflict = mock({ rpc: async () => error("項目の更新が競合しました"), load: async () => ({ ok: true, data: fresh }) });
+  await conflict.save.run(request, update);
+  await conflict.save.run(state, update, "reload");
+  assert.equal(state.phase.kind, "compare");
+  assert.equal(state.draft.numbers.value.raw, "18");
+  assert.equal(state.snapshot.profile?.age, 19);
+  await conflict.save.run(state, update, "keep");
+  assert.equal(state.key, "region");
   const sent: string[] = [];
   const edu = row("wish_education", ["public"]);
   const abroad = row("education_abroad", ["want"]);
