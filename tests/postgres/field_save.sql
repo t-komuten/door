@@ -61,8 +61,31 @@ begin
   assert (select age is null from profiles);
   perform pg_temp.save('family','{"choice_codes":["children","partner"],"value":{"child_count":3}}');
   perform pg_temp.save('housing','{"choice_codes":["buy"],"value":{"budget_yen":0,"rent_until_purchase_yen":10,"timing_code":"within_3y"}}');
-  perform pg_temp.save('housing','{"choice_codes":["stay_current"]}');
-  perform pg_temp.save('housing','{"state":"undecided","origin":null,"value":{"budget_yen":null}}');
+  declare
+    change jsonb;
+    before_plan jsonb;
+    before_field jsonb;
+    lv bigint;
+    fv bigint;
+  begin
+    select to_jsonb(p),version into before_plan,lv from plans p;
+    foreach change in array array[
+      '{"state":"confirmed","origin":"direct","choice_codes":["stay_current"]}'::jsonb,
+      '{"state":"undecided","value":{"budget_yen":null}}'::jsonb
+    ] loop
+      select to_jsonb(f),version into before_field,fv from field_states f where field_key='housing';
+      begin
+        perform apply_field_change('housing',fv,null,lv-1,change);
+        assert false;
+      exception when raise_exception then assert sqlerrm like '計画%競合%'; end;
+      assert (select to_jsonb(f)=before_field from field_states f where field_key='housing');
+      assert (select to_jsonb(p)=before_plan from plans p);
+      result := apply_field_change('housing',fv,null,lv,change);
+      assert result @> jsonb_build_object('plan_version',lv,'field_version',fv+1);
+      assert (select state=change->>'state' from field_states where field_key='housing');
+      assert (select to_jsonb(p)=before_plan from plans p);
+    end loop;
+  end;
   assert (select assumptions @> '{"familyChildCount":3,"wantDetails":{"house":{"budgetYen":0,"choice":"旧選択"}},"housingRent":{"rentUntilPurchaseYen":10,"timingCode":"within_3y"}}' from plans);
   perform pg_temp.save('housing','{"state":"unset","origin":null}');
   assert (select assumptions#>'{wantDetails,house}'='{"choice":"旧選択"}' from plans);
@@ -100,6 +123,7 @@ begin
   select to_jsonb(p) into old_profile from profiles p;
   select jsonb_agg(f order by field_key) into old_states from field_states f;
   for t in select * from (values
+    ('income_after_60','{"state":"auto","origin":"standard","choice_codes":["seventy_percent"]}'),
     ('bad','{}'), ('region','{"choice_codes":["bad"]}'),
     ('age','{"user_id":"other","value":{"age":23}}'),('age','{"value":{"age":20,"bad":null}}'),
     ('family','{"choice_codes":["alone","partner"]}'),('family','{"choice_codes":["partner","partner"]}'),
@@ -144,12 +168,57 @@ begin
   assert (select jsonb_agg(f order by field_key)=old_states from field_states f);
 end $$;
 
+-- 旧本文は変更対象だけ検査する。ほかの旧値はそのまま残る。
+reset role;
+update plans set assumptions=assumptions || '{"scene":"","story":{"origin":""}}' where user_id=:'a';
+set local role authenticated;
+select pg_temp.save('monthly_living','{"value":{"yen":42}}');
+do $$
+begin
+  assert (select assumptions @> '{"monthlyLivingYen":42,"scene":"","story":{"origin":""}}' from plans);
+end $$;
+reset role;
+update plans set assumptions=jsonb_set(assumptions,'{story,now}',to_jsonb(repeat('字',501)))
+  || '{"scene":"old@example.org"}' where user_id=:'a';
+set local role authenticated;
+do $$
+declare old_plan jsonb; k text; t text;
+begin
+  select assumptions into old_plan from plans;
+  perform pg_temp.save('story_origin','{"value":{"text":"修正"}}');
+  assert (select assumptions=jsonb_set(old_plan,'{story,origin}','"修正"') from plans);
+  foreach k in array array['scene','story_origin'] loop
+    foreach t in array array['','　 ',repeat('字',501),'new@example.org'] loop
+      begin
+        perform pg_temp.save(k,jsonb_build_object('value',jsonb_build_object('text',t)));
+        assert false;
+      exception when raise_exception then assert sqlerrm like '文章%' or sqlerrm like '連絡先%'; end;
+    end loop;
+  end loop;
+end $$;
+
 set local request.jwt.claim.sub = :'b';
 do $$
 begin
   assert (select count(*)=1 and bool_and(state='confirmed' and version=1) from field_states);
   assert not exists (select from profiles);
   assert not exists (select from plans);
+  declare change jsonb; fv bigint;
+  begin
+    foreach change in array array[
+      '{"state":"confirmed","origin":"direct","choice_codes":["no_car"]}'::jsonb,
+      '{"state":"undecided"}'::jsonb
+    ] loop
+      begin
+        perform apply_field_change('wish_car',fv,null,1,change);
+        assert false;
+      exception when raise_exception then assert sqlerrm like '計画%競合%'; end;
+      assert apply_field_change('wish_car',fv,null,null,change) @> '{"plan_version":null}';
+      assert not exists (select from plans);
+      fv := coalesce(fv,0)+1;
+      assert (select version=fv and state=change->>'state' from field_states where field_key='wish_car');
+    end loop;
+  end;
   begin
     perform apply_field_change('age',1,1,null,'{"state":"unset"}');
     assert false;

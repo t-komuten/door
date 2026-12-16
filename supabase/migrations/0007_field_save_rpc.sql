@@ -142,11 +142,7 @@ begin
     if jsonb_array_length(items) not between 1 and 10 then raise exception '大事にしたいことの件数が不正です'; end if;
     for v in select jsonb_array_elements(items) loop perform public.door7_text(v,200); end loop;
   end if;
-  perform public.door7_text(a->'scene',500);
   perform public.door7_text(a->'chatSentence',500);
-  foreach k in array array['origin','now','next','tenYears'] loop
-    perform public.door7_text(a->'story'->k,500);
-  end loop;
   foreach k in array array['1','3','5'] loop
     v := a->'milestonesManual'->k;
     if jsonb_typeof(v)<>'object' or jsonb_typeof(v->'income')<>'boolean' or jsonb_typeof(v->'assets')<>'boolean'
@@ -194,7 +190,7 @@ begin
      or (conf is not null and (conf not in ('high','low') or o is null or o not in ('document_actual','document_estimate')))
   then raise exception '出どころまたは確度が不正です'; end if;
   if s='auto' and (o not in ('standard','draft','derived') or narrative
-     or k in ('age','family','region','work_style','values','document_invite'))
+     or k in ('age','family','region','work_style','values','income_after_60','document_invite'))
   then raise exception 'この項目または出どころでは自動保存できません'; end if;
   perform public.door7_text(nullif(p_change->'own_words','null'),500);
   codes := public.door7_codes(k,coalesce(p_change->'choice_codes','[]'));
@@ -236,6 +232,8 @@ begin
   end case;
   if v - allowed <> '{}' then raise exception '値に未対応のキーがあります'; end if;
   if s in ('confirmed','auto') then
+    -- 旧scene・storyの未変更の本文は再検査せず、今回の入力だけを検査する。
+    if k='scene' or starts_with(k,'story_') then perform public.door7_text(v->'text',500); end if;
     if (narrative or k in ('education_abroad','income_after_60','document_invite')) and words is not null
     then raise exception 'この項目に別の言葉は保存できません'; end if;
     if required_key is not null then
@@ -251,7 +249,8 @@ begin
   if profile_item then
     select version into pv from public.profiles where user_id=uid for update;
     if pv is distinct from p_expected_profile_version then raise exception 'プロフィールの更新が競合しました'; end if;
-  elsif not state_only and not keep_old then
+  elsif not state_only then
+    -- 旧予算を保持する場合も計画を先にロックし、世代だけ確認する。
     select version,assumptions into lv,a from public.plans where user_id=uid for update;
     if lv is distinct from p_expected_plan_version then raise exception '計画の更新が競合しました'; end if;
     a := coalesce(a,'{}');
