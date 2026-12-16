@@ -1,3 +1,5 @@
+import { activeMilestones, backcast, backcastValues, editMilestone } from "./lib/milestones";
+import { editWishNote, wishNotes } from "./lib/wishNotes";
 import { NETWORK_ERROR, SESSION_EXPIRED, publicMessage, sessionGuard } from "./lib/submission";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
@@ -61,33 +63,6 @@ function TabIcon({ id }: { id: TabId }) {
       {paths[id]}
     </svg>
   );
-}
-
-
-// 10年後の目標から1/3/5年を等比逆算する。保存時の補完と、入力前のプレビューで共通。
-function backcastValues(target: number | null | undefined,
-  current: number | null | undefined): Record<number, number> | null {
-  if (target == null || target <= 0) return null;
-  const from = current != null && current > 0 ? current : target / 2;
-  return Object.fromEntries([1, 3, 5].map((y) =>
-    [y, Math.round(from * Math.pow(target / from, y / 10))]));
-}
-
-// 10年後の目標から1/3/5年を等比逆算で補完。手で直した目安は上書きしない。
-function backcast(a: Assumptions, profile?: Profile): Assumptions {
-  const milestones = { ...a.milestones };
-  const fill = (target: number | undefined, current: number | null | undefined,
-    key: "incomeYen" | "assetsYen", manualKey: "income" | "assets") => {
-    const values = backcastValues(target, current);
-    if (!values) return;
-    for (const y of [1, 3, 5]) {
-      if (a.milestonesManual?.[String(y)]?.[manualKey]) continue;
-      milestones[String(y)] = { ...milestones[String(y)], [key]: values[y] };
-    }
-  };
-  fill(a.targetIncomeYen, profile?.current_income_yen, "incomeYen", "income");
-  fill(a.targetAssetsYen, profile?.current_assets_yen, "assetsYen", "assets");
-  return { ...a, milestones };
 }
 
 
@@ -158,7 +133,7 @@ function FutureEmptyInput({ profile, onConfirm, onLater }: {
   return (
     <section className="future-input">
       <p className="lead">
-        10年後だけ選んでください。1年・3年・5年後は逆算で自動で埋まります。
+        10年後だけ選んでください。現在の額と目標がともに0円を超える項目だけ、1・3・5年後の目安を逆算します。
         書くところは後回しで大丈夫です。
       </p>
       <p className="save-hint">選んでいる間はまだ保存されません。「この10年後で決める」を押したときに保存します。</p>
@@ -179,11 +154,11 @@ function FutureEmptyInput({ profile, onConfirm, onLater }: {
             <p className="lead">まだ決めていなくて大丈夫です。言葉や暮らしの要望から見ることもできます。</p>
           ) : (
             <>
-              {[1, 3, 5, 10].map((y) => (
+              {YEARS.filter((y) => y === 10 || incomePath || assetPath).map((y) => (
                 <div key={y} className="row">
                   <strong>{y}年後</strong>
-                  {income != null && `　年収 ${manYen(y === 10 ? income : incomePath?.[y])}`}
-                  {assets != null && `　資産 ${manYen(y === 10 ? assets : assetPath?.[y])}`}
+                  {income != null && (y === 10 || incomePath) && `　年収 ${manYen(y === 10 ? income : incomePath?.[y])}`}
+                  {assets != null && (y === 10 || assetPath) && `　資産 ${manYen(y === 10 ? assets : assetPath?.[y])}`}
                 </div>
               ))}
               <p className="lead">途中の目安は、あとから数字で直せます。</p>
@@ -218,6 +193,7 @@ function FutureEmptyInput({ profile, onConfirm, onLater }: {
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("summary");
+  useEffect(() => window.scrollTo(0, 0), [tab]);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState("");
@@ -635,6 +611,7 @@ export default function App() {
   }
 
   // ルール計算（数字はここでだけ作る）
+  const milestones = activeMilestones(assump, profile);
   const calc = useMemo(() => {
     const input = {
       currentIncomeYen: profile.current_income_yen ?? 0,
@@ -659,7 +636,7 @@ export default function App() {
       timeline: YEARS.map((y) => ({
         years: y,
         assets: projectAssets({ ...input, targetAssetsYen: input.targetAssetsYen ?? 0, years: y }),
-        milestone: assump.milestones?.[String(y)],
+        milestone: milestones[y],
       })),
     };
   }, [profile, assump]);
@@ -772,7 +749,7 @@ export default function App() {
     !!profile.current_job_title, skills.length > 0, salary.length > 0,
     assump.targetIncomeYen != null, !!assump.scene,
     (assump.pensionMonthlyYen ?? 0) > 0 || (assump.spouseIncomeYen ?? 0) > 0,
-    !!assump.milestones && Object.keys(assump.milestones).length > 0,
+    Object.keys(milestones).length > 0,
     !!(assump.story?.origin || assump.story?.now || assump.story?.next || assump.story?.tenYears),
   ];
   const precision = {
@@ -1166,17 +1143,19 @@ export default function App() {
                       [key]: { ...assump.wantDetails?.[key], budgetYen: v ?? undefined },
                     } }))}
                   {wishBudgetNote(key)}
-                  <input placeholder="一言（任意）" defaultValue={assump.wantDetails?.[key]?.note ?? ""}
-                    key={assump.wantDetails?.[key]?.note ?? ""}
-                    onBlur={(e) => saveAssump({ ...assump, wantDetails: {
-                      ...assump.wantDetails,
-                      [key]: { ...assump.wantDetails?.[key], note: e.target.value },
-                    } })} />
+                  <input placeholder="一言（任意）" defaultValue={wishNotes(key, wd[key]).note}
+                    key={wishNotes(key, wd[key]).note}
+                    onBlur={(e) => {
+                      if (e.target.value === wishNotes(key, wd[key]).note) return;
+                      saveAssump({ ...assump, wantDetails: {
+                        ...wd, [key]: editWishNote(key, wd[key], e.target.value),
+                      } });
+                    }} />
                 </div>
               ))}
             </Fold>
             <Fold title="数字の目標と途中の目安" role="edit"
-              supplement="10年後を入れると、1年・3年・5年後は等比で自動で埋まります。手で直したところは、そのまま残ります。欄から離れると自動で保存します。"
+              supplement="現在の額と目標がともに0円を超える項目だけ、1・3・5年後の目安を逆算します。手で直したところは、そのまま残ります。欄から離れると自動で保存します。"
               defaultOpen>
               {numField("10年後の年収目標（円）", assump.targetIncomeYen, NUMBER_SPECS.annualIncomeYen,
                 (v) => saveAssump(backcast({ ...assump, targetIncomeYen: v ?? undefined }, profile)))}
@@ -1184,20 +1163,10 @@ export default function App() {
                 (v) => saveAssump(backcast({ ...assump, targetAssetsYen: v ?? undefined }, profile)))}
               {YEARS.filter((y) => y < 10).map((y) => (
                 <div key={y}>
-                  {numField(`${y}年後の年収目標（円）`, assump.milestones?.[String(y)]?.incomeYen, NUMBER_SPECS.annualIncomeYen,
-                    (v) => saveAssump({ ...assump,
-                      milestones: { ...assump.milestones,
-                        [String(y)]: { ...assump.milestones?.[String(y)], incomeYen: v ?? undefined } },
-                      milestonesManual: { ...assump.milestonesManual,
-                        [String(y)]: { ...assump.milestonesManual?.[String(y)], income: true } },
-                    }))}
-                  {numField(`${y}年後の資産目標（円）`, assump.milestones?.[String(y)]?.assetsYen, NUMBER_SPECS.assetsYen,
-                    (v) => saveAssump({ ...assump,
-                      milestones: { ...assump.milestones,
-                        [String(y)]: { ...assump.milestones?.[String(y)], assetsYen: v ?? undefined } },
-                      milestonesManual: { ...assump.milestonesManual,
-                        [String(y)]: { ...assump.milestonesManual?.[String(y)], assets: true } },
-                    }))}
+                  {numField(`${y}年後の年収目標（円）`, milestones[y]?.incomeYen, NUMBER_SPECS.annualIncomeYen,
+                    (v) => saveAssump(editMilestone(assump, y, "income", v)))}
+                  {numField(`${y}年後の資産目標（円）`, milestones[y]?.assetsYen, NUMBER_SPECS.assetsYen,
+                    (v) => saveAssump(editMilestone(assump, y, "assets", v)))}
                 </div>
               ))}
             </Fold>
@@ -1210,10 +1179,10 @@ export default function App() {
                     caption={`現在 ${manYen(profile.current_income_yen)} → 10年後 ${manYen(assump.targetIncomeYen)}`}
                     items={[
                       { label: "現在", value: profile.current_income_yen, text: manYen(profile.current_income_yen) },
-                      ...YEARS.map((y) => {
+                      ...YEARS.flatMap((y) => {
                         const v = y === 10 ? assump.targetIncomeYen
-                          : assump.milestones?.[String(y)]?.incomeYen;
-                        return { label: `${y}年後`, value: v ?? 0, text: manYen(v) };
+                          : milestones[y]?.incomeYen;
+                        return v == null ? [] : [{ label: `${y}年後`, value: v, text: manYen(v) }];
                       }),
                     ]} />
                 </>

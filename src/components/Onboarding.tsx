@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { editWishNote, selectStudyAbroad, studyAbroadChoices, wishNotes } from "../lib/wishNotes";
+import { useEffect, useState, type ReactNode } from "react";
 import Logo from "./Logo";
 import {
   isWishBudgetExcluded, lifePlan, normalizeWishDetails, withWishChoice,
@@ -106,6 +107,7 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
   // 1..13=質問（挨拶は1問目に統合）、14=結果。進捗はヘッダー（App）が表示する。
   // 範囲外のstep（初期値0など）が来ても真っ白にならないよう丸める。
   const step = Math.min(14, Math.max(1, rawStep));
+  useEffect(() => window.scrollTo(0, 0), [step]);
   const setStep = (v: number | ((s: number) => number)) =>
     onStepChange(typeof v === "function" ? v(step) : v);
   const [draft, setDraft] = useState<Profile>({ ...initial });
@@ -169,6 +171,7 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
 
   const wishStep = (spec: WishSpec): ReactNode => {
     const cur = wishes[spec.key] ?? {};
+    const notes = wishNotes(spec.key, cur);
     const set = (patch: Partial<WishDetail>) =>
       setWishes((w) => ({ ...w, [spec.key]: { ...w[spec.key], ...patch } }));
     return (
@@ -198,9 +201,11 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
           <>
             <label>留学は？</label>
             <div className="chips">
-              {["留学させたい", "本人が望めば応援", "考えていない", "決めていない"].map((t) => (
-                <button key={t} className="chip" aria-pressed={cur.note === t}
-                  onClick={() => set({ note: t })}>{t}</button>
+              {studyAbroadChoices.map((t) => (
+                <button key={t} className="chip" aria-pressed={notes.studyAbroadChoice === t}
+                  onClick={() => setWishes((w) => ({
+                    ...w, education: selectStudyAbroad(w.education, t),
+                  }))}>{t}</button>
               ))}
             </div>
           </>
@@ -219,8 +224,13 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
         )}
         <label>一言メモを書く（任意）</label>
         <input placeholder="「どれも違う」ときはここに一言" maxLength={200}
-          defaultValue={spec.abroad ? "" : cur.note ?? ""} key={cur.note ?? ""}
-          onBlur={(e) => { if (e.target.value) set({ note: e.target.value }); }} />
+          defaultValue={notes.note} key={`${spec.key}-${notes.note}`}
+          onBlur={(e) => {
+            const note = e.target.value;
+            if (note !== notes.note) setWishes((w) => ({
+              ...w, [spec.key]: editWishNote(spec.key, w[spec.key], note),
+            }));
+          }} />
       </>
     );
   };
