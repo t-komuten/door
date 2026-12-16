@@ -7,7 +7,7 @@ import {
 } from "../lib/fieldDisplay";
 import {
   answer, closeAction, controls, enter, hasAnswer, hints, impactText, inspectDraft, numberError,
-  numberFields, showTiming, startDraft, toggleCode, validDefinition, validateNumber,
+  expectedSnapshot, numberFields, showTiming, startDraft, toggleCode, validDefinition, validateNumber,
   type Draft, type FieldClient, type Impact, type Phase,
 } from "../lib/fieldSave";
 import { FieldStatus } from "./FieldStatus";
@@ -150,7 +150,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
     const next = reload ? await client.reload() : await client.save(expected.current, def.key, model.change!, loading);
     busy.current = false;
     if (!dialog.current || next.kind === "stale") return;
-    if ((next.kind === "compare" || next.kind === "unchanged") && client.latest) expected.current = client.latest;
+    expected.current = expectedSnapshot(expected.current, next, client.latest);
     // 4D/4Fではガードによる初期化後にもログイン切れの知らせを残す。
     const result = controls(next, def.heading, model.dirty);
     if (result.close) onClose(result.message);

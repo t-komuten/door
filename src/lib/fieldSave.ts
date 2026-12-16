@@ -3,7 +3,7 @@ import { readPlan } from "./readAdapter";
 import { SESSION_EXPIRED, type Submit } from "./submission";
 import { validVersion, type LoadUserDataResult, type Snapshot } from "./userData";
 import {
-  amountDefinition, inputText, timings, isNegative, isWish, readNumber, ruleFor, savedAmounts, slots, validCodes,
+  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, slots, validCodes,
   type AmountDefinition, type Definition, type EditableKey, type Field, type Slot, type Timing,
 } from "./fieldDisplay";
 
@@ -25,6 +25,8 @@ function allowsUndecided(key: EditableKey) {
 
 export function validDefinition(def: Definition) {
   const { key, kind } = def;
+  if (key === "housing" && (!def.monthly?.rentMonthlyYen || !def.monthly.rentUntilPurchaseMonthlyYen ||
+      !def.monthly.currentHomeMonthlyYen)) return false;
   const expected = isWish(key) ? "wish" : ruleFor(key) ? "choice" :
     key === "scene" || key.startsWith("story_") ? "text" :
     key === "values" || key === "next_step" ? key : "number";
@@ -92,8 +94,7 @@ export function numberFields(def: Definition, d: Draft) {
   }));
 }
 export function showTiming(def: Definition, d: Draft) {
-  return slots(def.key, d.codes, d.words).includes("budgetYen") &&
-    (["housing","wish_car","wish_big"].includes(def.key) || d.codes.includes("other"));
+  return timingVisible(def.key, d.codes, d.words);
 }
 
 export const hints = {
@@ -109,6 +110,8 @@ export const hints = {
   automatic: "決めると、ほかの答えを直しても、この値は自動では変わりません。",
   pending: "決めると、計算に入ります。",
   select: "選択または言葉が必要です。",
+  reselect: "選んだ内容のままでは保存できません。選び直してください。",
+  children: "保存すると、子どもの人数は消えます。",
   text: "文章の形式・長さ・空白を確認してください。",
   empty: "空にして外したいときは、下のリンクから外せます。",
   ageMissing: "年齢がない間は、必要な年収の変わり方は出ません。",
@@ -155,8 +158,9 @@ export function warnings(f: Field, def: Definition, d: Draft): string[] {
       if (f.timing && !d.codes.includes("stay_current") && (!active.includes("budgetYen") || !d.timing)) lost.push("時期");
       if (lost.length) notes.push("保存すると、" + lost.join("・") + "は消えます。");
     }
+    if (f.key === "family" && f.childCount !== null && !d.codes.includes("children")) notes.push(hints.children);
     if (f.state === "auto" && def.automatic) notes.push(hints.automatic);
-    if (f.state === "unconfirmed" && !f.marks.includes("needs_confirmation") &&
+    if (def.calculated && f.state === "unconfirmed" && !f.marks.includes("needs_confirmation") &&
         !f.marks.includes("two_car_total_unconfirmed")) notes.push(hints.pending);
   }
   return notes;
@@ -327,7 +331,7 @@ export function classify({ data, error }: Reply): Result {
     // RPC の固定された日本語の理由だけを出す。詳細・ヒントや通信例外を転記しない。
     const reason = message.replace(/。$/, "");
     if (reasons.has(reason)) {
-      return { kind: "rejected", reason: reason.startsWith("選択コード") ? hints.select : reason + "。" };
+      return { kind: "rejected", reason: reason.startsWith("選択コード") ? hints.reselect : reason + "。" };
     }
   }
   return { kind: "uncertain" };
@@ -392,6 +396,36 @@ function leaves(f: Field): Record<string, unknown> {
   if ("text" in f) return { text: f.text, ...("month" in f && { month: f.month }) };
   return {};
 }
+// 旧保存は項目版を進めずに値を変更できる。unset/unknown でも全葉を照合する。
+// 節目の displayable は他項目に依存する表示条件なので含めない。
+function fingerprint(f: Field) {
+  return JSON.stringify([f.source, f.state, f.origin, f.confidence, f.version, f.ownWords,
+    f.legacyText, f.marks, f.unreadableCodes, "codes" in f ? f.codes : [], leaves(f),
+    "manual" in f ? f.manual : null]);
+}
+
+// 0010 door8_change の profile_item / state_only と同じ分類（編集対象のみ）。
+function sharedKind(key: EditableKey) {
+  switch (key) {
+    case "age": case "current_income": case "current_assets": case "monthly_saving": return "profile";
+    case "region": case "work_style": case "education_abroad": case "income_after_60": return null;
+    default: return "plan";
+  }
+}
+
+// null は送信せず見比べ。通常は対象の共有版が進んだ場合にだけ全体を照合する。
+// キャンセル後の再取得では項目版だけの項目も照合し、同じ項目は必ず見比べる。
+export function saveBasis(draft: Snapshot, latest: Snapshot | null, before: Field, abandoned: Field | null = null) {
+  if (!latest) return draft;
+  if (abandoned?.key === before.key) return null;
+  const kind = sharedKind(before.key);
+  const newer = kind === "plan" ? (latest.plan?.version ?? 0) > (draft.plan?.version ?? 0) :
+    kind === "profile" && (latest.profileVersion ?? 0) > (draft.profileVersion ?? 0);
+  if (!newer && !abandoned) return draft;
+  if (fingerprint(before) !== fingerprint(readPlan(latest).fields[before.key])) return null;
+  return newer ? latest : draft;
+}
+
 function projection(f: Field, change: Change) {
   const values = leaves(f);
   return [f.state, f.origin, f.confidence, f.ownWords, "codes" in f ? f.codes : [],
@@ -437,12 +471,12 @@ export class FieldClient {
   private reloading = false;
   latest: Snapshot | null = null;
   // キャンセル後も、結果不明・競合を解消する前に古い版で再送させない。
-  // 次の下書きには前の送信結果を流用せず、再読込後の見比べを求める。
-  private needsComparison = false;
+  // 同一項目は必ず見比べ、別項目は再取得した内容と編集開始時の内容を照合する。
+  private abandoned: Field | null = null;
   abandon(key: EditableKey) {
     if (this.blocked?.before.key !== key || this.blocked.reason === "saved") return;
+    this.abandoned = this.blocked.before;
     this.blocked = null;
-    this.needsComparison = true;
   }
   constructor(private service: Services) {}
 
@@ -454,17 +488,29 @@ export class FieldClient {
       // 先行項目の再取得待ち。後続は未送信として呼び出し元に返す。
       // 入力を保持し、先行項目の解決後に本人が再試行する。先行項目の結果は流用しない。
       if (this.blocked) return { kind: "before" };
-      if (this.needsComparison) {
-        this.blocked = { before: readPlan(snapshot).fields[key], change, reason: "conflict" };
-        this.needsComparison = false;
+      const before = readPlan(snapshot).fields[key];
+      const abandoned = this.abandoned;
+      if (abandoned) {
+        loading?.("conflict");
+        const latest = await refresh(this.service);
+        if (!this.service.current()) return { kind: "stale" };
+        // 未送信。次の再試行でも先に読み直す。
+        if (!latest) return { kind: "before" };
+        this.latest = latest.snapshot;
+        this.service.publish(latest.snapshot, latest.plan);
+        this.abandoned = null;
+      }
+      const shared = saveBasis(snapshot, this.latest, before, abandoned);
+      if (!shared) {
+        if (abandoned) return { kind: "compare" }; // 直前に読み直し済み
+        this.blocked = { before, change, reason: "conflict" };
         loading?.("conflict");
         return this.reload();
       }
-      // 共有版だけ直前の再取得に追随する。項目版は編集開始時のまま照合する。
-      const args = requestFrom(snapshot, key, change, this.latest ?? snapshot);
+      const args = requestFrom(snapshot, key, change, shared);
       const result = await sendChange(this.service, args);
       if (result.kind !== "saved" && result.kind !== "uncertain" && result.kind !== "conflict") return result;
-      this.blocked = { reason: result.kind, change, before: readPlan(snapshot).fields[key] };
+      this.blocked = { reason: result.kind, change, before };
       if (result.kind !== "saved") return result;
       this.blocked.versions = result.versions;
       loading?.("saved");
@@ -492,6 +538,10 @@ export class FieldClient {
       return { kind: attempt.reason === "conflict" ? "compare" : resolveUncertain(attempt.before, now, attempt.change) };
     } finally { this.reloading = false; }
   }
+}
+
+export function expectedSnapshot(current: Snapshot, phase: Phase, latest: Snapshot | null) {
+  return latest && (phase.kind === "compare" || phase.kind === "unchanged") ? latest : current;
 }
 
 const notices = {

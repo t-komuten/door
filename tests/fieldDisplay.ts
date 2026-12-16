@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import { buildChange, inspectDraft, showTiming, startDraft, warnings } from "../src/lib/fieldSave";
 import { FIELD_STATES, type FieldStateRow } from "../src/lib/fieldStates";
 import { readPlan } from "../src/lib/readAdapter";
 import { amountDefinition, combinedSource, fieldDisplay, labels, moneyText, rangeLabel,
@@ -92,4 +93,84 @@ assert.equal(combinedSource([actual, own]), "回答を含む");
 assert.equal(combinedSource([own, { ...own, origin: "derived" }]), "推定を含む");
 assert.equal(combinedSource([actual, living]), "以前の入力を含む");
 assert.equal(combinedSource([living, pension]), "未確認を含む");
+
+// 表示と編集が同じ時期だけを見せる。非表示の保存済み時期も肯定保存で維持する。
+for (const [key, name, code, normalTiming] of [
+  ["wish_travel", "travel", "yearly_1", false], ["wish_education", "education", "public", false],
+  ["wish_oldage", "oldage", "current_level", false], ["wish_car", "car", "maintain", true],
+  ["wish_big", "big", "learning", true], ["housing", "house", "buy", true],
+] as const) {
+  const config: Definition = { ...def, key, options: [{ code, label: "選択" }, { code: "other", label: "どれも違う" }],
+    monthly: { rentMonthlyYen: amount, currentHomeMonthlyYen: amount, rentUntilPurchaseMonthlyYen: amount } };
+  for (const choice of [code, "", "other"]) {
+    for (const budgetYen of [null, 0, 100]) {
+      for (const timing of [undefined, "within_3y", "timing_undecided"] as const) {
+        const plan = fields({ wantDetails: { [name]: { budgetYen } },
+          housingRent: { timingCode: timing }, wishTiming: { [name]: timing } },
+          { ...row, field_key: key, choice_codes: choice ? [choice] : [] });
+        const f = plan[key];
+        const draft = startDraft(f);
+        const visible = normalTiming || choice === "other";
+        assert.equal(showTiming(config, draft), visible);
+        const shown = fieldDisplay(f, config);
+        assert.equal(shown.value.includes("3年以内"), visible && timing === "within_3y");
+        assert.equal(shown.value.includes("決めていない"), visible && timing === "timing_undecided");
+        const value = buildChange(f, config, draft).change?.value;
+        assert.ok(value && "timing_code" in value && value.timing_code === (timing ?? null));
+      }
+    }
+  }
+}
+
+for (const calculated of [true, false]) {
+  const config: Definition = { ...def, key: "scene", kind: "text", calculated, options: undefined, byCode: undefined };
+  const pending = { ...row, field_key: "scene" as const, state: "unconfirmed" as const, own_words: null };
+  const needs = fields({ scene: "旧本文" }, { ...pending, choice_codes: ["bad"] }).scene;
+  const filled = fields({ scene: "旧本文" }, pending).scene;
+  const empty = fields({}, pending).scene;
+  assert.deepEqual(fieldDisplay(needs, config).help, [calculated ? labels.needs :
+    "以前の入力は、書いてあったまま残しています。答え直すと、いまの答えとして置かれます。"]);
+  assert.deepEqual(fieldDisplay(filled, config).help, [calculated ? labels.pendingValue + labels.pendingHelp :
+    "いま見えているのは以前の入力です。確かめるまで、いまの答えとしては置いていません。"]);
+  assert.deepEqual(fieldDisplay(empty, config).help, [calculated ? labels.pendingHelp : "まだ確かめていません。"]);
+  for (const f of [filled, empty]) {
+    assert.deepEqual(warnings(f, config, startDraft(f)), calculated ? ["決めると、計算に入ります。"] : []);
+  }
+  assert.equal(inspectDraft(filled, config, startDraft(filled)).confirm, true);
+  assert.equal(inspectDraft(needs, config, startDraft(needs)).confirm, false);
+  assert.deepEqual(fieldDisplay(fields().income_after_60, { ...def, calculated }).help, [labels.after]);
+  for (const f of [fields().pension_monthly, fields().spouse_income]) {
+    assert.deepEqual(fieldDisplay(f, { ...def, calculated }).help, [labels.zero]);
+  }
+}
+assert.deepEqual(display(fields({ spouseIncomeYen: 100 }).spouse_income).help, [labels.legacyHelp + labels.counted]);
+
+// 住み続ける月額だけを主表示にする。残る総額、購入前家賃、時期は前の値。
+for (const currentHomeMonthlyYen of [undefined, 0, 500]) {
+  for (const old of ["none", "budget", "timing", "rent", "all"]) {
+    const budget = old === "budget" || old === "all", timing = old === "timing" || old === "all";
+    const rent = old === "rent" || old === "all";
+    const f = fields({ housingRent: { currentHomeMonthlyYen, timingCode: timing ? "within_5y" : undefined,
+      rentUntilPurchaseYen: rent ? 300 : undefined }, wantDetails: { house: { budgetYen: budget ? 200 : undefined } } },
+      { ...row, field_key: "housing", choice_codes: ["stay_current"], own_words: null }).housing;
+    const result = fieldDisplay(f, { ...def, key: "housing", options: [{ code: "stay_current", label: "今の家に住み続ける" }],
+      amount: { ...amount, unit: "総額" }, monthly: { currentHomeMonthlyYen: { ...amount, unit: "月額" },
+        rentUntilPurchaseMonthlyYen: { ...amount, unit: "月額" }, rentMonthlyYen: { ...amount, unit: "月額" } } });
+    assert.equal(result.value, "今の家に住み続ける" +
+      (currentHomeMonthlyYen === undefined ? "" : "・月額" + currentHomeMonthlyYen + "円"));
+    assert.equal(result.included, currentHomeMonthlyYen !== undefined);
+    assert.deepEqual(result.previous, [...(budget ? ["前の金額 総額200円"] : []),
+      ...(rent ? ["前の金額 月額300円"] : []), ...(timing ? ["5年以内"] : [])]);
+    assert.deepEqual(result.help, [...(old === "none" ? [] : ["前の金額と時期は残していますが、計算には入れていません。"]),
+      ...(currentHomeMonthlyYen === undefined ? [labels.stay] : [])]);
+  }
+}
+for (const state of ["unset", "unknown"] as const) {
+  const result = display(fields(travel, { ...row, state, own_words: null, origin: null }).wish_travel);
+  assert.deepEqual([result.badge, result.value, result.previous, result.help, result.included],
+    [state === "unset" ? "置かないことにした" : "分からない", "", [], [], false]);
+}
+const undecided = display(fields({ wantDetails: { travel: { choice: "決めていない", budgetYen: 100 } } }).wish_travel);
+assert.deepEqual([undecided.badge, undecided.value, undecided.previous, undecided.help, undecided.included],
+  ["決めていない", "", ["前の金額 年100円"], [labels.legacyUndecided, labels.later], false]);
 console.log("fieldDisplay tests passed");

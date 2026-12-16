@@ -223,3 +223,12 @@ assert.equal(/localStorage|sessionStorage/.test(aiApi), false);
   assert.equal(snapshot.assumptions.story?.now, "原文");
   assert.equal(snapshot.fieldStates[0].version, 1);
 }
+
+// 明細だけの再取得で正本や版を読み書きしないことを、呼び出し側でも固定する。
+{
+  const app = readFileSync("src/App.tsx", "utf8");
+  const lists = app.match(/  async function reloadLists\b[\s\S]*?\n  \}/)?.[0];
+  if (!lists) throw Error("reloadLists");
+  assert.ok(lists.includes("normalizeLists("));
+  assert.equal(/snapshotRef|field_states|version|planMetaRef/i.test(lists), false);
+}

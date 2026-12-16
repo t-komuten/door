@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
   answer, buildChange, classify, closeAction, conflicts, controls, enter, FieldClient, hints,
-  impactText, inspectDraft, numberError, numberFields, requestFrom, resolveUncertain, sendChange,
+  expectedSnapshot, saveBasis, impactText, inspectDraft, numberError, numberFields, requestFrom, resolveUncertain, sendChange,
   startDraft, toggleCode, validDefinition, validateNumber, warnings, type Phase, type Services,
 } from "../src/lib/fieldSave";
 import { type Definition, type Field } from "../src/lib/fieldDisplay";
@@ -45,8 +45,11 @@ for (const state of ["unknown","undecided","unset"] as const) {
   const d = answer(initial, state);
   assert.deepEqual(change(d), { state, origin: null, confidence: null, choice_codes: [],
     own_words: state === "unset" ? null : "希望" });
-  assert.ok(warnings(home, def, d).join().includes(
-    state === "unset" ? hints.note : state === "unknown" ? hints.words : hints.kept));
+  assert.equal(warnings(home, def, d).join(""), {
+    unset: "保存すると、この項目の答えは、書いた言葉も含めて消えます。ほかの答えはそのままです。以前の一言は残ります。",
+    unknown: "保存すると、いま入っている値は消えます。書いた言葉は残ります。",
+    undecided: "保存しても、前の金額は残ります。決めていない間は、計算に入りません。",
+  }[state]);
 }
 assert.equal(change({ ...initial, codes: ["not_buy"] })?.value, undefined);
 assert.equal(change({ ...initial, codes: [], words: "" }), null);
@@ -54,12 +57,12 @@ assert.deepEqual(numberFields(def, { ...initial, codes: [] }).map(x => x.slot), 
 assert.deepEqual(change({ ...initial, codes: [] })?.value, { budget_yen: 1000, timing_code: "within_5y",
   monthly_rent_yen: null, current_home_monthly_yen: null, rent_until_purchase_yen: null });
 const rent = toggleCode("housing", initial, "rent");
-assert.ok(warnings(home, def, rent).join().includes("時期"));
+assert.equal(warnings(home, def, rent).join(""), "保存すると、総額・月額・時期は消えます。");
 assert.deepEqual(change(enter(rent, "rentMonthlyYen", "0"))?.value, { budget_yen: null, timing_code: null,
   monthly_rent_yen: 0, current_home_monthly_yen: null, rent_until_purchase_yen: null });
 const stay = toggleCode("housing", initial, "stay_current");
 assert.equal(change(stay)?.value, undefined);
-assert.equal(warnings(home, def, stay).includes(hints.negative), false);
+assert.equal(warnings(home, def, stay).join(""), "");
 for (const v of [null, 0, 123]) {
   const same = { ...home, codes: ["stay_current" as const], currentHomeMonthlyYen: v };
   const d = startDraft(same);
@@ -68,7 +71,7 @@ for (const v of [null, 0, 123]) {
     { current_home_monthly_yen: v });
 }
 const later = enter(initial, "budgetYen", null);
-assert.ok(warnings(home, def, later).includes(hints.budget));
+assert.equal(warnings(home, def, later).join(""), "保存すると、前の金額は消えます。希望はそのまま残ります。");
 assert.equal(change(enter(initial, "budgetYen", "")), null);
 for (const timing of [null, "timing_undecided", "within_5y"] as const) {
   const result = change({ ...later, timing });
@@ -99,7 +102,7 @@ for (const key of ["wish_car","wish_big","wish_travel","housing","wish_oldage","
   for (const v of [null, "0", "123"]) {
     const result = buildChange(fields[key], { ...def, key }, enter(d, "budgetYen", v));
     assert.ok(result.change && !result.change.choice_codes?.length);
-    assert.equal(warnings(fields[key], { ...def, key }, d).join().includes("入りません"), false);
+    assert.equal(warnings(fields[key], { ...def, key }, enter(d, "budgetYen", v)).join(""), "");
   }
 }
 const ageDef: Definition = { ...def, key: "age", kind: "number", amount: { ...amount, spec: "age" },
@@ -146,6 +149,41 @@ for (const key of ["income_after_60","education_abroad"] as const) {
   assert.deepEqual(buildChange(fields[key], definition, answer(startDraft(fields[key]), "undecided")).change,
     { state: "undecided", choice_codes: [], origin: null, confidence: null, own_words: null });
 }
+// 警告は連結後の全文で検査する。欠落・重複・付け間違いも検出する。
+assert.equal(warnings(fields.housing, def, answer(startDraft(fields.housing), "undecided")).join(""),
+  "決めていない間は、計算に入りません。");
+assert.equal(warnings(home, def, toggleCode("housing", initial, "not_buy")).join(""),
+  "保存しても、前の金額は残ります。計算には入りません。");
+assert.equal(warnings(home, def, { ...initial, codes: [] }).join(""), "保存すると、月額は消えます。");
+assert.equal(warnings(oldAge, ageDef, answer(startDraft(oldAge), "unset")).join(""),
+  "保存すると、入れた年齢は消えます。年齢がない間は、必要な年収は出ません。ほかの答えはそのままです。");
+const education = readPlan({ ...blank, fieldStates: [{ ...row, field_key: "wish_education", choice_codes: ["public"] }] }).fields.wish_education;
+assert.equal(warnings(education, { ...def, key: education.key }, answer(startDraft(education), "unset")).join(""),
+  "保存すると、この項目の答えは、書いた言葉も含めて消えます。ほかの答えはそのままです。留学は別の行のまま残ります。");
+for (const [key, code] of [["income_after_60","keep"], ["education_abroad","want"]] as const) {
+  const f = readPlan({ ...blank, fieldStates: [{ ...row, field_key: key, choice_codes: [code], own_words: null }] }).fields[key];
+  const definition: Definition = { ...def, key, kind: "choice", words: false };
+  assert.equal(warnings(f, definition, answer(startDraft(f), "undecided")).join(""),
+    "保存すると、いま選んでいる答えは消えます。");
+  assert.deepEqual(warnings(fields[key], definition, answer(startDraft(fields[key]), "undecided")), []);
+}
+const familyDef: Definition = { ...def, key: "family", kind: "choice", undecided: false, calculated: false };
+const family = readPlan({ ...blank, assumptions: { familyChildCount: 2 },
+  fieldStates: [{ ...row, field_key: "family", choice_codes: ["partner", "children"] }] }).fields.family;
+for (const codes of [["partner"], ["alone"], ["other"], []]) {
+  const d = { ...startDraft(family), codes };
+  assert.deepEqual(buildChange(family, familyDef, d).change?.value, { child_count: null });
+  assert.equal(warnings(family, familyDef, d).join(""), "保存すると、子どもの人数は消えます。");
+  assert.deepEqual(warnings(family, familyDef, toggleCode("family", d, "children")), []);
+  assert.deepEqual(warnings({ ...family, childCount: null }, familyDef, d), []);
+}
+assert.equal(validDefinition(def), true);
+assert.equal(validDefinition({ ...def, monthly: undefined }), false);
+for (const slot of ["rentMonthlyYen", "currentHomeMonthlyYen", "rentUntilPurchaseMonthlyYen"] as const)
+  assert.equal(validDefinition({ ...def, monthly: { ...def.monthly, [slot]: undefined } }), false);
+for (const key of ["wish_education", "wish_car", "wish_big", "wish_oldage", "wish_travel"] as const)
+  assert.equal(validDefinition({ ...def, key, monthly: undefined }), true);
+
 const sql = readFileSync("supabase/migrations/0010_stay_current_housing_cost.sql", "utf8");
 const sqlConflicts = [...sql.matchAll(/raise exception '([^']+競合しました)'/g)].map(m => m[1]);
 assert.deepEqual(sqlConflicts.sort(), [...conflicts].sort());
@@ -160,8 +198,24 @@ assert.equal(classify(fail("TypeError")).kind, "uncertain");
 assert.equal(classify(fail("秘密です")).kind, "uncertain");
 for (const [, message] of sql.matchAll(/raise exception '([^']+)'/g)) {
   if (!conflicts.includes(message) && message !== "ログインが必要です")
-    assert.equal(classify(fail(message)).kind, "rejected", message);
+    assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: message + "。" }, message);
 }
+// 0007 では現在も参照される3つの補助関数だけを対象にする。
+const helpers = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
+const reasons7 = ["codes", "text", "put"].flatMap(name => {
+  const start = helpers.indexOf("create function public.door7_" + name + "(");
+  const end = helpers.indexOf("end $$;", start);
+  assert.ok(start >= 0 && end > start);
+  return [...helpers.slice(start, end).matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
+});
+assert.equal(reasons7.length, 5);
+assert.equal(reasons7.filter(m => m.startsWith("選択コード")).length, 2);
+for (const reason of reasons7) {
+  const expected = reason.startsWith("選択コード") ? "選んだ内容のままでは保存できません。選び直してください。" : reason + "。";
+  assert.deepEqual(classify(fail(reason)), { kind: "rejected", reason: expected });
+}
+assert.deepEqual(classify(fail("選択または言葉が必要です")), { kind: "rejected", reason: "選択または言葉が必要です。" });
+assert.equal(classify(fail("選択コードの未知のエラー")).kind, "uncertain");
 const ok = { error: null, data: { field_version: 8, profile_version: null, plan_version: null } };
 for (const data of [null, [], [ok.data], {}, { ...ok.data, field_version: "1" }, { ...ok.data, field_version: 0 },
   { ...ok.data, profile_version: 1.2 }, { ...ok.data, plan_version: 2 ** 53 }]) {
@@ -182,19 +236,48 @@ assert.equal(resolveUncertain(home, { ...current, codes: ["not_buy"] }, change({
 assert.equal(resolveUncertain(home, { ...current, state: "undecided", origin: null, codes: [] },
   change(answer(initial,"undecided"))!), "same");
 
-for (const [phase, editable, cancel, reload, close] of [
-  [{ kind: "clean" }, true,true,false,false], [{ kind: "dirty" }, true,true,false,false],
-  [{ kind: "rejected", reason: "理由" }, true,true,false,false], [{ kind: "before" }, true,true,false,false],
-  [{ kind: "saving" }, false,false,false,false], [{ kind: "loading", reason: "saved" }, false,false,false,false],
-  [{ kind: "success" }, false,false,false,true], [{ kind: "same" }, false,false,false,true],
-  [{ kind: "conflict" }, false,true,true,false], [{ kind: "uncertain" }, false,true,true,false],
-  [{ kind: "unchanged" }, true,true,false,false], [{ kind: "compare" }, false,true,false,false],
-  [{ kind: "loadFailed", reason: "saved" }, false,false,true,false],
-  [{ kind: "loadFailed", reason: "uncertain" }, false,true,true,false],
-  [{ kind: "expired" }, false,true,false,false],
-] as [Phase,boolean,boolean,boolean,boolean][]) {
-  const ui = controls(phase, "試験", true);
-  assert.deepEqual([ui.editable,ui.cancel,!!ui.reload,ui.close], [editable,cancel,reload,close], phase.kind);
+// 全状態・再取得理由・未保存有無で、文言と操作の組み合わせを固定する。
+const retrySave = "もう一度保存する";
+const loadLatest = "最新の内容を読み込む";
+const readAgain = "もう一度読み込む";
+const retryReadHelp = "最新の内容を読み込めませんでした。直した内容は、この画面に残っています。通信を確かめて、もう一度読み込んでください。";
+const loadingHelp = "最新の内容を読み込んでいます…";
+const inactive = { close: false, editable: false, cancel: false, reload: null, retry: null, compare: false };
+const editable = { ...inactive, editable: true, cancel: true };
+const reloadable = { ...inactive, cancel: true, reload: loadLatest };
+const failedRead = { ...inactive, cancel: true, reload: readAgain };
+const phases: [Phase, string, Omit<ReturnType<typeof controls>, "message">][] = [
+  [{ kind: "clean" }, "", editable],
+  [{ kind: "dirty" }, "", editable],
+  [{ kind: "stale" }, "", inactive],
+  [{ kind: "saving" }, "保存しています…", inactive],
+  [{ kind: "success" }, "試験を保存しました", { ...inactive, close: true }],
+  [{ kind: "same" }, "いま保存されている内容は、直した内容と同じです。", { ...inactive, close: true }],
+  [{ kind: "rejected", reason: "理由。" }, "理由。　直した内容は、この画面に残っています。", editable],
+  [{ kind: "before" }, "保存できませんでした。直した内容は、この画面に残っています。", { ...editable, retry: retrySave }],
+  [{ kind: "unchanged" }, "保存されていませんでした。直した内容は、この画面に残っています。", { ...editable, retry: retrySave }],
+  [{ kind: "conflict" }, "この項目は、別の画面で先に保存されていました。直した内容は、この画面に残っています。最新の内容を読み込んで、見比べてください。", reloadable],
+  [{ kind: "uncertain" }, "保存できたか確かめられませんでした。直した内容は、この画面に残っています。最新の内容を読み込んで確かめてください。", reloadable],
+  [{ kind: "compare" }, "いま保存されている内容を読み込みました。あなたが直した内容も残っています。見比べて、どちらにするか選んでください。",
+    { ...inactive, cancel: true, compare: true }],
+  [{ kind: "expired" }, "ログインが切れました。もう一度ログインリンクを開いてください。", { ...inactive, cancel: true }],
+  [{ kind: "loading", reason: "conflict" }, loadingHelp, inactive],
+  [{ kind: "loading", reason: "uncertain" }, loadingHelp, inactive],
+  [{ kind: "loading", reason: "saved" }, loadingHelp, inactive],
+  [{ kind: "loadFailed", reason: "conflict" }, retryReadHelp, failedRead],
+  [{ kind: "loadFailed", reason: "uncertain" }, retryReadHelp, failedRead],
+  [{ kind: "loadFailed", reason: "saved" }, "保存はできました。ただ、最新の表示を読み込めませんでした。読み込めるまで、入力と保存は止めています。",
+    { ...inactive, reload: readAgain }],
+];
+for (const [phase, text, buttons] of phases) {
+  for (const dirty of [false, true]) {
+    const message = phase.kind === "expired" && dirty
+      ? "ログインが切れました。直していた内容は保存されていません。もう一度ログインリンクを開いてください。" : text;
+    assert.deepEqual(controls(phase, "試験", dirty), { ...buttons, message }, phase.kind);
+  }
+  assert.equal(expectedSnapshot(blank, phase, null), blank);
+  assert.equal(expectedSnapshot(blank, phase, snapshot),
+    phase.kind === "compare" || phase.kind === "unchanged" ? snapshot : blank);
 }
 
 // PR #23: 空欄は操作後だけ、保存済みの範囲外の値は最初から表示する。
@@ -228,7 +311,7 @@ for (const [field, definition] of [
   assert.equal(model.error, hints.select);
   assert.equal(model.repairCodes, true);
 }
-assert.deepEqual(classify(fail("選択コードまたは組み合わせが不正です")), { kind: "rejected", reason: hints.select });
+assert.deepEqual(classify(fail("選択コードまたは組み合わせが不正です")), { kind: "rejected", reason: hints.reselect });
 
 const sheetSource = readFileSync("src/components/FieldEditSheet.tsx", "utf8");
 const endChips = sheetSource.indexOf("{!choices && fallbackChips");
@@ -297,7 +380,11 @@ async function sharedVersionTests() {
         fieldStates: [next.fieldStates[0], { ...next.fieldStates[1], version: 4 }],
       } }) });
       const results = await Promise.all([client.save(start, first, change), client.save(start, second, change)]);
-      assert.deepEqual(results.map(r => r.kind), ["success", concurrent ? "conflict" : "success"]);
+      assert.deepEqual(results.map(r => r.kind), ["success", concurrent ? "compare" : "success"]);
+      if (concurrent) {
+        assert.equal(sent.length, 1); // 項目版の変化が既に見えているので RPC 前に見比べる。
+        continue;
+      }
       assert.deepEqual(sent.map(r => [r.p_field_key, r.p_expected_plan_version, r.p_expected_profile_version,
         r.p_expected_field_version]), [[first, 7, 4, null], [second, profile ? 7 : 8, profile ? 5 : 4, 3]]);
       assert.deepEqual(sent[1].p_change, change);
@@ -330,11 +417,187 @@ async function sharedVersionTests() {
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[1].p_change, emptyArgs.p_change);
     assert.equal(requests[1].p_expected_field_version, null);
-    assert.equal(requests[1].p_expected_plan_version, 9);
+    assert.equal(requests[1].p_expected_plan_version, 8); // 年齢のプロフィール版は同じ。計画版も下書き正本のまま。
+  }
+}
+
+
+// 第二レビュー: 共有版だけを進めてよい条件。null は比較時だけ 0 とみなす。
+type Request = Parameters<Services["rpc"]>[1];
+const direct = { state: "confirmed", origin: "direct", value: { yen: 500 } } as const;
+const plan7: Snapshot = { ...blank, plan: { id: "p", version: 7 }, assumptions: { pensionMonthlyYen: 10 } };
+const plan8: Snapshot = { ...plan7, plan: { id: "p", version: 8 }, assumptions: { pensionMonthlyYen: 20 } };
+const updated = (field_key: Field["key"], version = 1): FieldStateRow =>
+  ({ ...row, field_key, version, choice_codes: [], own_words: null });
+const saved = (field_version = 1, plan_version: number | null = null, profile_version: number | null = null) =>
+  ({ error: null, data: { field_version, plan_version, profile_version } });
+
+async function checkSharedWrites() {
+  // A1/A2: 先行項目の種類にかかわらず、後続の計画側だけに入った旧経路の変更を守る。
+  // A3: 先行競合で未送信になった後続を、再取得後に明示的に再試行する。
+  for (const scenario of ["A1", "A2", "A3"] as const) {
+    const first = scenario === "A2" ? "current_income" : "monthly_living";
+    const external: Snapshot = { ...plan8, fieldStates: [updated(first)],
+      plan: { id: "p", version: scenario === "A1" ? 9 : 8 },
+      ...(scenario === "A2" && { profileVersion: 1, profile: { ...EMPTY_PROFILE, current_income_yen: 500 } }) };
+    const sent: Request[] = [];
+    let reads = 0;
+    const client = new FieldClient({ ...base, rpc: async (_, r) => {
+      sent.push(r);
+      if (r.p_field_key === first) {
+        if (scenario === "A3") return fail(conflicts[1]);
+        return scenario === "A1" ? saved(1, 8) : saved(1, null, 1);
+      }
+      return saved(1, 10);
+    }, load: async () => {
+      reads++;
+      return { ok: true, data: sent.length === 1 ? external : { ...external, plan: { id: "p", version: 10 },
+        assumptions: { pensionMonthlyYen: 500 }, fieldStates: [...external.fieldStates, updated("pension_monthly")] } };
+    } });
+    const lead = client.save(plan7, first, direct);
+    const next = () => client.save(plan7, "pension_monthly", direct);
+    const queued = next();
+    assert.equal((await lead).kind, scenario === "A3" ? "conflict" : "success");
+    let result = await queued;
+    if (scenario === "A3") {
+      assert.equal(result.kind, "before");
+      assert.equal((await client.reload()).kind, "compare");
+      result = await next();
+    }
+    assert.equal(result.kind, "compare", scenario);
+    assert.equal(sent.length, 1);
+    assert.equal(reads, 2);
+    assert.equal(client.latest?.assumptions.pensionMonthlyYen, 20);
+    const chosen = expectedSnapshot(plan7, result, client.latest);
+    assert.equal((await client.save(chosen, "pension_monthly", direct)).kind, "success");
+    assert.equal(sent[1].p_expected_plan_version, external.plan!.version);
+    assert.equal(sent[1].p_expected_field_version, null);
+  }
+  // 部分投影では見落とす削除対象の予算。読み直し失敗後も下書きと競合の理由を保持。
+  for (const state of ["unset", "unknown"] as const) {
+    let reads = 0;
+    const newer: Snapshot = { ...snapshot, plan: { id: "p", version: 9 },
+      assumptions: { ...snapshot.assumptions, wantDetails: { house: { budgetYen: 0, note: "一言" } } } };
+    const client = new FieldClient({ ...base, rpc: async () => { throw Error("unexpected send"); },
+      load: async () => ++reads === 1 ? { ok: false, message: "offline" } : { ok: true, data: newer } });
+    client.latest = newer;
+    const phase = await client.save(snapshot, "housing", { state });
+    assert.deepEqual(phase, { kind: "loadFailed", reason: "conflict" });
+    assert.equal(expectedSnapshot(snapshot, phase, client.latest), snapshot);
+    assert.equal((await client.reload()).kind, "compare");
+  }
+
+  // 対象外の変更を挟んだ3件。行なしから作成、2件目と3件目は直前の共有版へ。
+  {
+    const sent: Request[] = [];
+    const client = new FieldClient({ ...base, rpc: async (_, r) => {
+      sent.push(r);
+      return saved(1, sent.length);
+    }, load: async () => ({ ok: true, data: { ...blank, plan: { id: "p", version: sent.length + 1 },
+      assumptions: { scene: "別項目" }, fieldStates: sent.map(r => updated(r.p_field_key)) } }) });
+    const results = await Promise.all((["monthly_living", "pension_monthly", "spouse_income"] as const)
+      .map(key => client.save(blank, key, direct)));
+    assert.deepEqual(results.map(r => r.kind), ["success", "success", "success"]);
+    assert.deepEqual(sent.map(r => [r.p_expected_plan_version, r.p_expected_field_version]),
+      [[null,null], [2,null], [3,null]]);
+  }
+  const newerProfile: Snapshot = { ...plan7, profileVersion: 5, profile: { ...EMPTY_PROFILE, age: 40 } };
+  const changedProfile: Snapshot = { ...newerProfile, profileVersion: 6, profile: { ...EMPTY_PROFILE, age: 41 } };
+  for (const [draft, latest, key] of [
+    [plan8, plan7, "pension_monthly"], [changedProfile, newerProfile, "age"],
+    [plan7, plan8, "region"], [plan8, plan7, "work_style"], [blank, changedProfile, "income_after_60"],
+    [changedProfile, blank, "education_abroad"], [newerProfile, plan8, "current_income"],
+    [plan7, newerProfile, "monthly_living"],
+  ] as const) {
+    const sent: Request[] = [];
+    const client = new FieldClient({ ...base, rpc: async (_, r) => { sent.push(r); return saved(); },
+      load: async () => ({ ok: true, data: { ...draft, fieldStates: [updated(key)] } }) });
+    client.latest = latest;
+    assert.equal((await client.save(draft, key, { state: "unset" })).kind, "success");
+    assert.deepEqual(sent[0], requestFrom(draft, key, { state: "unset" }));
+  }
+  assert.equal(saveBasis(newerProfile, changedProfile, readPlan(newerProfile).fields.age), null);
+  assert.equal(saveBasis(blank, newerProfile, fields.current_assets), newerProfile);
+  assert.equal(saveBasis(blank, newerProfile, fields.monthly_saving), newerProfile);
+  // 共有版が同じなら送信時の項目版照合に任せる。
+  const client = new FieldClient({ ...base, rpc: async (_, r) =>
+    r.p_expected_field_version === null ? fail(conflicts[2]) : saved() });
+  client.latest = { ...plan7, fieldStates: [updated("pension_monthly")] };
+  assert.equal((await client.save(plan7, "pension_monthly", direct)).kind, "conflict");
+}
+
+// 同じ項目版であっても比較する情報を固定する。節目の表示可否だけは対象外。
+for (const delta of [
+  { source: "legacy" }, { state: "auto" }, { origin: "range" }, { confidence: "high" }, { version: 6 },
+  { ownWords: "別" }, { legacyText: "旧" }, { marks: ["needs_confirmation"] },
+  { unreadableCodes: [{ slot: "choice", code: "bad" }] }, { codes: ["replace"] },
+  { timing: null }, { currentHomeMonthlyYen: 0 }, { rentMonthlyYen: 0 },
+  { rentUntilPurchaseMonthlyYen: null }, { budgetYen: null },
+] as const) {
+  assert.equal(saveBasis(snapshot, { ...snapshot, plan: { id: "p", version: 9 } }, { ...home, ...delta }), null);
+}
+const milestone = fields.milestone_1_income;
+assert.equal(saveBasis(blank, plan7, { ...milestone, manual: true }), null);
+assert.equal(saveBasis(blank, plan7, { ...milestone, displayable: true }), plan7);
+
+async function checkAbandoned() {
+  for (const cause of ["conflict", "uncertain"] as const) {
+    for (const key of ["region", "pension_monthly"] as const) {
+      for (const scenario of ["same", "untouched", "changed", "failedRead"] as const) {
+        const abandonedKey = scenario === "same" ? key : "monthly_living";
+        const start: Snapshot = { ...plan7, fieldStates: [{ ...updated(key, 3),
+          choice_codes: key === "region" ? ["regional_city"] : [] }] };
+        const current: Snapshot = { ...plan8, assumptions: { pensionMonthlyYen: 10 },
+          fieldStates: structuredClone(start.fieldStates) };
+        // 通信断でも先行の変更が保存されたケース。別項目だけなら計画版8へ追随できる。
+        if (cause === "uncertain" && abandonedKey !== key)
+          current.fieldStates.push({ ...updated(abandonedKey), state: "unset", origin: null });
+        if (scenario === "changed") {
+          if (key === "region") current.fieldStates[0].choice_codes = ["rural_suburb"];
+          else current.assumptions.pensionMonthlyYen = 0;
+        }
+        const sent: Request[] = [];
+        let reads = 0;
+        const client = new FieldClient({ ...base, rpc: async (_, r) => {
+          sent.push(r);
+          return sent.length === 1 ? fail(cause === "conflict" ? conflicts[2] : "offline") : saved(4);
+        }, load: async () => {
+          if (++reads === 1 && scenario === "failedRead") return { ok: false, message: "offline" };
+          return { ok: true, data: sent.length === 1 ? current : { ...current, fieldStates: [updated(key, 4)] } };
+        } });
+        assert.equal((await client.save(start, abandonedKey, { state: "unset" })).kind, cause);
+        client.abandon(abandonedKey);
+        const retry = () => client.save(start, key, { state: "unset" });
+        if (scenario === "failedRead") {
+          assert.equal((await retry()).kind, "before");
+          assert.equal(sent.length, 1);
+        }
+        const compare = scenario === "same" || scenario === "changed";
+        assert.equal((await retry()).kind, compare ? "compare" : "success");
+        assert.equal(sent.length, compare ? 1 : 2);
+        assert.equal(reads, compare ? 1 : scenario === "failedRead" ? 3 : 2);
+        if (!compare) {
+          assert.equal(sent[1].p_expected_field_version, 3);
+          assert.equal(sent[1].p_expected_plan_version, key === "region" ? 7 : 8);
+        }
+      }
+    }
+    // 項目版がどちらも null の旧値でも、葉の変化を無視しない。
+    let calls = 0;
+    const client = new FieldClient({ ...base, rpc: async () => {
+      calls++;
+      return fail(cause === "conflict" ? conflicts[1] : "offline");
+    }, load: async () => ({ ok: true, data: plan8 }) });
+    await client.save(plan7, "monthly_living", direct);
+    client.abandon("monthly_living");
+    assert.equal((await client.save(plan7, "pension_monthly", direct)).kind, "compare");
+    assert.equal(calls, 1);
   }
 }
 
 async function clientTests() {
+  await checkSharedWrites();
+  await checkAbandoned();
   await sharedVersionTests();
   for (const [message, kind] of [[SESSION_EXPIRED, "expired"], ["offline","before"]]) {
     const result = await sendChange({ ...base, submit: async () => { throw Error(message); } }, args);

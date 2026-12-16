@@ -64,6 +64,11 @@ export function slots(key: EditableKey, codes: readonly string[], words: string)
     ? ["budgetYen", "rentUntilPurchaseMonthlyYen"] : ["budgetYen"];
 }
 
+export function timingVisible(key: EditableKey, codes: readonly string[], words: string) {
+  return slots(key, codes, words).includes("budgetYen") &&
+    (key === "housing" || key === "wish_car" || key === "wish_big" || codes.includes("other"));
+}
+
 export function moneyText(value: number | null, auto = false) {
   if (value === null) return "";
   const fmt = (n: number) => n.toLocaleString("ja-JP");
@@ -114,6 +119,10 @@ export const labels = {
   unknown: "分からない", undecided: "決めていない", pending: "未確認", auto: "仮案", legacy: "以前の入力",
   legacyHelp: "質問の形が変わる前に入れた値です。", counted: "このまま計算に入れています。",
   legacyUndecided: "質問の形が変わる前の答えです。",
+  needsAnswer: "以前の入力は、書いてあったまま残しています。答え直すと、いまの答えとして置かれます。",
+  pendingAnswer: "いま見えているのは以前の入力です。確かめるまで、いまの答えとしては置いていません。",
+  pendingEmpty: "まだ確かめていません。",
+  stayPrevious: "前の金額と時期は残していますが、計算には入れていません。",
   pendingValue: "いま見えているのは以前の入力です。", pendingHelp: "確かめるまで、計算には入れていません。",
   needs: "以前の入力は、書いてあったまま残しています。確かめるまで、計算には入れていません。答え直すと、計算に入ります。",
   living: "この額に家賃などの住まいの費用が入っているかは、まだ確かめていません。この額のまま計算に入れています。",
@@ -165,7 +174,7 @@ export function fieldDisplay(f: Field, def: Definition) {
       const count = def.childCounts?.find(c => c.count === f.childCount);
       if (count) parts.push(count.label);
     }
-    if ("timing" in f && f.timing && active.includes("budgetYen")) parts.push(timings[f.timing]);
+    if ("timing" in f && f.timing && timingVisible(key, codes, f.ownWords ?? "")) parts.push(timings[f.timing]);
   }
   if ("month" in f && f.month) parts.push(f.month);
   if ("text" in f && f.text) parts.push(f.text);
@@ -194,8 +203,13 @@ export function fieldDisplay(f: Field, def: Definition) {
     help.push(labels.after);
   } else if (needs || pair || state === "unconfirmed") {
     badge = labels.pending;
-    if (!zero) help.push(pair ? labels.pair : needs ? labels.needs :
-      (parts.length || previous.length ? labels.pendingValue : "") + labels.pendingHelp);
+    if (!zero) {
+      const hasValue = parts.length > 0 || previous.length > 0;
+      if (pair) help.push(labels.pair);
+      else if (needs) help.push(def.calculated ? labels.needs : labels.needsAnswer);
+      else if (def.calculated) help.push((hasValue ? labels.pendingValue : "") + labels.pendingHelp);
+      else help.push(hasValue ? labels.pendingAnswer : labels.pendingEmpty);
+    }
     if (needs) {
       for (const raw of [f.legacyText, "legacyTimingText" in f && f.legacyTimingText]) {
         if (raw) help.push("以前の入力：「" + raw + "」");
@@ -213,6 +227,10 @@ export function fieldDisplay(f: Field, def: Definition) {
     badge = labels.legacy;
     help.push(marks.includes("living_housing_unconfirmed") ? labels.living :
       labels.legacyHelp + (included ? labels.counted : ""));
+  }
+  if (eligible && f.key === "housing" && codes.includes("stay_current")) {
+    if (f.timing) previous.push(timings[f.timing]);
+    if (previous.length) help.push(labels.stayPrevious);
   }
   if (eligible && previous.length && isNegative(codes)) help.push(labels.negative);
   if (zero) help.push(state === "unset" ? labels.zeroRemoved : state === "unknown" ? labels.zeroUnknown :
