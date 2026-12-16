@@ -1155,7 +1155,7 @@ export default function App() {
               ))}
             </Fold>
             <Fold title="数字の目標と途中の目安" role="edit"
-              supplement="10年後を入れると、1年・3年・5年後は等比で自動で埋まります。手で直したところは、そのまま残ります。欄から離れると自動で保存します。"
+              supplement="現在の額と目標がともに0円を超える項目だけ、1・3・5年後の目安を逆算します。手で直したところは、そのまま残ります。欄から離れると自動で保存します。"
               defaultOpen>
               {numField("10年後の年収目標（円）", assump.targetIncomeYen, NUMBER_SPECS.annualIncomeYen,
                 (v) => saveAssump(backcast({ ...assump, targetIncomeYen: v ?? undefined }, profile)))}
