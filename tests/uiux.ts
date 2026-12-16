@@ -1,3 +1,6 @@
+import { lifePlan } from "../src/lib/calc";
+import { activeMilestones, backcast, backcastValues, editMilestone } from "../src/lib/milestones";
+import { editWishNote, wishNotes } from "../src/lib/wishNotes";
 import assert from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { buildCoachMaterials } from "../src/lib/coachMaterials";
@@ -171,4 +174,59 @@ assert.equal((app + onboarding).includes("35歳と仮置き"), false);
 assert.ok(app.includes("年齢を入れると、必要な年収が出ます。"));
 assert.ok(onboarding.includes("年齢を入れると、必要な年収が出ます。"));
 
+// 旧形式は完全一致だけを読み替え、読み取りだけでは変更しない。
+for (const note of ["留学させたい", "本人が望めば応援", "考えていない", "決めていない"]) {
+  const old = Object.freeze({ note });
+  assert.deepEqual(wishNotes("education", old), { studyAbroadChoice: note, note: "" });
+  assert.equal(wishNotes("car", old).note, note);
+  assert.equal(wishNotes("education", { note: note + " " }).note, note + " ");
+  assert.equal(editWishNote("education", old, "").note, note);
+  assert.equal(editWishNote("education", old, "自由文").studyAbroadChoice, note);
+  assert.equal(wishNotes("education", editWishNote("education", {}, note)).note, note);
+}
+
+{
+  const empty = { ...profile, age: null, current_job_title: null, current_income_yen: null };
+  const draft = { profile: empty, age: null, jobText: "", monthlyLivingYen: undefined, wishes: {} };
+  for (const jobSkipped of [false, true]) {
+    const result = confirmOnboardingDraft({ ...draft, jobSkipped });
+    assert.deepEqual(result.patch.wants, []);
+    assert.equal(result.profile.age, null);
+    assert.equal(lifePlan({ age: result.profile.age, monthlyLivingYen: 200000 }).requiredIncomeYen, null);
+    assert.deepEqual(activeMilestones(backcast(result.patch, empty), empty), {});
+  }
+  const education = editWishNote("education", { studyAbroadChoice: "本人が望めば応援" }, "自由文");
+  const { patch } = confirmOnboardingDraft({ ...draft, jobSkipped: true, wishes: { education } });
+  const saved = JSON.parse(JSON.stringify(patch)).wantDetails.education;
+  assert.deepEqual(wishNotes("education", saved), education);
+  assert.equal(wishNotes("education", { note: "自由文" }).note, "自由文");
+  assert.equal(wishNotes("education", { ...saved, note: "決めていない" }).note, "決めていない");
+}
+
+{
+  const targets = { targetIncomeYen: 10000000, targetAssetsYen: 20000000 };
+  for (const current of [undefined, null, 0, -1]) {
+    assert.equal(backcastValues(targets.targetIncomeYen, current), null);
+    assert.deepEqual(backcast(targets, { ...profile, current_income_yen: current ?? null }).milestones, {});
+  }
+  const both = { ...profile, current_assets_yen: 1000000 };
+  const filled = backcast(targets, both);
+  for (const y of [1, 3, 5]) {
+    assert.equal(filled.milestones?.[y].incomeYen, Math.round(5000000 * 2 ** (y / 10)));
+    assert.equal(filled.milestones?.[y].assetsYen, Math.round(1000000 * 20 ** (y / 10)));
+  }
+  assert.deepEqual(activeMilestones(filled, { ...profile, current_income_yen: null }), {});
+  const manual = editMilestone(filled, 3, "assets", 1234567);
+  const removed = backcast({ ...manual, targetIncomeYen: undefined, targetAssetsYen: undefined }, both);
+  assert.deepEqual(removed.milestones, manual.milestones);
+  assert.deepEqual(activeMilestones(removed, both), { 3: { assetsYen: 1234567, incomeYen: undefined } });
+  assert.equal(backcast(manual, both).milestones?.[3].assetsYen, 1234567);
+  const cleared = editMilestone(editMilestone(manual, 3, "income", 1), 3, "assets", null);
+  assert.equal(cleared.milestonesManual?.[3].assets, undefined);
+  assert.equal(cleared.milestonesManual?.[3].income, true);
+  assert.equal(backcast(cleared, both).milestones?.[3].assetsYen, filled.milestones?.[3].assetsYen);
+}
+
+assert.ok(onboarding.includes("useEffect(() => window.scrollTo(0, 0), [step])"));
+assert.ok(app.includes("useEffect(() => window.scrollTo(0, 0), [tab])"));
 console.log("uiux tests passed");
