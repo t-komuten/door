@@ -189,3 +189,84 @@ begin
   assert (select state='unconfirmed' from field_states where field_key='region');
 end $$;
 rollback;
+
+-- 旧画面の空欄は退避しない。隣接する旧キー・未知キーはそのまま残す。
+begin;
+set plpgsql.check_asserts=on;
+insert into auth.users values (:'a');
+insert into plans(user_id,assumptions) values (:'a',
+  '{"scene":"","story":{"origin":"","now":" \t　 \n","next":" 以前の本文 ","future":null},"wants":["旧選択"],"extra":{"x":1}}');
+set local role authenticated;
+set local request.jwt.claim.sub=:'a';
+do $$
+declare
+  expected jsonb;
+  proposal jsonb := '{"state":"confirmed","value":{"text":"新本文"}}';
+  k text;
+  c uuid;
+  r jsonb;
+  pv bigint;
+  bad text;
+begin
+  select assumptions,version into strict expected,pv from plans;
+  c := (create_field_candidate('scene','chat',null,null,proposal)->>'candidate_id')::uuid;
+  perform decide_field_candidate(c,'not_chosen',1,null,null);
+  assert (select state='unset' from field_states where field_key='scene');
+  assert (select assumptions=expected and version=pv from plans);
+
+  foreach k in array array['scene','story_origin','story_now'] loop
+    r := create_field_candidate(k,'chat',null,null,proposal);
+    perform decide_field_candidate((r->>'candidate_id')::uuid,'accept',(r->>'field_version')::bigint,null,pv);
+    pv := pv+1;
+    expected := jsonb_set(expected,case when k='scene' then array['scene'] else array['story',substr(k,7)] end,
+      '"新本文"');
+    assert (select assumptions=expected and version=pv from plans);
+    assert not exists (select from field_candidates where field_key=k and (origin='legacy' or saved_snapshot));
+  end loop;
+
+  c := (create_field_candidate('story_next','draft',null,null,proposal)->>'candidate_id')::uuid;
+  perform decide_field_candidate(c,'accept',1,null,pv);
+  select id into strict c from field_candidates where field_key='story_next' and origin='legacy'
+    and candidate#>>'{value,text}'=' 以前の本文 ' and status='not_chosen';
+  r := decide_field_candidate(c,'accept',2,null,pv+1);
+  assert r->'field_version'='null'::jsonb and not exists(select from field_states where field_key='story_next');
+  assert (select assumptions=expected from plans);
+  select id into strict c from field_candidates where field_key='story_next' and status='not_chosen';
+  perform decide_field_candidate(c,'accept',null,null,pv+2);
+  assert (select assumptions=jsonb_set(expected,'{story,next}','"新本文"') from plans);
+
+  foreach bad in array array['　 ',repeat('文',501),'a@example.com'] loop
+    begin
+      perform create_field_candidate('scene','chat',null,null,jsonb_set(proposal,'{value,text}',to_jsonb(bad)));
+      assert false;
+    exception when raise_exception then assert sqlerrm like '%文章%'; end;
+  end loop;
+end $$;
+
+reset role;
+update plans set assumptions=jsonb_set(assumptions,'{story,tenYears}','"a@example.com"')
+  where user_id=:'a';
+set local role authenticated;
+do $$
+declare c uuid; pv bigint;
+begin
+  select version into strict pv from plans;
+  c := (create_field_candidate('story_ten_years','chat',null,null,
+    '{"state":"confirmed","value":{"text":"新本文"}}')->>'candidate_id')::uuid;
+  begin
+    perform decide_field_candidate(c,'accept',1,null,pv);
+    assert false;
+  exception when raise_exception then assert sqlerrm like '%連絡先%'; end;
+  assert not exists(select from field_candidates where field_key='story_ten_years' and saved_snapshot);
+end $$;
+reset role;
+update plans set assumptions=jsonb_set(assumptions,'{story,tenYears}',to_jsonb(repeat('文',501)))
+  where user_id=:'a';
+set local role authenticated;
+do $$
+begin
+  perform decide_field_candidate((select id from field_candidates where field_key='story_ten_years' and status='pending'),
+    'accept',1,null,(select version from plans));
+  assert false;
+exception when raise_exception then assert sqlerrm like '%長さ%'; end $$;
+rollback;

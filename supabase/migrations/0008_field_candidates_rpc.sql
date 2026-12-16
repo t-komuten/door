@@ -265,6 +265,11 @@ begin
         when 'target_income' then 'targetIncomeYen' end;
       v := jsonb_build_object('yen',a->name);
   end case;
+  -- 旧画面の未記入欄は退避・後始末とも値なし。新規本文の検証は変えない。
+  if (k='scene' or starts_with(k,'story_')) and jsonb_typeof(v->'text')='string'
+     and v->>'text' !~ '[^[:space:]　 ]' then
+    return null;
+  end if;
   return nullif(jsonb_strip_nulls(v),'{}');
 end $$;
 
