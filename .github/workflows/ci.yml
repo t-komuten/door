@@ -22,6 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: node tests/aiEdge.mjs
       - run: npm run typecheck
       - run: npm run typecheck:functions
       - run: npm run build

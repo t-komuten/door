@@ -19,7 +19,7 @@ const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY") ?? "";
 // gemini-2.5-flash は2026-12-01終了で本番は404だったため、公式推奨置換を明示する。
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-// 月上限は DB の reserve_ai_usage が正本（coach 月30件、UTC暦月）。
+// 日本時間の月上限はDBが判定。入口相談と自由チャットは同じ coach 枠。
 
 async function requireUser(req: Request): Promise<{ id: string; email: string } | Response> {
   if (!SUPABASE_URL || !ANON_KEY || !SERVICE_KEY) {
@@ -76,27 +76,32 @@ async function checkAllowlist(email: string): Promise<boolean | null> {
   return r.ok && typeof r.data === "boolean" ? r.data : null;
 }
 
-type AiReservation =
-  | { kind: "reserved"; id: string }
-  | { kind: "limit" }
-  | { kind: "unavailable" };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// 上限確認と予約（extract は同意記録も）は reserve_ai_usage の1トランザクション。
-// 予約した時点で数え、予約後の失敗も数える。検証で止まったものはここへ来ない。
 async function reserveAiUsage(
-  userId: string, kind: string, documentKind: string | null = null,
-): Promise<AiReservation> {
-  const r = await rpc("reserve_ai_usage", {
-    p_user_id: userId, p_kind: kind, p_document_kind: documentKind,
+  userId: string, key: string, kind: string, documentKind: string | null = null,
+): Promise<{ id: string } | Response> {
+  const r = await rpc("reserve_ai_usage_v2", {
+    p_user_id: userId, p_key: key, p_kind: kind, p_document_kind: documentKind,
   });
-  if (!r.ok) return { kind: "unavailable" };
-  if (r.data === null) return { kind: "limit" };
-  return typeof r.data === "string" && r.data !== ""
-    ? { kind: "reserved", id: r.data } : { kind: "unavailable" };
+  const data = r.ok ? r.data as { result?: unknown; id?: unknown } | null : null;
+  switch (data?.result) {
+    case "reserved":
+      if (typeof data.id === "string" && uuid.test(data.id)) return { id: data.id };
+      break;
+    case "limit": return json({ error: "今月の壁打ち上限に達しました。" }, 429);
+    case "busy": return json({ error: "別のAI処理が実行中です。完了までお待ちください。" }, 409);
+    case "rate": return json({ error: "短時間に試した回数が多すぎます。時間をおいてください。" }, 429);
+    case "existing_reserved": return json({ error: "この送信は処理中です。" }, 409);
+    case "existing_completed": return json({ error: "この送信は処理済みです。結果は再表示できません。" }, 409);
+    case "existing_failed": return json({ error: "この送信は失敗しました。新しく送信してください。" }, 409);
+    case "existing_expired": return json({ error: "この送信の期限が切れました。新しく送信してください。" }, 409);
+  }
+  return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);
 }
 
 const tokenCount = (v: unknown): number =>
-  typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  typeof v === "number" && Number.isFinite(v) && v <= 2147483647 && v > 0 ? Math.floor(v) : 0;
 
 async function finalizeAiUsage(
   id: string, status: "completed" | "failed", tokensIn = 0, tokensOut = 0,
@@ -171,17 +176,14 @@ async function callGemini(prompt: string) {
     return null;
   }
   if (!r.ok) {
-    let detail = "";
-    try {
-      const e = (await r.json())?.error;
-      detail = [e?.status, e?.message].filter(Boolean).join(": ").slice(0, 300);
-    } catch { /* ignore */ }
-    console.error("gemini coach failed", r.status, detail);
+    console.error("gemini coach failed", r.status);
     return null;
   }
   let out: Record<string, any>;
   try { out = await r.json(); } catch { return null; }
-  const text = out?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
+  const parts = out?.candidates?.[0]?.content?.parts;
+  const text = Array.isArray(parts) && parts.every(p => typeof p?.text === "string")
+    ? parts.map(p => p.text).join("") : "";
   try {
     const parsed = JSON.parse(text) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
@@ -239,11 +241,11 @@ Deno.serve(async (req) => {
   }
   const allowed = Object.values(numbers);
   // 入力と同意を検証してから予約する。金額検査の再生成も1回の壁打ちとして同じ予約に含める。
-  const reservation = await reserveAiUsage(user.id, "coach");
-  if (reservation.kind === "limit")
-    return json({ error: "今月の壁打ち上限に達しました。" }, 429);
-  if (reservation.kind === "unavailable")
-    return json({ error: "利用回数の記録を確認できませんでした。少し待って、もう一度試してください。" }, 503);
+  const key = body.idempotencyKey;
+  if (typeof key !== "string" || !uuid.test(key))
+    return json({ error: "送信キーの形式が正しくありません。" }, 400);
+  const reservation = await reserveAiUsage(user.id, key, "coach");
+  if (reservation instanceof Response) return reservation;
   let tokensIn = 0;
   let tokensOut = 0;
 
@@ -278,7 +280,7 @@ Deno.serve(async (req) => {
     }
     // 入力に無い金額 → 金額なしで再生成（2回目もダメなら下の定型へ）
   }
-  if (!(await finalizeAiUsage(reservation.id, "completed", tokensIn, tokensOut))) {
+  if (!(await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut))) {
     return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);
   }
   return json({ result: {

@@ -5,6 +5,7 @@ import type { CoachResult, DocKind, ExtractDraft } from "./types";
 async function invoke<T>(submit: Submit, fn: string, body: Record<string, unknown>): Promise<T> {
   if (!supabase) throw new Error("接続設定が入っていません。");
   const client = supabase;
+  body = { ...body, idempotencyKey: crypto.randomUUID() };
   return submit(() => aiResponse<T>(() => client.functions.invoke(fn, { body })));
 }
 
