@@ -27,3 +27,6 @@ if result=$("${db[@]}" -f "$save" 2>&1); then
   exit 1
 fi
 grep -F '0007: 保存関数が既に存在します' <<<"$result"
+
+"${db[@]}" -f supabase/migrations/0008_field_candidates_rpc.sql \
+  -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql
