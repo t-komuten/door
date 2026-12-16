@@ -1,0 +1,43 @@
+import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import {
+  FIELD_KEYS, FIELD_STATES, FIELD_ORIGINS, CONFIDENCES, CANDIDATE_STATUSES,
+  originCategory, weakestOrigin, type OriginCategory,
+} from "../src/lib/fieldStates";
+
+const sql = readFileSync("supabase/migrations/0006_field_states_candidates.sql", "utf8");
+function checkList(column: string, expected: readonly string[], count: number) {
+  const pattern = new RegExp("check \\(" + column + " in \\(([^)]+)\\)\\)", "g");
+  const matches = [...sql.matchAll(pattern)];
+  assert.equal(matches.length, count, column);
+  for (const match of matches) {
+    assert.deepEqual(match[1].split(",").map(s => s.trim()), expected.map(s => "'" + s + "'"));
+  }
+}
+checkList("field_key", FIELD_KEYS, 2);
+checkList("state", FIELD_STATES, 1);
+checkList("origin", FIELD_ORIGINS, 2);
+checkList("confidence", CONFIDENCES, 2);
+checkList("status", CANDIDATE_STATUSES, 1);
+assert.equal(FIELD_KEYS.length, 38);
+assert.ok(!FIELD_ORIGINS.some(origin => String(origin) === "legacy"));
+
+for (const origin of FIELD_ORIGINS) {
+  const expected = origin === "document_actual" ? "実績"
+    : ["range", "direct", "chat"].includes(origin) ? "回答" : "推定";
+  assert.equal(originCategory({ state: "confirmed", origin }), expected);
+  assert.equal(originCategory({ state: "unknown", origin }), "未確認");
+  assert.equal(originCategory({ state: "unconfirmed", origin }), "未確認");
+}
+assert.equal(originCategory({ state: "unset", origin: null }), "未確認");
+assert.equal(originCategory("legacy"), "以前の入力");
+assert.equal(weakestOrigin([]), "未確認");
+
+// 以前の入力は推定より弱く、未確認より強い。入力順に依存しない。
+const order: OriginCategory[] = ["実績", "回答", "推定", "以前の入力", "未確認"];
+for (const [i, weaker] of order.entries()) {
+  for (const stronger of order.slice(0, i + 1)) {
+    assert.equal(weakestOrigin([stronger, weaker]), weaker);
+    assert.equal(weakestOrigin([weaker, stronger]), weaker);
+  }
+}

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Fresh disposable PostgreSQL cluster only. Use a local socket or CI loopback.
+set -euo pipefail
+[[ ${PGHOST:?} == /* || $PGHOST == 127.0.0.1 ]]
+cd "$(dirname "$0")/../.."
+createdb door_schema_test
+db=(psql -X -v ON_ERROR_STOP=1 -d door_schema_test)
+"${db[@]}" -f tests/postgres/setup.sql
+for file in supabase/migrations/000[1-5]_*.sql; do
+  "${db[@]}" -f "$file"
+done
+migration=supabase/migrations/0006_field_states_candidates.sql
+"${db[@]}" -f tests/postgres/fixtures.sql -f "$migration" -f tests/postgres/checks.sql
+
+# A second application must stop at preflight, not at an unrelated SQL error.
+if result=$("${db[@]}" -f "$migration" 2>&1); then
+  echo "Unexpected success applying 0006 twice" >&2
+  exit 1
+fi
+grep -F '0006: field tables or profiles.version already present' <<<"$result"
+echo "0006 preflight stopped as expected"
