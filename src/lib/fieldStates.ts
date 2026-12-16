@@ -90,7 +90,11 @@ export type FieldValue<K extends FieldKey> =
   K extends "family" ? { child_count: 1 | 2 | 3 | null } :
   K extends "income_growth" ? { yen_per_year: number } :
   K extends "annual_return_rate" ? { rate: number } :
-  K extends "housing" ? WishValue & { monthly_rent_yen: number | null; rent_until_purchase_yen: number | null } :
+  K extends "housing" ? WishValue & {
+    monthly_rent_yen: number | null;
+    rent_until_purchase_yen: number | null;
+    current_home_monthly_yen: number | null;
+  } :
   K extends `wish_${string}` ? WishValue :
   K extends "route" ? {
     uplift_yen: number | null;
