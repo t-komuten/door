@@ -457,4 +457,48 @@ assert.equal(input(auto).livingMonthlyYen, 2);
 const categories = [auto, living].map(p => originCategory(displaySource(p.fields.monthly_living)!));
 assert.deepEqual(categories, ["推定", "以前の入力"]);
 assert.equal(weakestOrigin(categories), "以前の入力");
+
+// 破損した状態行でも、表示用の保存値と計算に使える値を区別する。
+const badChoice = [{ slot: "choice", code: "bad" }];
+for (const state of ["confirmed", "auto"] as const) {
+  const p = read({ monthlyLivingYen: 200000, pensionMonthlyYen: 50000, spouseIncomeYen: 3000000 },
+    [row("monthly_living", ["bad"], state), row("pension_monthly", ["bad"], state),
+      row("spouse_income", ["bad"], state)]);
+  assert.equal(p.fields.monthly_living.value, 200000);
+  assert.deepEqual(p.fields.monthly_living.marks, needs);
+  assert.deepEqual(p.fields.monthly_living.unreadableCodes, badChoice);
+  assert.equal(input(p).livingMonthlyYen, null);
+  assert.equal(input(p).pensionMonthlyYen, 0);
+  assert.equal(input(p).spouseIncomeYen, 0);
+  for (const f of [p.fields.pension_monthly, p.fields.spouse_income]) {
+    assert.deepEqual(f.marks, [...needs, "zero_for_calculation"]);
+    assert.deepEqual(f.unreadableCodes, badChoice);
+  }
+  assert.deepEqual(money(p), baseline);
+}
+assert.equal(input(read({}, [row("age", ["bad"])])).age, null);
+for (const k of ["current_income", "target_income"] as const) {
+  const p = read({ milestones, targetIncomeYen: 123 }, [row(k, ["bad"])], { current_income_yen: 456 });
+  assert.equal(p.fields.milestone_1_income.displayable, false);
+}
+
+for (const state of ["unconfirmed", "undecided", "unset", "unknown"] as const) {
+  const removed = state === "unset" || state === "unknown";
+  const pending = state === "unconfirmed";
+  const p = read({ ...house, scene: "saved" }, [
+    row("housing", ["rent", "bad"], state), row("region", ["rural_suburb", "bad"], state),
+    row("scene", ["bad", 123 as unknown as string], state), row("age", ["bad"], state),
+  ], { age: 35, region: "東京都心" });
+  const h = p.fields.housing;
+  assert.deepEqual(h.codes, pending ? ["buy"] : []);
+  assert.equal(h.legacyText, pending ? "買う" : null);
+  assert.equal(h.budgetYen, removed ? null : detail.budgetYen);
+  assert.deepEqual(p.fields.region.codes, pending ? ["tokyo_center"] : []);
+  assert.equal(p.fields.scene.text, pending ? "saved" : null);
+  assert.equal(p.fields.age.value, pending ? 35 : null);
+  for (const f of [h, p.fields.region, p.fields.scene, p.fields.age]) {
+    assert.deepEqual(f.unreadableCodes, removed ? [] : badChoice);
+    assert.deepEqual(f.marks, removed ? [] : needs);
+  }
+}
 console.log("readAdapter tests passed (88 labels, 38 fields)");

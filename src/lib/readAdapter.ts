@@ -156,7 +156,7 @@ function calculable(state: ReadField["state"]) {
 }
 
 function amount(field: ReadField & { value: number | null }) {
-  return calculable(field.state) ? field.value : null;
+  return calculable(field.state) && !field.marks.includes("needs_confirmation") ? field.value : null;
 }
 
 function body(raw: unknown) {
@@ -171,6 +171,8 @@ function lookup<K extends Rule>(table: Labels<K>, label: string) {
 function reader<K extends FieldKey>(key: K, row?: FieldStateRow, wish = false) {
   const legacy = !row || row.state === "unconfirmed";
   const read = legacy || calculable(row.state) || (wish && row.state === "undecided");
+  // 状態行のコードを検査するかと、そのコードを回答として採用するかは別。
+  const inspectChoices = row && row.state !== "unset" && row.state !== "unknown";
   const marks = new Set<AdapterMark>();
   const unreadableCodes: UnreadableCode[] = [];
   let legacyText: string | null = null;
@@ -189,7 +191,7 @@ function reader<K extends FieldKey>(key: K, row?: FieldStateRow, wish = false) {
     return typeof raw !== "string" ? invalid() : exact ? raw : body(raw);
   }
   function code<R extends Rule>(rule: R, raw: unknown, slot: UnreadableCode["slot"]): FieldCode<R> | null {
-    if (!read) return null;
+    if (slot !== "choice" && !read) return null;
     if (typeof raw !== "string") return invalid();
     const allowed: readonly string[] = FIELD_CODE_RULES[rule].codes;
     if (allowed.includes(raw)) return raw as FieldCode<R>;
@@ -197,7 +199,7 @@ function reader<K extends FieldKey>(key: K, row?: FieldStateRow, wish = false) {
     return invalid();
   }
   function list<R extends Rule>(rule: R, raw: unknown, slot: UnreadableCode["slot"]): readonly FieldCode<R>[] {
-    if (!read || raw === undefined) return [];
+    if ((slot !== "choice" && !read) || raw === undefined) return [];
     if (!Array.isArray(raw)) {
       invalid();
       return [];
@@ -208,7 +210,8 @@ function reader<K extends FieldKey>(key: K, row?: FieldStateRow, wish = false) {
     });
   }
   function choices<R extends Rule>(rule: R, raw?: unknown, table?: Labels<R>): readonly FieldCode<R>[] {
-    if (!legacy) return row.state === "undecided" ? [] : list(rule, row.choice_codes, "choice");
+    const allowed = inspectChoices ? list(rule, row.choice_codes, "choice") : [];
+    if (!legacy) return row.state === "undecided" ? [] : allowed;
     legacyText = text(raw, true);
     if (!legacyText || !table) return [];
     const found = lookup(table, legacyText);
@@ -217,7 +220,7 @@ function reader<K extends FieldKey>(key: K, row?: FieldStateRow, wish = false) {
     return found ?? [];
   }
   // 選択欄を持たない項目では、混入したコードはすべて許可外。
-  if (row && calculable(row.state) && !Object.hasOwn(FIELD_CODE_RULES, key)) {
+  if (inspectChoices && !Object.hasOwn(FIELD_CODE_RULES, key)) {
     for (const code of row.choice_codes) {
       if (typeof code === "string") unreadableCodes.push({ slot: "choice", code });
       invalid();
@@ -294,7 +297,7 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
     const value = r.number(raw);
     if (key === "monthly_living" && r.legacy && value !== null) r.mark("living_housing_unconfirmed");
     if ((key === "pension_monthly" || key === "spouse_income") &&
-        (value === null || !calculable(r.common(true).state))) r.mark("zero_for_calculation");
+        amount({ ...r.common(value !== null), value }) === null) r.mark("zero_for_calculation");
     return { ...r.common(value !== null), value };
   }
   function prose<K extends FieldKey>(key: K, raw: unknown) {
