@@ -64,7 +64,10 @@ function locked(sheet) {
   check(!$(".tabs"),"tabs must be unreachable");
   if(sheet) {
     check($("dialog[open]") && $(".mp-flow[inert]") && button("キャンセル").disabled,"dialog locked");
-    $("dialog").dispatchEvent(new Event("cancel",{cancelable:true}));
+    const dialog = $("dialog");
+    const cancel = new Event("cancel",{bubbles:true,cancelable:true});
+    dialog.dispatchEvent(cancel);
+    check(cancel.defaultPrevented && dialog.open && dialog.isConnected,"Esc blocked while locked");
   } else {
     check(button("まとめへ").disabled,"entrance locked");
     button("まとめへ").click();
@@ -127,6 +130,32 @@ async function milestones(App,profile,tab) {
   check($("dialog input").value==="877万円","other field intact");
   await click("キャンセル");
 }
+async function breakdownLock(App,tab) {
+  await start(App,{age:40,current_income_yen:5000000},[],{monthlyLivingYen:200000});
+  check(button("まとめ",'.tabs [aria-pressed="true"]') && button("チャットのつづき") &&
+    !$(".entrance"),"legacy values without field states open summary");
+  await tab("お金の内訳");
+  await click("資産目標を決める");
+  check($("dialog").innerText.includes("直すと、まとめの表示も変わります。"),"asset goal note");
+  type($("dialog input"),"300万円");
+  await tick();
+  await click("変更を保存");
+  await wait(()=>sent.length,"pending asset goal");
+  locked(true);
+  check(button("‹ まとめ")?.closest(".mp-flow[inert]"),"breakdown return locked");
+  const pending = $("dialog"), before = text(), request = sent[0];
+  check(sent.length===1 && request.p_field_key==="target_assets","asset goal sent once");
+  authChange("SIGNED_IN",{user:{id:owner.user_id}});
+  await tick();
+  locked(true);
+  check($("dialog")===pending && text()===before && sent.length===1 && sent[0]===request,
+    "same user keeps pending save");
+  data.plans={...data.plans,version:2,assumptions:{...data.plans.assumptions,targetAssetsYen:3000000}};
+  data.field_states=[row("target_assets")];
+  reply(ok({field_version:1,plan_version:2,profile_version:null}));
+  await wait(()=>!$("dialog"),"original asset goal save completed");
+  check(sent.length===1 && button("‹ まとめ") && text().includes("300万円"),"saved on breakdown");
+}
 async function exercise(App) {
   await start(App,null,[],{onboarded:true});
   check(!$(".tabs") && text().includes("今の年齢は？"),"empty");
@@ -144,7 +173,8 @@ async function exercise(App) {
   }
   shellHeader.style.height=scroller.style.height=scroller.style.flex="";
   await click("まとめへ");
-  check(document.querySelectorAll(".tabs button").length===5 && button("チャットを見直す"),"empty summary");
+  check(document.querySelectorAll(".tabs button").length===5 && button("最初から、チャットで答えてみる") &&
+    !button("チャットを見直す"),"empty summary");
   const tab = label=>click(label,".tabs button");
   for(const name of ["これから","いまの私","やること","お金の内訳","まとめ"]) {
     await tab(name);
@@ -153,6 +183,7 @@ async function exercise(App) {
     check(document.documentElement.scrollWidth<=innerWidth,"overflow "+name);
     check(!document.querySelector('img:not([src="./logo-points-road.png"])'),"logo");
   }
+  await breakdownLock(App,tab);
   await start(App,{age:40},[row("age")]);
   check(button("チャットのつづき") && button("チャットを見直す"),"partial");
   await click("チャットのつづき");

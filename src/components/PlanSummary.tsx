@@ -233,7 +233,7 @@ export function PlanSummary(props: MoneyProps) {
     return <>
       {props.onEntrance && <button className="mp-card" onClick={() => props.onEntrance!(view.snapshot)}>
         {title}<small>{detail}</small></button>}
-      {props.onReview && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
+      {props.onReview && banner.answered > 0 && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
         {copy.review[0]}</button>}
       {props.onQuestion && banner.one && <button onClick={() => props.onQuestion!(banner.one!, view.snapshot)}>{copy.one[0]}</button>}
       <Hero view={view} />

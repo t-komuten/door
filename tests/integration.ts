@@ -32,7 +32,9 @@ assert.ok(sheet.includes("if (!ui.cancel || ui.reload || busy.current) return;")
 const entrance = readFileSync("src/components/EntranceQuestions.tsx", "utf8");
 assert.ok(entrance.includes("!controlsForStep.reload && !controlsForStep.compare && !sheet"));
 assert.equal(/<nav|setTab/.test(entrance), false);
-assert.equal(/\.rpc\(|\.from\(/.test(entrance + pages + sheet), false);
+const tabs = readFileSync("src/components/PlanTabs.tsx", "utf8");
+const breakdown = readFileSync("src/components/MoneyBreakdown.tsx", "utf8");
+assert.equal(/\.rpc\(|\.from\(/.test(entrance + pages + sheet + tabs + breakdown), false);
 for (const k of ["scene", "story_origin", "story_now", "story_next", "story_ten_years"] as const)
   assert.equal(futureDefinitions[k].key, k);
 

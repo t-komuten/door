@@ -19,6 +19,7 @@ const full: Snapshot = { ...empty, fieldStates: order.map(k => row(k)) };
 assert.deepEqual(sequence(fields, "resume"), order);
 assert.deepEqual(sequence(readPlan(full).fields, "review"), order);
 assert.equal(begin(empty, "resume", -1).key, "age");
+assert.equal(begin({ ...empty, fieldStates: [row("age"), row("family", ["alone"])] }, "resume").key, "region");
 assert.equal(progress(begin(empty, "review", 500)), 13);
 assert.equal(progress(begin(empty, "review", NaN)), 1);
 let allSkipped = begin(empty, "resume");

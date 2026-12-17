@@ -1,5 +1,5 @@
 // 依存を解決した後のAppに旧経路が混入していないことを検査する。
-// ブラウザ操作も検証する場合は python tests/planFlow.py から同じビルドを使う。
+// CIのブラウザ操作検証では python tests/planFlow.py から同じビルドを使う。
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 
@@ -18,5 +18,6 @@ assert.ok(inputs.includes("src/components/FieldEditSheet.tsx") && inputs.include
 assert.deepEqual(inputs.filter(path => /Onboarding|onboardingDraft|DocImport|ExportDocs|milestones\.ts|supabase-js/.test(path)), []);
 assert.equal(js.match(/save_own_plan|import_ai_draft|points-(round|road)-v1|summary-stairs|月の生活費は？|この10年後で決める|VITE_SUPABASE/)?.[0], undefined);
 assert.match(js, /apply_field_change/);
+assert.doesNotMatch(js, /\.upsert\(|\.insert\(/);
 if (process.argv.includes("--bundle")) process.stdout.write(js);
 else console.log("planFlow bundle tests passed");

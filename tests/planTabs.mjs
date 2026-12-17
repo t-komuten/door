@@ -34,6 +34,11 @@ try {
     for (const other of order) assert.equal(html.includes(questions[other].title),key===other,key);
     assert.doesNotMatch(html,/progress-count|<nav|大事にしたいこと/);
   }
+  for (const [key,definition] of Object.entries(model(empty).defs)) {
+    const sheet = render(FieldEditSheet,empty,{definition,snapshot:empty});
+    assert.equal(sheet.includes("直すと、まとめの表示も変わります。"),
+      key==="target_assets" || (definition.kind==="number" && definition.calculated),key);
+  }
   assert.equal(Object.keys(futureDefinitions).length,12);
   for (const [key,def] of Object.entries(futureDefinitions)) {
     assert.ok(validDefinition(def) && def.key===key && def.calculated===false);

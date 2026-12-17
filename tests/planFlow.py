@@ -1,7 +1,5 @@
 """Run from the repository root with Python Playwright and Chromium installed."""
-import os
 from pathlib import Path
-from shutil import which
 from subprocess import check_output
 
 from playwright.sync_api import sync_playwright
@@ -9,7 +7,9 @@ from playwright.sync_api import sync_playwright
 bundle = check_output(["node", "tests/planFlow.mjs", "--bundle"], text=True)
 css = Path("src/styles.css").read_text()
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN") or which("chromium"))
+    chromium = playwright.chromium.executable_path
+    browser = playwright.chromium.launch(executable_path=chromium)
+    print(f"Playwright Chromium {browser.version} ({chromium})")
     for width in (340, 380, 390, 768):
         page = browser.new_page(viewport={"width": width, "height": 830})
         errors = []
