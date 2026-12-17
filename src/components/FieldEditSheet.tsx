@@ -135,7 +135,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
     setPhase({ kind: inspectDraft(f, def, next, initial).dirty ? "dirty" : "clean" });
   }
   function close(via: "cancel" | "background" | "related") {
-    if (!ui.cancel || busy.current) return;
+    if (!ui.cancel || ui.reload || busy.current) return;
     if (closeAction(model.dirty, warned, via) === "warn") return setWarned(true);
     client.abandon(def.key);
     onClose();
@@ -176,7 +176,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
         }}>
           {!removing && <>
             {def.kind === "wish" && <p>金額がなくても、希望はそのまま残ります。</p>}
-            {def.kind === "number" && <p>直すと、まとめの表示も変わります。</p>}
+            {def.kind === "number" && def.calculated && <p>直すと、まとめの表示も変わります。</p>}
             {choices && !choices.single && <p>あてはまるものをいくつでも</p>}
             <div className="fe-chips">
               {optionsFor(def).map(o => o.code === "undecided" ?
@@ -262,7 +262,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
           <button onClick={() => run()}>直した内容で保存</button>
         </div>}
         <div className="fe-actions">
-          <button disabled={!ui.cancel} onClick={() => close("cancel")}>キャンセル</button>
+          <button disabled={!ui.cancel || !!ui.reload} onClick={() => close("cancel")}>キャンセル</button>
           {ui.reload ? <button onClick={() => run(true)}>{ui.reload}</button> :
             !ui.compare && <button className={model.confirm ? "" : "fe-save"} disabled={!ui.editable || !model.change}
               onClick={() => run()}>{ui.retry ?? model.label}</button>}

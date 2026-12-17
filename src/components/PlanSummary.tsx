@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { copy } from "../lib/entrance";
-import type { Question } from "../lib/fieldDefinitions";
-import { fieldDisplay, labels, moneyText } from "../lib/fieldDisplay";
+import { futureDefinitions, type Question, type FutureKey } from "../lib/fieldDefinitions";
+import { fieldDisplay, labels, moneyText, type Definition } from "../lib/fieldDisplay";
 import type { FieldClient } from "../lib/fieldSave";
 import { pending } from "../lib/moneyAmounts";
 import { localMonth, moneyImpact, moneySummary, offerSaving, tapNote, type MoneyKey, type MoneySummary } from "../lib/moneySummary";
@@ -9,10 +9,13 @@ import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
 import { FieldStatus } from "./FieldStatus";
 
+type PageKey = MoneyKey | FutureKey;
 export type MoneyProps = {
   initial: Snapshot;
   client: FieldClient;
   now: Date;
+  tabs?: ReactNode;
+  onReview?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
   onQuestion?: (key: Question, snapshot: Snapshot) => void;
   onBreakdown?: (snapshot: Snapshot) => void;
@@ -21,34 +24,36 @@ export type MoneyProps = {
 };
 export type MoneyView = {
   m: MoneySummary;
-  edit: (key: MoneyKey, content: ReactNode, style?: string) => ReactNode;
+  defs: Record<PageKey, Definition>;
+  edit: (key: PageKey, content: ReactNode, style?: string) => ReactNode;
   snapshot: Snapshot;
 };
 
 // 4Fでは利用者・世代ごとにマウント。シートが閉じるまで全導線をまとめて遮断する。
-export function MoneyPage({ props, children }: { props: MoneyProps; children: (view: MoneyView) => ReactNode }) {
+export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps; hideTapNote?: boolean; children: (view: MoneyView) => ReactNode }) {
   const { client, now } = props;
   const [snapshot, setSnapshot] = useState(props.initial);
-  const [sheet, open] = useState<MoneyKey | null>(null);
+  const [sheet, open] = useState<PageKey | null>(null);
   const [notice, notify] = useState<string>();
   const [askSaving, ask] = useState(false);
   const month = useMemo(() => localMonth(now), [now]);
   const m = useMemo(() => moneySummary(snapshot, month), [snapshot, month]);
-  function start(key: MoneyKey) {
+  function start(key: PageKey) {
     if (sheet) return;
     notify(undefined);
     ask(false);
     open(key);
   }
-  function edit(key: MoneyKey, content: ReactNode, style = "mp-row") {
+  function edit(key: PageKey, content: ReactNode, style = "mp-row") {
     return <button type="button" className={style} onClick={() => start(key)}>{content}<span aria-hidden> ✎</span></button>;
   }
-  const def = sheet && m.defs[sheet];
+  const defs = { ...m.defs, ...futureDefinitions };
+  const def = sheet && defs[sheet];
   return <div className="mp">
     <div className="mp-flow" inert={!!sheet}>
-      {children({ m, edit, snapshot })}
+      {children({ m, defs, edit, snapshot })}
       {props.later?.map(link => <button key={link.label} onClick={() => link.open(snapshot)}>{link.label}</button>)}
-      <p>{tapNote}</p>
+      {!hideTapNote && <p>{tapNote}</p>}
       {notice && <FieldNotice message={notice} />}
       {askSaving && <section className="mp-card">
         <h2>{m.defs.monthly_saving.heading}</h2><p>{m.defs.monthly_saving.description}</p>
@@ -56,9 +61,10 @@ export function MoneyPage({ props, children }: { props: MoneyProps; children: (v
         <button onClick={() => ask(false)}>{copy.omit}</button>
       </section>}
     </div>
+    {!sheet && props.tabs}
     {sheet && def && <FieldEditSheet definition={sheet === "wish_education" ?
       { ...def, related: { ...def.related!, open: () => open("education_abroad") } } : def}
-      snapshot={snapshot} client={client} impact={moneyImpact(sheet, month)} onClose={message => {
+      snapshot={snapshot} client={client} impact={sheet in m.defs ? moneyImpact(sheet as MoneyKey, month) : undefined} onClose={message => {
         const latest = client.latest ?? snapshot;
         setSnapshot(latest);
         notify(message);
@@ -72,10 +78,10 @@ export function Tag({ text }: { text?: string | null }) {
   return text ? <span className="field-tag" data-auto={text === labels.auto}>{text}</span> : null;
 }
 
-export function InputRow({ view, field }: { view: MoneyView; field: MoneyKey }) {
-  const { m, edit } = view;
-  return <div>{edit(field, <><span>{m.defs[field].shortName ?? m.defs[field].heading}</span>
-    <FieldStatus field={m.f[field]} definition={m.defs[field]} /></>)}</div>;
+export function InputRow({ view, field, label }: { view: MoneyView; field: PageKey; label?: string }) {
+  const { m, defs, edit } = view;
+  return <div>{edit(field, <><span>{label ?? defs[field].shortName ?? defs[field].heading}</span>
+    <FieldStatus field={m.f[field]} definition={defs[field]} /></>)}</div>;
 }
 
 function Hero({ view }: { view: MoneyView }) {
@@ -100,7 +106,7 @@ function Hero({ view }: { view: MoneyView }) {
   </section>;
 }
 
-function NextStep({ view }: { view: MoneyView }) {
+export function NextStep({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { current, other, legacy, partial } = m.step;
   return <section className="mp-next">
@@ -149,14 +155,16 @@ function IncomeChart({ m }: { m: MoneySummary }) {
   </>;
 }
 
-function IncomeCard({ view, onBreakdown }: { view: MoneyView; onBreakdown?: MoneyProps["onBreakdown"] }) {
+export function IncomeCard({ view, onBreakdown, future }: { view: MoneyView; future?: boolean; onBreakdown?: MoneyProps["onBreakdown"] }) {
   const { m, snapshot } = view;
   const i = m.income;
   const budgets = m.excluded.filter(w => w.budget);
+  if (future && !i) return <div><p>{m.reason}</p>{m.shortage && <p>{m.shortage}</p>}</div>;
   return <section className="mp-card">
-    <div className="mp-head"><h2>{i?.goal ? i.heading + "年収" : m.retired && m.total ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
+    <div className="mp-head"><h2>{future && i?.goal ? "年収のライン" : i?.goal ? i.heading + "年収" : m.retired && m.total ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
       {onBreakdown && <button onClick={() => onBreakdown(snapshot)}>根拠を見る ›</button>}</div>
     {i ? <>
+      {future && i.goal && <strong>{i.heading}年収</strong>}
       {(i.goal || i.required) && <div className="mp-amount">{i.goal ?? i.required}</div>}
       <small>{i.targetSource ?? i.source}</small>
       {i.pill && <div className="mp-pill">{i.pill}</div>}
@@ -173,10 +181,11 @@ function IncomeCard({ view, onBreakdown }: { view: MoneyView; onBreakdown?: Mone
       {i.shortNote && <p>{i.shortNote}</p>}
       {i.note && <p>{i.note}</p>}
       {i.chart && <IncomeChart m={m} />}
+      {future && i.goal && <p>必要なラインは、選んだ暮らしから出た計算です。自分で置く目標とは別です。</p>}
     </> : <><p>{m.reason || "必要な年収は、まだ出していません"}</p>{m.shortage && <p>{m.shortage}</p>}</>}
-    {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
-    {budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
-    {m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {!future && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
+    {!future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
+    {!future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
   </section>;
 }
 
@@ -224,6 +233,8 @@ export function PlanSummary(props: MoneyProps) {
     return <>
       {props.onEntrance && <button className="mp-card" onClick={() => props.onEntrance!(view.snapshot)}>
         {title}<small>{detail}</small></button>}
+      {props.onReview && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
+        {copy.review[0]}</button>}
       {props.onQuestion && banner.one && <button onClick={() => props.onQuestion!(banner.one!, view.snapshot)}>{copy.one[0]}</button>}
       <Hero view={view} />
       <NextStep view={view} />

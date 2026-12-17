@@ -146,9 +146,12 @@ assert.equal(prompt(monthly, defs)?.description, "買うのが1年以内なの�
 assert.equal(progress(monthly), 8);
 assert.equal(pending(monthly).change?.state, "confirmed");
 
-// 4Fで旧入口を撤去し、正式な配線を行うときにだけ外す。
+// 旧入口は到達不能。未回答の再訪も見直しと単問を独立して選べる。
 const source = (path: string) => readFileSync("src/" + path, "utf8");
-assert.equal(/EntranceQuestions|fieldDefinitions|lib\/entrance/.test(source("App.tsx")), false);
+const app = source("App.tsx");
+assert.ok(app.includes("<EntranceQuestions") && app.includes("revisit(readPlan("));
+assert.ok(app.includes("startKey={entrance.question}") && app.includes("single={!!entrance.question}"));
+assert.equal(/Onboarding|onbStep|onboarded|finishOnboarding|入力に戻る|結果を見る/.test(app), false);
 const component = source("components/EntranceQuestions.tsx");
 assert.equal(/準備中|聞いてみる|計画の仮案を見る|書類で確かめる|href=|navigate\(/.test(component), false);
 assert.ok(component.includes("optionsFor(def).map("));

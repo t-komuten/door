@@ -213,3 +213,40 @@ export function moneyDefinitions(age: number | null, initialMonth: string) {
       description: "", kind: "next_step", monthLabel: "年月", initialMonth, calculated: false, remove: true, unknown: true },
   } satisfies Record<string, Definition>;
 }
+
+// 必要な年収とは別に、本人が置いた数字と言葉だけを扱う。
+export const futureYears = [1, 3, 5] as const;
+type Year = typeof futureYears[number];
+export type MilestoneKey = `milestone_${Year}_${"income" | "assets"}`;
+export type StoryKey = "scene" | "story_origin" | "story_now" | "story_next" | "story_ten_years";
+export type FutureKey = "target_income" | MilestoneKey | StoryKey;
+
+function milestone(year: Year, kind: "income" | "assets"): Definition {
+  const assets = kind === "assets";
+  const heading = year + "年後の" + (assets ? "資産" : "年収");
+  return {
+    key: `milestone_${year}_${kind}`, heading, kind: "number", calculated: false,
+    description: (assets ? year + "年後に置く目安です。10年後の目標とは別に直せます。" : "") +
+      "この数字は、必要な年収の計算には入れていません。",
+    amount: { heading, spec: assets ? numbers.assetsYen : numbers.annualIncomeYen,
+      step: (assets ? 50 : 10) * man, unit: "", boundary: "" },
+  };
+}
+
+function story(key: StoryKey, heading: string): Definition {
+  return { key, heading, kind: "text", calculated: false, remove: true,
+    description: "この言葉は、必要な年収の計算には入れていません。" };
+}
+
+export const futureDefinitions: Record<FutureKey, Definition> = {
+  target_income: { key: "target_income", kind: "number", heading: "自分で置いた10年後の年収",
+    calculated: false, remove: true, empty: "まだ決めていない",
+    description: "10年後に置く、あなたが決める年収です。この数字は、必要な年収の計算には入れていません。",
+    amount: { heading: "10年後の年収", spec: numbers.annualIncomeYen, step: 10 * man, unit: "", boundary: "" } },
+  milestone_1_income: milestone(1, "income"), milestone_1_assets: milestone(1, "assets"),
+  milestone_3_income: milestone(3, "income"), milestone_3_assets: milestone(3, "assets"),
+  milestone_5_income: milestone(5, "income"), milestone_5_assets: milestone(5, "assets"),
+  scene: story("scene", "10年後の場面"), story_origin: story("story_origin", "設計の原点"),
+  story_now: story("story_now", "いま"), story_next: story("story_next", "次の一歩"),
+  story_ten_years: story("story_ten_years", "10年後"),
+};
