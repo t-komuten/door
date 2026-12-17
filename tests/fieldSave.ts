@@ -825,3 +825,116 @@ for (const raw of ["", "　", null]) {
   const d = enter(startDraft(pair), "budgetYen", raw);
   assert.deepEqual(buildChange(pair, actual.wish_car, d), { change: null, error: "2台分の合計を入れてください。" });
 }
+
+import { previewSnapshot } from "../src/lib/fieldSave";
+import { moneyDefinitions } from "../src/lib/fieldDefinitions";
+import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
+
+{
+  const defs = moneyDefinitions(40, "2026-01");
+  for (const d of Object.values(fieldDefinitions(40))) {
+    const f = fields[d.key];
+    assert.deepEqual(startDraft(f), startDraft(f, d));
+    assert.equal(validDefinition({ ...d, initialMonth: "2026-01" }), false);
+    if (d.amount) assert.equal(provisionalPlaceholder(f, d.amount), undefined);
+  }
+  for (const d of Object.values(defs)) {
+    assert.ok(validDefinition(d));
+    const message = controls({ kind: "success" }, d, true).message;
+    assert.equal(message, d.shortName + "を保存しました");
+    assert.equal(/[？任意]/.test(message), false);
+  }
+  for (const month of ["2026-13","2026-1","2026-00","2026-01-01",""])
+    assert.equal(validDefinition({ ...defs.next_step, initialMonth: month }), false);
+  assert.equal(validDefinition({ ...defs.next_step, key: "scene" }), false);
+  for (const state of [null, "unknown", "unset", "unconfirmed"] as const) {
+    const f = { ...fields.next_step, state };
+    const d = startDraft(f, defs.next_step);
+    assert.equal(d.month, "2026-01");
+    assert.equal(startDraft(f).month, "");
+    const model = inspectDraft(f, defs.next_step, d);
+    assert.equal(model.dirty, false);
+    assert.equal(model.change, null);
+    assert.equal(closeAction(model.dirty, false, "cancel"), "close");
+    assert.deepEqual(inspectDraft(f, defs.next_step, { ...d, state: "confirmed", text: "書く" }).change?.value,
+      { month: "2026-01", text: "書く" });
+  }
+  for (const nextStep of [{ month: "2026-01", text: "今" }, { month: "2025-12", text: "前" },
+    { month: "2027-03", text: "先" }, { month: "不正", text: "旧" }, { text: "文" }, { month: "2024-10" }]) {
+    const f = readPlan({ ...blank, assumptions: { nextStep } }).fields.next_step;
+    assert.deepEqual(startDraft(f, defs.next_step), startDraft(f));
+  }
+  for (const key of ["pension_monthly", "spouse_income"] as const) {
+    const f = fields[key];
+    const result = inspectDraft(f, defs[key], answer(startDraft(f), "unknown"));
+    assert.equal(result.change?.state, "unknown");
+    assert.equal(result.change?.value, undefined);
+  }
+  const rate = defs.annual_return_rate;
+  for (const state of [null, "unset"] as const) {
+    const f = { ...fields.annual_return_rate, state };
+    const d = startDraft(f, rate);
+    const model = inspectDraft(f, rate, d);
+    assert.equal(model.dirty, false);
+    assert.equal(model.change, null);
+    assert.equal(closeAction(model.dirty, false, "cancel"), "close");
+    assert.equal(d.numbers.value.raw, null);
+    assert.equal(provisionalPlaceholder(f, rate.amount!), "年5%（仮案）");
+    const save = inspectDraft(f, rate, enter(d, "value", "5")).change;
+    assert.deepEqual(save?.value, { rate: 0.05 });
+    assert.equal(save?.origin, "direct");
+  }
+  for (const state of ["confirmed", "legacy", "unconfirmed"] as const) {
+    for (const value of [0, -0.03, 0.05]) {
+      for (const marks of [[], ["needs_confirmation"]] as const) {
+        const f = { ...fields.annual_return_rate, value, state, marks };
+        const d = startDraft(f, rate);
+        assert.equal(d.numbers.value.raw, value * 100 + "%");
+        assert.equal(provisionalPlaceholder(f, rate.amount!), undefined);
+        assert.equal(inspectDraft(f, rate, enter(d, "value", "")).change, null);
+      }
+    }
+  }
+  assert.equal(impactText(def, initial, () => "none"), null);
+  assert.equal(impactText(def, initial, () => "保存しても、同じです。"), "保存しても、同じです。");
+  assert.ok(sheetSource.includes("impactText(def, d, impact, model.change, expected.current)"));
+  assert.ok(sheetSource.includes('}</button>}\n          </>}\n          {preview &&'));
+  assert.ok(sheetSource.indexOf("{preview &&") < sheetSource.indexOf("{model.warning.map"));
+  assert.equal(sheetSource.split('className="fe-impact"').length, 2);
+
+  const sql = readFileSync("supabase/migrations/0010_stay_current_housing_cost.sql", "utf8");
+  for (const [key, path] of [["current_assets","current_assets_yen"], ["current_income","current_income_yen"],
+    ["monthly_saving","monthly_saving_yen"]] as const) {
+    assert.ok(sql.includes(path + "=case when k='" + key + "' then n"));
+    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value: { yen: 12 } })?.profile?.[path], 12);
+  }
+  for (const [key,path] of [["monthly_living","monthlyLivingYen"], ["pension_monthly","pensionMonthlyYen"],
+    ["spouse_income","spouseIncomeYen"], ["annual_return_rate","annualReturnRate"]] as const) {
+    assert.ok(sql.includes("when '" + key + "' then '" + path + "'"));
+    const value = key === "annual_return_rate" ? { rate: 0.2 } : { yen: 1 };
+    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value })?.assumptions[path], value.rate ?? 1);
+  }
+  assert.ok(sql.includes("state_only boolean") && sql.includes("'education_abroad','income_after_60'"));
+  assert.deepEqual(previewSnapshot(blank, "income_after_60", { state: "confirmed", choice_codes: ["keep"] })?.assumptions, {});
+  assert.ok(sql.includes("case when k='housing' then 'house' else substr(k,6) end"));
+  assert.ok(sql.includes("array['wantDetails',key_name,'budgetYen'],v->'budget_yen'"));
+  assert.ok(sql.includes("array['wishTiming',key_name],v->'timing_code'"));
+  const wish = { budget_yen: 72, timing_code: "within_3y" } as const;
+  for (const key of ["wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const) {
+    const name = key.slice(5);
+    assert.deepEqual(previewSnapshot(blank, key, { state: "confirmed", value: wish })?.assumptions,
+      { wantDetails: { [name]: { budgetYen: 72 } }, wishTiming: { [name]: "within_3y" } });
+  }
+  for (const [path, leaf] of [["timingCode","timing_code"], ["monthlyRentYen","monthly_rent_yen"],
+    ["currentHomeMonthlyYen","current_home_monthly_yen"], ["rentUntilPurchaseYen","rent_until_purchase_yen"]])
+    assert.ok(sql.includes("'{housingRent," + path + "}',v->'" + leaf + "'"));
+  assert.deepEqual(previewSnapshot(blank, "housing", { state: "confirmed", value: { ...wish,
+    monthly_rent_yen: 1, current_home_monthly_yen: 2, rent_until_purchase_yen: 3 } })?.assumptions,
+    { wantDetails: { house: { budgetYen: 72 } }, housingRent: { timingCode: "within_3y",
+      monthlyRentYen: 1, currentHomeMonthlyYen: 2, rentUntilPurchaseYen: 3 } });
+  for (const key of ["age", "target_assets", "values", "education_abroad", "next_step"] as const)
+    assert.equal(previewSnapshot(blank, key, { state: "unset" }), null);
+  for (const broken of [null, "壊れた値", [], 1])
+    assert.equal(previewSnapshot({ ...blank, assumptions: { wantDetails: broken as never } }, "wish_car",
+      { state: "confirmed", value: wish }), null);
+}
