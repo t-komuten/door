@@ -11,7 +11,7 @@ function Lifetime({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { expenses, total, f, defs } = m;
   if (!total) return <section className="mp-card">
-    <h2>{m.retired ? "選んだ暮らしと、いま置いている分" : m.emptyExpenses ? "必要な年収" : "必要な年収は、まだ出していません"}</h2>
+    <h2>必要な年収</h2>
     {m.detailReason && <p>{m.detailReason}</p>}
     <InputRow view={view} field="monthly_living" />
     {m.retired && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
@@ -64,7 +64,14 @@ function Explanation({ view }: { view: MoneyView }) {
     {i && <div className="mp-result">
       {i.required ? <>必要な年収　{i.required}{m.age! < 60 && "（60歳前の基準）"}</> : i.covered}
       <small>{i.source}</small>
+      {i.funding && <>
+        <p>{i.message}</p>
+        <p>{i.funding.premise}</p>
+        <p>{i.funding.question}</p>
+      </>}
+      {i.noGoal && <p>{i.noGoal}</p>}
       {i.after && <p>{i.after}</p>}
+      {i.covered && i.stepNote && <p>{i.stepNote}</p>}
       {!i.covered && <p>{i.definition}</p>}
     </div>}
     {m.timing.map(line => <p key={line}>{line}</p>)}

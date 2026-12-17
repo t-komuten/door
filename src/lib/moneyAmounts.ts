@@ -1,5 +1,5 @@
 import { projectAssetsBreakdown } from "./calc";
-import { labels, moneyText } from "./fieldDisplay";
+import { moneyText } from "./fieldDisplay";
 import { provisionalRate } from "./fieldDefinitions";
 import { originCategory, weakestOrigin } from "./fieldStates";
 import { percentLabel } from "./format";
@@ -22,21 +22,21 @@ export function pending(field: ReadField) {
   return field.state === "unconfirmed" || field.marks.includes("needs_confirmation");
 }
 
-// 比較相手をまたぐ・同額に見える・差より単位が大きい場合は精度を上げる。
+// 丸めで比較相手との大小・同額が変わるときだけ精度を上げる。
 const units = [100000, 10000, 1];
 const ceil = (n: number, unit: number) => Math.ceil(n / unit) * unit;
-function consistent(raw: number, shown: number, other: number, unit: number) {
-  const delta = raw - other;
-  return Math.sign(shown - other) === Math.sign(delta) && (!delta || Math.abs(delta) >= unit);
+function consistent(raw: number, shown: number, other: number) {
+  return Math.sign(shown - other) === Math.sign(raw - other);
 }
 
 export function minimumText(n: number, ...compare: (number | null)[]) {
   const unit = units.find(u => n >= u && compare.every(v =>
-    v === null || consistent(n, ceil(n, u), v, u))) ?? 1;
+    v === null || consistent(n, ceil(n, u), v))) ?? 1;
   return moneyText(ceil(n, unit), true);
 }
 
-// 比較する両側の精度をそろえる。生値が同じ点は比較先も表示も共有し、
+// 小さい側の切り上げが大きい側の生値に届かなければ、両者の切り上げ後も順序を保つ。
+// 生値が同じ点は比較先も表示も共有し、
 // 丸めた値と丸める前の同額を比べて円単位まで細かくしない。
 export function incomeFigures(a: ActualIncome, current: number | null) {
   const { target, requiredYen, requiredAfter60Yen } = a;
@@ -54,11 +54,13 @@ export function incomeFigures(a: ActualIncome, current: number | null) {
       pair(point.actualYen, baseline.actualYen);
     }
   }
+  const max = chart ? Math.max(...chart.points.concat(chart.baseline).map(p => p.actualYen)) : 0;
   const text = (n: number) => minimumText(n, current, ...(comparisons.get(n) ?? []));
   return {
     required: requiredYen === 0 ? null : text(requiredYen),
     after60: requiredAfter60Yen === 0 ? null : text(requiredAfter60Yen),
     goal: !target ? null : target.enough ? moneyText(target.actualYen) : text(target.actualYen),
+    axis: chart ? [0, max/2, max].map(text) : null,
     grid: chart?.grid.map(p => ({ year: p.year, text: text(p.actualYen) })),
   };
 }
@@ -91,17 +93,17 @@ export function assetModel(f: Fields) {
     const gain = total - grown - contributedYen;
     return { total, grown, gain, unit };
   };
-  const shown = units.map(round).find(({ total, grown, gain, unit }) =>
+  const shown = units.map(round).find(({ total, grown, gain }) =>
     (!totalYen || total > 0) && (!grownCurrentAssetsYen || grown > 0) &&
     Math.sign(gain) === Math.sign(contributionGainYen) &&
-    (goal === null || consistent(totalYen, total, goal, unit)))!;
-  const reason = (saving === null ? (pending(f.monthly_saving) ? labels.pendingHelp :
+    (goal === null || consistent(totalYen, total, goal)))!;
+  const reason = (saving === null ? (pending(f.monthly_saving) ? "毎月の積立は要確認なので、" :
     "積立は入っていないので、") + "今の資産だけが" :
     saving === 0 ? "毎月の積立は0円なので、今の資産だけが" : "今の資産と、毎月の積立が、") +
     (rate === 0 ? "増えも減りもしないものとして置いています。" : rate < 0 ?
       "年" + percentLabel(-rate) + "ずつ減るものとして置いています。" : rateText + "で育つものとして置いています。");
   const comparison = goal === null ? "" : diff > 0 ?
-    "オレンジが差です。いまのペースの見込みとの差は" + moneyText(ceil(diff, shown.unit), true) + "です。" :
+    "オレンジが差です。いまのペースの見込みとの差は" + moneyText(ceil(diff, units.find(u => u <= shown.unit && u <= diff) ?? 1), true) + "です。" :
     "いまのペースの見込みが、自分で決めた資産目標に届いています。";
   return { ...input, reason, forecast: {
     raw, shown, diff, comparison, scale: Math.max(totalYen, goal ?? 0),
@@ -109,9 +111,11 @@ export function assetModel(f: Fields) {
       ...(enteredRate !== null ? [f.annual_return_rate] : [])]),
     text: moneyText(shown.total, true),
     rows: [
-      ["今の資産が育った額", moneyText(shown.grown, true)],
-      ["積立の元本", moneyText(contributedYen)],
-      [shown.gain < 0 ? "積立が運用で減った分" : "積立が運用で増えた分", moneyText(Math.abs(shown.gain), true)],
+      [rate < 0 ? "今の資産が減ったあとの額" : "今の資産が育った額", moneyText(shown.grown, true)],
+      ...(saving === null ? [] : [
+        ["積立の元本", moneyText(contributedYen)],
+        [shown.gain < 0 ? "積立が運用で減った分" : "積立が運用で増えた分", moneyText(Math.abs(shown.gain), true)],
+      ]),
     ],
   } };
 }

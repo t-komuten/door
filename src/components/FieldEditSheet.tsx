@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
 import {
-  provisionalPlaceholder, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
+  carPaymentQuestion, carPayments, provisionalPlaceholder, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
@@ -94,6 +94,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const related = def.related;
   const preview = impactText(def, d, impact, model.change, expected.current);
   const choices = ruleFor(f.key);
+  const editors = numbers.map(({ slot, config }) => config &&
+    <NumberEditor key={slot} {...{ f, def, d, update, slot, config, attempted }} />);
   const timing = timingHelp(f.key, d.codes, d.words);
   const fallbackChips = def.unknown && <Chip muted selected={d.state === "unknown"}
     click={() => update(answer(d, "unknown"))}>{labels.unknown}</Chip>;
@@ -190,8 +192,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
                 click={() => update({ ...d, childCount: d.childCount === c.count ? null : c.count })}>{c.label}</Chip>)}
             </div>}
             {(d.state === "confirmed" || !choices) && <>
-              {numbers.map(({ slot, config }) => config &&
-                <NumberEditor key={slot} {...{ f, def, d, update, slot, config, attempted }} />)}
+              {f.key !== "wish_car" && editors}
               {f.marks.includes("living_housing_unconfirmed") && <div className="fe-chips">
                 <Chip selected={d.living === "excludes"} click={() => update({ ...d, living: "excludes" })}>住まいの費用を含まない</Chip>
                 <Chip selected={d.living === "includes"} click={() => update({ ...d, living: "includes" })}>含んでいる</Chip>
@@ -205,6 +206,15 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
                     {timings[t]}</Chip>)}
                 </div>
                 {d.timing && <button className="fe-link" onClick={() => update({ ...d, timing: null })}>時期を外す</button>}
+              </>}
+              {f.key === "wish_car" && timing && <>
+                {editors}
+                <div className="fe-label">{carPaymentQuestion.heading}</div>
+                <p>{carPaymentQuestion.description}</p>
+                <div className="fe-chips">{carPaymentQuestion.codes.map(code =>
+                  <Chip key={code} selected={d.carPaymentCode === code}
+                    click={() => update({ ...d, carPaymentCode: d.carPaymentCode === code ? null : code })}>
+                    {carPayments[code]}</Chip>)}</div>
               </>}
               {def.kind === "next_step" && <input type="month" aria-label={def.monthLabel} value={d.month}
                 onChange={e => update({ ...d, state: "confirmed", month: e.target.value })} />}

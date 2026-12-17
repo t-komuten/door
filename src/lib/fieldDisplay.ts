@@ -4,6 +4,16 @@ import { parseNumberInput, percentLabel, type NumberInputSpec } from "./format";
 
 export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite">;
 export type Field = ReadPlan["fields"][EditableKey];
+export type CarPayment = FieldCode<"car_payment_code">;
+export const carPayments = {
+  cash: "現金", loan_3y: "3年ローン", loan_5y: "5年ローン", loan_7y: "7年ローン",
+} satisfies Record<CarPayment, string>;
+export const carPaymentQuestion = {
+  heading: "車のお金は、どう払う形で置きますか？",
+  description: "選ばなければ5年ローンの仮案で置きます。金利は含めていません。",
+  codes: FIELD_CODE_RULES.car_payment_code.codes,
+};
+export const carPaymentText = (code: CarPayment | null) => code ? carPayments[code] : "5年ローン（仮案）";
 export type Timing = FieldCode<"timing_code">;
 export const timings = {
   within_1y: "1年以内", within_3y: "3年以内", within_5y: "5年以内",
@@ -202,7 +212,8 @@ export function fieldDisplay(f: Field, def: Definition) {
       const count = def.childCounts?.find(c => c.count === f.childCount);
       if (count) parts.push(count.label);
     }
-    if ("timing" in f && f.timing && timingVisible(key, codes, f.ownWords ?? "")) parts.push(timings[f.timing]);
+    if ("timing" in f && f.timing && (key !== "wish_car" || state !== "undecided") &&
+        timingVisible(key, codes, f.ownWords ?? "")) parts.push(timings[f.timing]);
   }
   if ("month" in f && f.month) parts.push(f.month);
   if ("text" in f && f.text) parts.push(f.text);
@@ -223,6 +234,10 @@ export function fieldDisplay(f: Field, def: Definition) {
     included = def.calculated;
     const range = f.origin === "range" && config && rangeLabel(config, n);
     parts.push(range ? range + "　" + unit + text + "で置いています" : unit + text);
+  }
+  if (eligible && f.key === "wish_car" && active.includes("budgetYen")) {
+    parts.push(carPaymentText(f.carPaymentCode));
+    if (f.carPaymentCode !== "cash") help.push("金利は含めていません。");
   }
   let badge: string | null = null;
   const zero = marks.includes("zero_for_calculation");

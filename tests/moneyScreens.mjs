@@ -1,5 +1,6 @@
 // Appや保存先に触れず、実部品の初期描画を合成Snapshotで検査する。
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
@@ -101,6 +102,128 @@ try {
     const zeros = render({ ...ordinary, profile: { ...EMPTY_PROFILE, age },
       assumptions: { monthlyLivingYen: 200000, pensionMonthlyYen: 0, spouseIncomeYen: 0 } });
     assert.doesNotMatch(zeros.breakdown, /この計算には入っていません/);
+  }
+  const { startDraft } = await server.ssrLoadModule("/src/lib/fieldSave.ts");
+  const savedTZ = process.env.TZ;
+  try {
+    process.env.TZ = "Asia/Tokyo";
+    for (const [instant,expected] of [["2025-12-31T14:59:59Z","2025-12"],["2025-12-31T15:00:00Z","2026-01"]]) {
+      const { localMonth } = await server.ssrLoadModule("/src/lib/moneySummary.ts");
+      const m = moneySummary(empty,localMonth(new Date(instant)));
+      assert.equal(startDraft(m.f.next_step,m.defs.next_step).month,expected);
+    }
+  } finally {
+    if (savedTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = savedTZ;
+  }
+
+  const row = (field_key,choice_codes=[],state="confirmed") => ({field_key,choice_codes,state,origin:"direct",version:1});
+  const car = {
+    ...ordinary, profile:{...ordinary.profile,current_income_yen:5000000,current_assets_yen:0},
+    assumptions:{monthlyLivingYen:200000,carPaymentCode:"cash",wishTiming:{car:"within_1y"},
+      wantDetails:{car:{budgetYen:3000000},education:{budgetYen:1},big:{budgetYen:1}}},
+    fieldStates:[row("age"),row("income_after_60",["keep"]),row("monthly_living"),row("wish_car",["maintain"]),
+      row("wish_education",["public"]),row("wish_big",["learning"])],
+  };
+  const occurrences = (html,text) => html.split(text).length-1;
+  const buttons = html => html.match(/<button\b[^>]*>.*?<\/button>/gs) ?? [];
+  for (const [amount,state,premise] of [
+    [1,"confirmed","入れた今の資産は、全部を計画に使えるものとして、すでに計算に入っています。"],
+    [0,"confirmed","今の資産は0円で置いています。"],
+    [1,"unknown","今の資産は分からないままなので、計算には入れていません。"],
+    [1,"unconfirmed","今の資産は要確認なので、計算には入れていません。"],
+    [null,"unset","今の資産は、まだ計算に入れていません。"],
+  ]) {
+    const screens = render({...car,profile:{...car.profile,current_assets_yen:amount},
+      fieldStates:[...car.fieldStates,row("current_assets",[],state)]});
+    const full = "この時期のお金は、どう用意しますか。資産から" + (state==="confirmed" && amount ? "、ほかにも" : "") +
+      "用意できる分はありますか。借りる分はありますか。時期をずらせるもの、金額を変えられるものはありますか。" +
+      "収入のあてはありますか。どれか1つに決めなくても大丈夫です。この問いへの答えは、まだ数字には入れていません。";
+    for (const html of Object.values(screens)) {
+      assert.equal(occurrences(html,full),1);
+      assert.equal(occurrences(html,premise),1);
+      assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
+        "まず、この時期のお金をどう用意するかを見ます。</p><p>" + premise + "</p><p>" + full + "</p>"));
+      assert.doesNotMatch(html,/3,220万|32,142,858|10年後の目標|65歳までの目標|mp-pill|mp-grid|<svg|<table|おすすめ|推奨/);
+      for (const b of buttons(html)) assert.doesNotMatch(b,/借りる|収入のあて|約780万円|mp-result|mp-amount/);
+    }
+    const chips = screens.summary.split(full+"</p>")[1].split("</div>")[0];
+    assert.deepEqual(buttons(chips).map(b => b.replace(/<[^>]+>/g,"")),["今の資産 ✎","続けたい暮らし ✎","車 ✎"]);
+    assert.doesNotMatch(screens.breakdown.split(full+"</p>")[1].split("</section>")[0],/mp-chip/);
+    assert.ok(screens.breakdown.includes("車（10年ごとに5回分）　現金"));
+    assert.doesNotMatch(screens.breakdown,/金利は含めていません/);
+  }
+  for (const [carPaymentCode,label] of [[null,"5年ローン（仮案）"],["loan_3y","3年ローン"],["loan_5y","5年ローン"],["loan_7y","7年ローン"]]) {
+    const s = {...car,assumptions:{...car.assumptions,carPaymentCode},fieldStates:car.fieldStates.map(r =>
+      r.field_key==="wish_car" ? row("wish_car",["two_cars"]) : r)};
+    const {summary,breakdown} = render(s);
+    assert.ok(breakdown.includes("車（2台分の合計を、10年ごとに5回分）　"+label));
+    assert.equal(occurrences(breakdown,"金利は含めていません。"),1);
+    assert.equal(occurrences(breakdown,"計算期間の最後を越える返済分は、最後の年にまとめて入れています。"),Number(carPaymentCode==="loan_7y"));
+    assert.match(summary,/約750万円/);
+    assert.match(summary,/<svg/);
+    assert.match(summary,/<span>必要な年収<\/span><\/div><div class="mp-grid">/);
+    assert.equal(occurrences(summary,">約750万</"),2);
+    assert.doesNotMatch(summary.replace(/<svg.*?<\/svg>/gs,""),/#e4572e|gap-amount|gap-legend/);
+    assert.match(summary,/<svg.*?stroke="#e4572e".*?<\/svg>/s);
+    for (const html of [summary,breakdown]) for (const b of buttons(html))
+      assert.doesNotMatch(b,/約750万円|約710万円|mp-result|mp-amount|働く年数|生涯に必要なお金/);
+  }
+  const lone = { ...car,assumptions:{monthlyLivingYen:200000,wantDetails:{car:{budgetYen:3000000}}},
+    fieldStates:[row("wish_car",["other"])] };
+  assert.equal(occurrences(render(lone).breakdown,"時期を決めていないもの（車）"),1);
+  for (const state of ["undecided","unknown","unset","confirmed"]) {
+    const s = {...car,fieldStates:[row("wish_car",state==="confirmed"?["no_car"]:[],state)]};
+    assert.doesNotMatch(render(s).breakdown,/現金|年ローン/);
+  }
+  for (const choice of ["2台持ち","買い替える"]) {
+    const s = {...car,assumptions:{...car.assumptions,carPaymentCode:choice==="2台持ち"?"cash":"bad",
+      wantDetails:{car:{choice,budgetYen:3000000}}},fieldStates:[]};
+    assert.doesNotMatch(render(s).breakdown,/10年ごとに|5年ローン（仮案）/);
+  }
+  for (const [age,state] of [[70,"unconfirmed"],[70,null],[70,"zero"]]) {
+    const s = {...empty,profile:{...EMPTY_PROFILE,age},assumptions:state?{monthlyLivingYen:state==="zero"?0:12}:{},
+      fieldStates:state==="unconfirmed"?[row("monthly_living",[],state)]:[]};
+    const m = moneySummary(s,"2026-01");
+    assert.match(m.defs.pension_monthly.description,/いま受け取っている年金/);
+    for (const html of Object.values(render(s))) {
+      assert.match(html,/<h2>必要な年収<\/h2>/);
+      assert.equal(occurrences(html,"65歳まで働く前提の逆算なので、ここでは必要な年収を出していません。"),1);
+      assert.doesNotMatch(html,/選んだ暮らしと、いま置いている分|答えた希望|金額の入った支出|必要な年収はまだ/);
+    }
+  }
+  assert.equal(occurrences(render({...ordinary,assumptions:{},fieldStates:[row("age",[],"unconfirmed")]}).summary,
+    "答えていないものがあっても、計画はこのまま眺められます。"),1);
+  for (const [state,text] of [["unknown","続けたい暮らしは分からないままなので、"],
+    ["unconfirmed","続けたい暮らしは、この項目を開いて決めるまで、"]]) {
+    assert.equal(occurrences(render({...ordinary,fieldStates:[row("monthly_living",[],state)]}).summary,text),1);
+  }
+  const house = {...ordinary,assumptions:{...ordinary.assumptions,housingRent:{rentUntilPurchaseYen:2000}},
+    fieldStates:[row("housing",["buy"])]};
+  const only = render(house,{onBreakdown:noop}).summary;
+  assert.doesNotMatch(only,/ほかにも、/);
+  assert.equal(occurrences(only,"合計に入れていないものがあります。根拠を見ると分かります。"),1);
+  for (const nextStep of [{month:"2026-01"},{text:"一歩"},{month:"bad",text:"一歩"}]) {
+    assert.doesNotMatch(render({...empty,assumptions:{nextStep}}).summary,/まだ置いていません/);
+  }
+  const assets = {...ordinary,profile:{...ordinary.profile,current_assets_yen:1000000},
+    assumptions:{...ordinary.assumptions,targetAssetsYen:2000000,annualReturnRate:0}};
+  const bars = render(assets).summary;
+  assert.match(bars,/class="mp-bars".*?width:50%.*?width:50%.*?width:100%/);
+  assert.match(bars,/目標を直す・外す/);
+  const css = readFileSync("src/styles.css","utf8");
+  assert.match(css,/\.mp-bars span \+ span\s*\{\s*background: #e4572e;/);
+  assert.doesNotMatch(css,/\.mp-[^{]+\{[^}]*\scolor:\s*#e4572e/);
+  for (const current_assets_yen of [0,2000000,2500000]) {
+    const html = render({...assets,profile:{...assets.profile,current_assets_yen}}).summary;
+    assert.match(html,current_assets_yen === 0 ? /mp-bars.*?width:0%.*?width:100%/ : /mp-bars.*?width:100%.*?width:0%/);
+    assert.equal(html.includes("オレンジが差です。"),current_assets_yen === 0);
+  }
+  const saving = render({...assets,profile:{...assets.profile,monthly_saving_yen:5000},fieldStates:[row("monthly_saving",[],"unconfirmed")]});
+  for (const html of Object.values(saving)) {
+    assert.doesNotMatch(html,/積立の元本|積立が運用で/);
+    assert.equal(occurrences(html,"毎月の積立は要確認なので、"),1);
+    assert.equal(occurrences(html,"この項目を開いて決めるまで、計算に入れていません。"),1);
   }
   console.log("moneyScreens tests passed");
 } finally {

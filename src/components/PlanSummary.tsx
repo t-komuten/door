@@ -107,7 +107,7 @@ function NextStep({ view }: { view: MoneyView }) {
     <h2>今月の一歩</h2>
     {current ? edit("next_step", <span className="mp-lead">「{current}」
       <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
-      <p>今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。</p>}
+      !partial && <p>今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。</p>}
     {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
@@ -124,14 +124,14 @@ function IncomeChart({ m }: { m: MoneySummary }) {
   const step = baseline.find((p,i) => i && p.actualYen !== baseline[i-1].actualYen)?.year;
   const path = (series: typeof points) => series.map(({ year, actualYen }, i) => year === step ?
     "H" + x(year) + "V" + y(actualYen) : (i ? "L" : "M") + x(year) + "," + y(actualYen)).join(" ");
-  const early = m.age! < 60;
+  const ticks = income.axis!.map(label => label.replace(/万円$/, "万"));
+  const extra = Math.max(0, ...ticks.map(label => [...label].length * 9 - 48));
   return <>
-    <svg className="mp-chart" role="img" aria-label="必要なラインと、必要な年収の図" viewBox="0 0 340 190">
+    <svg className="mp-chart" role="img" aria-label="必要なラインと、必要な年収の図" viewBox={`${-extra} 0 ${340 + extra} 190`}>
       <text x="328" y="16" textAnchor="end">必要な年収 {income.required!.replace(/万円$/, "万")}</text>
-      {[0, max/2, max].map(n => <g key={n}>
+      {[0, max/2, max].map((n,index) => <g key={n}>
         <line x1="56" x2="328" y1={y(n)} y2={y(n)} stroke="#c3cfe0" />
-        <text x="50" y={y(n)+4} textAnchor="end">{max < 10000 ? Math.round(n) + "円" :
-          max >= 1e8 ? +(n/1e8).toFixed(2) + "億" : Math.round(n/10000) + "万"}</text>
+        <text x="50" y={y(n)+4} textAnchor="end">{ticks[index]}</text>
       </g>)}
       <path d={path(baseline)} fill="none" stroke="#e4572e" strokeDasharray="3 4" strokeWidth="2" />
       <path d={"M56," + y(points[0].actualYen) + "H328"} stroke="#8a93a8" strokeDasharray="6 4" />
@@ -142,7 +142,7 @@ function IncomeChart({ m }: { m: MoneySummary }) {
       {[points[0], ...grid].map(p => <text key={p.year} x={x(p.year)} y="180" textAnchor="middle">{p.year ? p.year+"年" : "いま"}</text>)}
     </svg>
     <div className="mp-legend"><span>必要なライン</span><span>今の年収のまま（参考）</span>
-      <span>必要な年収{early && "（60歳前の基準）"}</span></div>
+      <span>必要な年収</span></div>
     <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>{p.year}年後
       <div>{p.text.replace(/万円$/, "万")}</div>
       <small>必要なライン</small></div>)}</div>
@@ -154,13 +154,20 @@ function IncomeCard({ view, onBreakdown }: { view: MoneyView; onBreakdown?: Mone
   const i = m.income;
   const budgets = m.excluded.filter(w => w.budget);
   return <section className="mp-card">
-    <div className="mp-head"><h2>{i?.goal ? i.heading + "年収" : m.retired ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
+    <div className="mp-head"><h2>{i?.goal ? i.heading + "年収" : m.retired && m.total ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
       {onBreakdown && <button onClick={() => onBreakdown(snapshot)}>根拠を見る ›</button>}</div>
     {i ? <>
       {(i.goal || i.required) && <div className="mp-amount">{i.goal ?? i.required}</div>}
       <small>{i.targetSource ?? i.source}</small>
       {i.pill && <div className="mp-pill">{i.pill}</div>}
       <p>{i.message}</p>
+      {i.covered && i.noGoal && <p>{i.noGoal}</p>}
+      {i.funding && <>
+        <p>{i.funding.premise}</p>
+        <p>{i.funding.question}</p>
+        <div className="mp-chips">{i.funding.edits.map(({ key, label }) =>
+          <span key={key}>{view.edit(key, label, "mp-chip")}</span>)}</div>
+      </>}
       {i.required && m.age! < 60 && <small>必要な年収は60歳前を基準にした概算</small>}
       {i.goal && i.required && <small>{i.source}</small>}
       {i.shortNote && <p>{i.shortNote}</p>}
@@ -169,7 +176,7 @@ function IncomeCard({ view, onBreakdown }: { view: MoneyView; onBreakdown?: Mone
     </> : <><p>{m.reason || "必要な年収は、まだ出していません"}</p>{m.shortage && <p>{m.shortage}</p>}</>}
     {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
-    {m.excluded.some(w => w.other) && <p>{budgets.length > 0 && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
   </section>;
 }
 
@@ -182,7 +189,7 @@ export function AssetGoal({ view }: { view: MoneyView }) {
       edit("target_assets", "資産目標を決める", "mp-chip") :
       <>{edit("target_assets", <>自分で決めた資産目標　{moneyText(goal)}
         <Tag text={fieldDisplay(m.f.target_assets, m.defs.target_assets).badge} /></>)}
-        {edit("target_assets", "目標を外す", "mp-link")}</>}
+        {edit("target_assets", "目標を直す・外す", "mp-link")}</>}
   </>;
 }
 

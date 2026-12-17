@@ -944,3 +944,52 @@ for (const housingRent of ["bad", [], null]) {
 }
 assert.deepEqual(previewSnapshot(blank, "wish_travel", { state: "confirmed", choice_codes: ["yearly_1"],
   value: { budget_yen: null, timing_code: null } })?.assumptions, {});
+
+// 支払い方の変更だけでも未保存・競合・結果不明を識別する。
+{
+  const s: Snapshot = { ...snapshot, fieldStates: [{ ...row, field_key: "wish_car", choice_codes: ["maintain"] }],
+    assumptions: { carPaymentCode: "cash", wantDetails: { car: { budgetYen: 123, note: "旧" } },
+      wishTiming: { car: "within_1y" } } };
+  const f = readPlan(s).fields.wish_car;
+  const d = startDraft(f);
+  assert.equal(d.carPaymentCode, "cash");
+  assert.equal(inspectDraft(f,actual.wish_car,d).dirty,false);
+  const def = actual.wish_car;
+  for (const carPaymentCode of ["cash","loan_3y","loan_5y","loan_7y",null] as const) {
+    const draft = { ...d, carPaymentCode };
+    const built = buildChange(f,def,draft).change!;
+    assert.deepEqual(built.value,{ budget_yen:123, timing_code:"within_1y", car_payment_code:carPaymentCode });
+    assert.equal(inspectDraft(f,def,draft).dirty,carPaymentCode !== "cash");
+    const saved = previewSnapshot(s,"wish_car",built)!;
+    assert.equal(saved.assumptions.carPaymentCode,carPaymentCode ?? undefined);
+    assert.equal(Object.hasOwn(saved.assumptions,"carPaymentCode"),carPaymentCode !== null);
+    assert.equal(saved.assumptions.wantDetails!.car!.note,"旧");
+    const next = readPlan(saved).fields.wish_car;
+    assert.equal(startDraft(next).carPaymentCode,carPaymentCode);
+    assert.equal(resolveUncertain(f,{...next,version:8},built),"same");
+    if (carPaymentCode !== "cash") {
+      assert.equal(resolveUncertain(f,{...f,version:8},built),"compare");
+      assert.equal(saveBasis(s,{...saved,plan:{id:"p",version:9}},f),null);
+    }
+  }
+  assert.equal(buildChange(f,def,{...d,carPaymentCode:"bad" as never}).change,null);
+  assert.equal(buildChange(home,housing,{...initial,carPaymentCode:"cash"}).change,null);
+  const change = buildChange(f,def,d).change!;
+  assert.equal(previewSnapshot(s,"wish_travel",change),null);
+  for (const draft of [{...d,codes:["no_car"]},answer(d,"undecided")]) {
+    const hidden = buildChange(f,def,draft).change!;
+    assert.equal(hidden.value,undefined);
+    const after = previewSnapshot(s,"wish_car",hidden)!;
+    assert.deepEqual(after.assumptions,s.assumptions);
+    const field = readPlan(after).fields.wish_car;
+    assert.equal(resolveUncertain(f,{...field,version:8},hidden),"same");
+    assert.equal(resolveUncertain(f,{...field,version:8,carPaymentCode:null},hidden),"compare");
+  }
+  for (const state of ["unset","unknown"] as const) {
+    const clear = buildChange(f,{ ...def,unknown:true },answer(d,state)).change!;
+    assert.equal(clear.value,undefined);
+    assert.deepEqual(previewSnapshot(s,"wish_car",clear)!.assumptions,{wantDetails:{car:{note:"旧"}}});
+  }
+  assert.deepEqual(previewSnapshot(s,"wish_car",{ state:"confirmed", choice_codes:["maintain"] })!.assumptions,
+    {wantDetails:{car:{note:"旧"}}});
+}

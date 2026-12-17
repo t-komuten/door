@@ -205,7 +205,7 @@ export function moneyDefinitions(age: number | null, initialMonth: string) {
       "いま積み立てている額を、そのまま入れてください。入れなければ、積立なしの見込みのままです。", numbers.monthlyYen, "月"),
     annual_return_rate,
     pension_monthly: number("pension_monthly", "年金は、月にいくらくらい？（任意）", "年金",
-      (age !== null && age >= 65 ? "いま" : "65歳から") + "受け取る年金の、毎月の目安です。分からなければ、「分からない」で大丈夫です。" +
+      (age !== null && age >= 65 ? "いま受け取っている" : "65歳から受け取る") + "年金の、毎月の目安です。分からなければ、「分からない」で大丈夫です。" +
       (age !== null && age >= 85 ? pensionEnded : ""), numbers.monthlyYen, "月", true),
     spouse_income: number("spouse_income", "配偶者の手取りは、年にいくらくらい？（任意）", "配偶者の手取り",
       "働く年数のあいだ、入れた額をそのまま足します。いなければ、入れなくて大丈夫です。", numbers.annualIncomeYen, "年", true),

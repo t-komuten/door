@@ -22,7 +22,7 @@ export interface LifePlanInput extends Omit<AnnualCashflowInput, "recurring" | "
     currentHomeMonthlyYen: number | null;
     rentUntilPurchaseMonthlyYen: number | null;
   };
-  car?: Item<"wish_car"> & { twoCarTotalConfirmed: boolean };
+  car?: Item<"wish_car"> & { twoCarTotalConfirmed: boolean; carPaymentCode?: Code<"car_payment_code"> | null };
   travel?: Item<"wish_travel">;
   education?: Item<"wish_education">;
   retirement?: Item<"wish_oldage">;
@@ -52,6 +52,7 @@ function mapExpenses(input: LifePlanInput, age: number) {
   const timingYear = (timing: Timing) => timing == null ? null : years[timing];
   const recurring: AnnualCashflowInput["recurring"][number][] = [];
   const oneTime: AnnualCashflowInput["oneTime"][number][] = [];
+  const car = { purchases: 0, paymentClamped: false };
   const flags = {
     constantThrough85: true, pensionFrom65For20Years: true, ownIncomeEndsAt65: true,
     takeHomePercent: 70, spouseIncomeUnscaled: true,
@@ -107,22 +108,38 @@ function mapExpenses(input: LifePlanInput, age: number) {
     if (!item || (!selected(item) && !confirmedWords(item)) || !positive(item.budgetYen)) continue;
     const codes: readonly string[] = item.codes;
     const yen = item.budgetYen;
-    if (codes.includes("other") || key === "big") {
-      once(key, yen, timingYear(item.timing));
-    } else if (key === "car") {
+    if (key === "car") {
       if (codes.includes("two_cars") && !input.car?.twoCarTotalConfirmed) {
         flags.carBudgetNeedsConfirmation = true;
         continue;
       }
-      const first = clamp(timingYear(item.timing) ?? 5);
-      for (let t = first; t <= lifeYears; t += 10) once(key, yen, t);
+      const other = codes.includes("other");
+      const scheduled = timingYear(item.timing);
+      if (other && scheduled === null) {
+        car.purchases = 1;
+        once(key, yen, null);
+        continue;
+      }
+      const term = { cash: 1, loan_3y: 3, loan_5y: 5, loan_7y: 7 }[input.car?.carPaymentCode ?? "loan_5y"];
+      const installment = Math.floor(yen / term);
+      for (let first = clamp(scheduled ?? 5); first <= lifeYears; first += 10) {
+        car.purchases++;
+        const last = clamp(first + term - 1);
+        // 名目最終年の端数と期間外の残債を、最後の支払いにまとめる。
+        if (last < first + term - 1) car.paymentClamped = true;
+        for (let t = first; t < last; t++) once(key, installment, t);
+        once(key, yen - installment * (last - first), last);
+        if (other) break;
+      }
+    } else if (codes.includes("other") || key === "big") {
+      once(key, yen, timingYear(item.timing));
     } else if (key === "travel") {
       recurring.push({ key, annualYen: yen, fromYear: 1, throughYear: lifeYears });
     } else {
       once(key, yen, key === "education" ? null : 66 - age);
     }
   }
-  return { recurring, oneTime, flags };
+  return { recurring, oneTime, flags, car };
 }
 
 type ActualPoint = { year: number; actualYen: number };
@@ -131,6 +148,7 @@ export interface ActualIncome {
   requiredAfter60Yen: number;
   destinationAge: number;
   stepped: boolean;
+  fundingConstraint: { year: number; horizonYears: number } | null;
   target: null | {
     actualYen: number;
     enough: boolean;
@@ -153,9 +171,9 @@ function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], in
   const actual: ActualIncome | null = cashflow.requiredActualYen === null ? null : {
     requiredYen: cashflow.requiredActualYen,
     requiredAfter60Yen: after ? cashflow.requiredActualYen : Math.ceil(cashflow.requiredActualYen * tenth / 10),
-    destinationAge, stepped, target: null,
+    destinationAge, stepped, fundingConstraint: null, target: null,
   };
-  const unavailable = (reason: "ageMissing" | "retired" | "incomeMissing" | "incomeInvalid" | "noExpenses") =>
+  const unavailable = (reason: "ageMissing" | "retired" | "incomeMissing" | "incomeInvalid" | "noExpenses" | "earlyConstraint") =>
     ({ calculatedTarget: null, reason, actual });
   if (workingYears == null || age === null) return unavailable("ageMissing");
   if (!workingYears) return unavailable("retired");
@@ -169,6 +187,8 @@ function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], in
   let currentWeight = 0;
   let targetWeight = 0;
   let minimum = current;
+  let earlyMax = -Infinity, lateMax = -Infinity;
+  let earlyYear = 0;
   let bindingYear: number | null = null;
   // 各年末で C×現在側の重み + Y×到達側の重み >= 累積不足×100×h。
   // 年ごとに丸めず、最大の下限にだけ切り上げを適用する。
@@ -178,12 +198,22 @@ function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], in
     currentWeight += weight * (h - step);
     targetWeight += weight * step;
     const lowerBound = (gapYen * 100 * h - current * currentWeight) / targetWeight;
+    if (year >= h) lateMax = Math.max(lateMax, lowerBound);
+    else if (lowerBound > earlyMax) {
+      earlyMax = lowerBound;
+      earlyYear = year;
+    }
     if (lowerBound > minimum) {
       minimum = lowerBound;
       bindingYear = year;
     }
   }
   const enough = current >= actual.requiredYen;
+  // 同値なら後半だけでも同じ目標が決まる。最初の bindingYear だけでは判別できない。
+  if (!enough && earlyYear && earlyMax > current && earlyMax > lateMax) {
+    actual.fundingConstraint = { year: earlyYear, horizonYears: h };
+    return unavailable("earlyConstraint");
+  }
   const start = toBasis(current);
   const grossYen = enough ? start : Math.ceil(toBasis(minimum));
   const years = [1, 3, 5, h].filter((year, index, all) => year <= h && all.indexOf(year) === index);

@@ -1,6 +1,6 @@
 import { definitions, revisit } from "./entrance";
 import { moneyDefinitions, pensionEnded } from "./fieldDefinitions";
-import { fieldDisplay, isNegative, labels, moneyText, type Definition } from "./fieldDisplay";
+import { carPaymentText, fieldDisplay, isNegative, labels, moneyText, timingVisible, type Definition } from "./fieldDisplay";
 import { hasAnswer, previewSnapshot, type Impact } from "./fieldSave";
 import { calculateLifePlan, type ActualIncome, type LifePlanInput } from "./lifePlanMapping";
 import { assetModel, incomeFigures, minimumText, pending, sourceOf, stepText, usable, type Fields } from "./moneyAmounts";
@@ -64,7 +64,8 @@ function wishes(f: Fields, defs: Definitions) {
       field.state === "undecided" || field.state === "unknown" || zero);
     const label = names[key];
     return { key, label, budget, excluded, help, badge: display.badge,
-      answer: choices.join("、"),
+      answer: choices.join("、") + (positive && field.key === "wish_car" && !pair &&
+        (choices.length || field.ownWords) ? (choices.length ? "・" : "") + carPaymentText(field.carPaymentCode) : ""),
       chip: positive && choices.length ? label + "・" + choices.join("、") + (budget || missing &&
         (codes.includes("rent") || codes.includes("stay_current")) ? "（金額はまだ）" : "") : "",
       words: [field.ownWords, field.legacyNote].filter((v): v is string => !!v),
@@ -84,15 +85,25 @@ function expenseRows(plan: Plan, f: Fields, defs: Definitions) {
       label += "（" + ("annualYen" in recurring ? "年" + moneyText(recurring.annualYen) + " × " + recurring.throughYear + "年" :
         recurring.throughYear + "年分") + "）";
     } else if (key === "car" && !f.wish_car.codes.includes("other")) {
-      label += "（" + (f.wish_car.codes.includes("two_cars") ? "2台分の合計を、" : "") + "10年ごとに" + items.length + "回分）";
+      label += "（" + (f.wish_car.codes.includes("two_cars") ? "2台分の合計を、" : "") + "10年ごとに" + expenses!.car.purchases + "回分）";
     }
-    const note = key === "purchase" ? defs.housing.amount!.note!(f.housing.timing) : null;
+    let note = key === "purchase" ? defs.housing.amount!.note!(f.housing.timing) : null;
+    if (key === "car") {
+      const code = f.wish_car.carPaymentCode;
+      label += "　" + carPaymentText(code);
+      if (code !== "cash") note = "金利は含めていません。" + (expenses!.car.paymentClamped ?
+        "計算期間の最後を越える返済分は、最後の年にまとめて入れています。" : "");
+    }
     return [{ key, field: costs[key], label, yen: items.reduce((sum, item) => sum + item.yen, 0), note }];
   });
   return rows;
 }
 
-function timing(plan: Plan, age: number) {
+function period(age: number, year: number) {
+  return (year === 1 ? "今年" : year + "年目") + "（" + (age + year - 1) + "歳の年）" + (year === 1 ? "" : "まで");
+}
+
+function timing(plan: Plan, age: number, f: Fields) {
   const { cashflow: c, expenses } = plan;
   const binding = c.bindingConstraint;
   const notes: string[] = [];
@@ -102,16 +113,18 @@ function timing(plan: Plan, age: number) {
       item.year === n && item.key === e.key && item.yen === e.yen &&
       (item.key !== "purchase" || item.year >= c.workingYears! &&
         !expenses!.oneTime.some(other => other.key === item.key && other.year! < n))));
-    const when = n === 1 ? "今年" : n + "年目";
-    notes.push(when + "（" + (age + n - 1) + "歳の年）" + (n === 1 ? "" : "まで") +
-      "の支出の積み重ねが、この数字を決めています。" +
+    notes.push(period(age, n) + "の支出の積み重ねが、必要な年収を決めています。" +
       (items.length ? "その年には" + items.map(item => costNames[item.key as Cost]).join("・") + "が入っています。" : ""));
   }
   // 時期未定の購入は入口定義の補足で一度だけ伝える。
   const unscheduled = c.unscheduled.filter(e => e.key !== "purchase");
   if (unscheduled.length) notes.push("時期を決めていないもの（" +
     unscheduled.map(e => costNames[e.key as Cost]).join("・") + "）も、生涯に必要なお金に入れています。");
-  if (c.unscheduled.length && c.requiredIncomeYen !== null && c.requiredIncomeYen > 0)
+  const canSchedule = c.unscheduled.some(e => {
+    const field = f[costs[e.key as Cost]];
+    return "codes" in field && timingVisible(field.key, field.codes, field.ownWords ?? "");
+  });
+  if (canSchedule && c.requiredIncomeYen !== null && c.requiredIncomeYen > 0)
     notes.push("時期が決まると、必要な年収が変わることがあります。");
   return notes;
 }
@@ -128,22 +141,44 @@ function reasonForMissing(input: LifePlanInput, f: Fields, detail: boolean, empt
   const first = retired ? "65歳まで働く前提の逆算なので、ここでは必要な年収を出していません。" :
     !age ? "" : detail ? "今の年齢が入ると、必要な年収が出ます。仮の年齢は置いていません。答えたことは、そのまま残っています。" :
     "今の年齢が入ると、必要な年収が出ます。答えていないものがあっても、計画はこのまま眺められます。";
-  if (emptyExpenses) return retired && !detail ? first : noExpenses + "ので、必要な年収は出していません。";
+  if (emptyExpenses) return retired ? first : noExpenses + "ので、必要な年収は出していません。";
   if (!living) return first + (retired ? "選んだ暮らしと、資産の見通しを置いています。" : "");
   const reason = pending(field) ? "この項目を開いて決めるまで、" : field.state === "unknown" ? "分からないままなので、" : "";
-  if (reason) return first + "続けたい暮らしは" + reason + "必要な年収はまだ出していません。答えた希望は、そのまま残っています。";
-  return first + (retired ? "答えた希望は、そのまま残っています。" :
-    "これから続けたい暮らしが入ると、必要な年収が出ます。答えていないものがあっても、計画はこのまま眺められます。");
+  const wishesLeft = wishKeys.some(k => hasAnswer(f[k])) ? "答えた希望は、そのまま残っています。" : "";
+  if (retired) return first + wishesLeft;
+  if (reason) return first + "続けたい暮らしは" + (pending(field) ? "、" : "") + reason +
+    "必要な年収はまだ出していません。" + wishesLeft;
+  return first + "これから続けたい暮らしが入ると、必要な年収が出ます。" +
+    (age && !detail ? "" : "答えていないものがあっても、計画はこのまま眺められます。");
 }
 
-function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sources: ReadField[], f: Fields) {
+function fundingQuestion(age: number, year: number, expenses: NonNullable<Plan["expenses"]>, f: Fields) {
+  const assets = usable(f.current_assets);
+  const positive = assets !== null && assets > 0;
+  const premise = positive ? "入れた今の資産は、全部を計画に使えるものとして、すでに計算に入っています。" :
+    assets === 0 ? "今の資産は0円で置いています。" :
+    pending(f.current_assets) ? "今の資産は要確認なので、計算には入れていません。" :
+    f.current_assets.state === "unknown" ? "今の資産は分からないままなので、計算には入れていません。" :
+    "今の資産は、まだ計算に入れていません。";
+  const question = "この時期のお金は、どう用意しますか。資産から" + (positive ? "、ほかにも" : "") +
+    "用意できる分はありますか。借りる分はありますか。時期をずらせるもの、金額を変えられるものはありますか。" +
+    "収入のあてはありますか。どれか1つに決めなくても大丈夫です。この問いへの答えは、まだ数字には入れていません。";
+  const items = [...expenses.recurring.filter(e => e.fromYear <= year),
+    ...expenses.oneTime.filter(e => e.year !== null && e.year <= year)];
+  const keys = new Set(items.map(e => costs[e.key as Cost]));
+  const edits = [{ key: "current_assets" as const, label: "今の資産" },
+    ...[...keys].map(key => ({ key, label: key === "monthly_living" ? costNames.living : names[key] }))];
+  return { when: period(age, year), premise, question, edits };
+}
+
+function incomeModel(input: LifePlanInput, a: ActualIncome, expenses: NonNullable<Plan["expenses"]>, funds: string[], sources: ReadField[], f: Fields) {
   const age = input.age!;
   const current = input.currentIncomeYen;
   const { target, stepped, destinationAge, requiredYen } = a;
   const short = age >= 56;
   const heading = short ? "65歳までの目標" : "10年後の目標";
   const zero = requiredYen === 0;
-  const { required, goal, after60, grid } = incomeFigures(a, current);
+  const { required, goal, after60, grid, axis } = incomeFigures(a, current);
   const rate = input.incomeAfter60 === 0.5 ? "5割" : "7割";
   const after = stepped && !zero ? "60歳から64歳までは、その" + rate + "の" +
     after60 + "で数えています。" : "";
@@ -155,15 +190,23 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
     (age < 60 ? "60歳前の年収（額面）です。60歳から64歳までは「60歳以降の収入」の割合を当て、" :
       "今からの年収（額面）です。") + "65歳からは本人の収入なしで数えています。運用で育つ分は入れていません。";
   const covered = zero ? "入れている" + funds.join("・") + "で、選んだ暮らしの支出をまかなえる計算です。" : "";
-  const noGoal = target ? "" : current === null ? "今の年収が入ると、前半の不足も含めた" + heading + "が出ます。仮の年収は置いていません。" + after :
+  const funding = a.fundingConstraint ? fundingQuestion(age, a.fundingConstraint.year, expenses, f) : null;
+  const noGoal = target || funding ? "" : current === null ? "今の年収が入ると、" + heading +
+    (zero ? "" : "か、この時期のお金をどう用意するかの問い") + "が出ます。仮の年収は置いていません。" :
     "今の年収が0円なので、" + heading + "は出していません。";
+  const stepNote = target?.enough && stepped ?
+    "60歳からは" + rate + "で数えるので、" + destinationAge + "歳の年の目標はその額です。" : "";
   let message = covered, pill = "";
-  if (target?.enough) {
+  if (funding) {
+    message = "必要な年収は" + required + "です。今の年収から" + (stepped ? "60歳前の基準で" : "") +
+      "毎年同じ幅で上げる置き方では、" + funding.when +
+      "の支出の積み重ねが傾きを決めます。まず、この時期のお金をどう用意するかを見ます。";
+  } else if (target?.enough) {
     pill = "今の年収で足りるので、無理に上げていません";
-    if (!zero) message = "必要な年収（" + required + "）に、今の年収が届いています。" +
-      (stepped ? "60歳からは" + rate + "で数えるので、" + destinationAge + "歳の年の目標はその額です。" : "");
+    if (!zero) message = "必要な年収（" + required + "）に、今の年収が届いています。";
+    message += stepNote;
   } else if (!zero && !target) {
-    message = noGoal;
+    message = noGoal + (current === null ? after : "");
   } else if (target) {
     const start = "必要な年収は" + required + "です。";
     if (stepped) {
@@ -176,10 +219,10 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
         "今の年収から毎年同じ幅で上げる置き方では、" + (target.actualYen === requiredYen ?
           heading + "は必要な年収と同じ額です。" :
           "前半に必要な年収を下回る分を後で取り戻すので、" + heading + "は必要な年収より高くなります。"));
-      pill = "今 " + moneyText(current) + " から、毎年 約+" + stepText(target.actualAnnualStepYen!);
+      pill = "今 " + moneyText(current) + (age === 64 ? " から、今年 約+" : " から、毎年 約+") + stepText(target.actualAnnualStepYen!);
     }
   }
-  return { heading, required, goal, noGoal, grid, note, message, pill, after, definition, covered,
+  return { heading, required, goal, noGoal, funding, grid, axis, note, message, stepNote, pill, after, definition, covered,
     chart: target && !target.enough ? target : null,
     shortNote: short && goal ? "働くのは65歳になるまでなので、10年後ではなく、64歳の年の年収として置いています。資産の見込みは10年後のままです。" : "",
     source: sourceOf(sources), targetSource: target ? sourceOf([...sources, f.current_income]) : null };
@@ -245,14 +288,25 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   const sources = [f.age, ...new Set(expenses.map(row => f[row.field]))];
   const funds = (["current_assets","pension_monthly","spouse_income"] as const)
     .filter(k => (usable(f[k]) ?? 0) > 0 && !(k === "spouse_income" && retired || k === "pension_monthly" && age! >= 85));
-  // 正の額があっても、他の年の制約で必要額が決まる場合がある。
-  // 材料だけを1つずつ除き、同じ計算で実額の必要年収が変わるかを見る。
-  const effective = total && actual ? funds.filter(key => {
-    const fields = { ...f, [key]: { ...f[key], value: null } };
-    const without = calculateLifePlan(lifePlanInputFrom({ ...plan, fields }));
-    return without.actual?.requiredYen !== actual.requiredYen;
-  }) : [];
-  const income = total && actual ? incomeModel(input, actual, funds.map(k => defs[k].shortName ?? defs[k].heading),
+  // 最大3材料。必要額を再現する極小部分集合の和集合を取る。
+  // 先に小さいマスクから調べ、既に十分な集合を含む上位集合を飛ばす。
+  const minimal: number[] = [];
+  if (total && actual && funds.length) {
+    for (let mask = 0; mask < (1 << funds.length); mask++) {
+      if (minimal.some(subset => (mask & subset) === subset)) continue;
+      const subsetInput = { ...input };
+      funds.forEach((key, i) => {
+        if (mask & (1 << i)) return;
+        if (key === "current_assets") subsetInput.currentAssetsYen = null;
+        if (key === "pension_monthly") subsetInput.pensionMonthlyYen = 0;
+        if (key === "spouse_income") subsetInput.spouseIncomeYen = 0;
+      });
+      const subset = calculateLifePlan(subsetInput);
+      if (subset.actual?.requiredYen === actual.requiredYen) minimal.push(mask);
+    }
+  }
+  const effective = funds.filter((_, i) => minimal.some(mask => mask & (1 << i)));
+  const income = total && actual ? incomeModel(input, actual, result.expenses!, funds.map(k => defs[k].shortName ?? defs[k].heading),
     [...sources, ...effective.map(k => f[k]), ...(age! < 60 && input.incomeAfter60 !== null ? [f.income_after_60] : [])], f) : null;
   const shortfall = retired && total && c.uncoveredShortfallYen ? minimumText(c.uncoveredShortfallYen) : null;
   const status = revisit(f);
@@ -262,10 +316,11 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   return { f, defs, assets, income, grid: income?.grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
     hello: answered ? "チャットで答えた、あなたの計画です。" : "あなたの計画です。",
     intro: livingMonthlyYen !== null ? "選んだ暮らしを、ここに置いています。" : "答えたことが、ここに並びます。",
-    step: step(plan, month), wishes: wishesView, excluded: total ? wishesView.filter(w => w.excluded) : [],
+    step: step(plan, month), wishes: wishesView, excluded: total ? wishesView.filter(w => w.excluded).map(w =>
+      w.key === "housing" && expenses.some(e => e.key === "purchase") ? { ...w, label: costNames.prePurchaseRent } : w) : [],
     lifetimeSource: total ? sourceOf(sources) : null,
     workingYears: c.workingYears, assumptions: total ? assumptions(input, result, f, defs) : null,
-    timing: total ? timing(result, age!) : [],
+    timing: total ? timing(result, age!, f) : [],
     showCurrentIncome, emptyExpenses,
     reason: reasonForMissing(input, f, false, emptyExpenses),
     detailReason: reasonForMissing(input, f, true, emptyExpenses),
@@ -280,6 +335,12 @@ function compare(label: string, before: string | null, after: string): Preview {
     `保存すると、${label}は${before ? before + "から" : ""}${after}になります。`;
 }
 function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
+  if (!b.total && a.total) {
+    const lost = a.income?.required ? "必要な年収" : "いま出ている計算";
+    const reason = b.emptyExpenses ? "金額の入った支出が無くなるためです。" :
+      b.age === null ? "今の年齢が入っていないためです。" : "続けたい暮らしが入っていないためです。";
+    return `保存すると、${lost}は出なくなります。${reason}`;
+  }
   if (b.retired) {
     if (!b.total) return "none";
     if (!b.shortfall) return a.shortfall ? "保存すると、足りなくなる計算ではなくなります。" : "none";
@@ -295,6 +356,26 @@ function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
     `保存しても、${b.income.covered}` : `保存すると、${b.income.covered}`;
   return compare("必要な年収", a.income?.required ?? null, b.income.required!);
 }
+const fundingLabel = "この時期のお金をどう用意するかの問い";
+function transition(a: MoneySummary, b: MoneySummary, editingIncome: boolean): Preview {
+  const before = a.income, after = b.income;
+  if (!after || (!editingIncome && (after.covered || before?.covered))) return "none";
+  if (after.funding) {
+    const removed = before?.goal && !before.covered ? before.heading + "は出なくなり、" : after.heading + "の代わりに、";
+    if (!editingIncome && !before?.goal) return "none";
+    return `保存すると、${removed}${fundingLabel}が出ます。${after.funding.when}の支出についての問いです。`;
+  }
+  if (after.goal) {
+    if (before?.funding) return `保存すると、${fundingLabel}の代わりに、${after.heading}は${after.goal}になります。`;
+    return editingIncome ? compare(after.heading, after.covered ? null : before?.goal ?? null, after.goal) : "none";
+  }
+  if (!editingIncome) return "none";
+  const lost = before?.funding ? fundingLabel : before?.goal ? before.heading : null;
+  const zero = usable(b.f.current_income) === 0;
+  if (lost) return `保存すると、${lost}は出なくなります。${zero ? "今の年収が0円になるためです。" : "今の年収を外すためです。"}`;
+  return zero ? `保存すると、${after.noGoal}` : "none";
+}
+
 export function moneyImpact(key: MoneyKey, month: string): Impact | undefined {
   if (["target_assets","values","next_step","education_abroad"].includes(key)) return undefined;
   return (_, change, basis) => {
@@ -304,14 +385,12 @@ export function moneyImpact(key: MoneyKey, month: string): Impact | undefined {
     const a = moneySummary(basis, month), b = moneySummary(updated, month);
     if ((key === "pension_monthly" && b.age !== null && b.age >= 85) ||
         (key === "spouse_income" && b.retired)) return "none";
-    if (key === "current_income") {
-      if (!b.income) return "none";
-      const { heading, goal, covered, noGoal } = b.income;
-      if (goal) return compare(heading, covered ? null : a.income?.goal ?? null, goal);
-      return a.income?.goal || covered ? `保存すると、${noGoal}` : "none";
-    }
     const projection = key === "monthly_saving" || key === "annual_return_rate";
-    const first = projection ? "none" : incomePreview(a, b);
+    const editingIncome = key === "current_income";
+    const swap = projection ? "none" : transition(a, b, editingIncome);
+    if (editingIncome && !b.income?.funding) return swap;
+    let first = projection ? "none" : incomePreview(a, b);
+    if (swap !== "none") first = first === "none" ? swap : (first + swap) as Preview;
     if (!projection && key !== "current_assets") return first;
     const before = a.assets.forecast?.text ?? null, after = b.assets.forecast?.text;
     const second = after ? compare("10年後の見込み", before, after) :

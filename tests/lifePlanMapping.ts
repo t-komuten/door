@@ -41,9 +41,12 @@ assert.deepEqual(plan({ age: 60, housing: late }).expenses?.oneTime, [{ key: "pu
 
 const car = { state: "confirmed", codes: ["maintain"], budgetYen: 3_000_000, timing: null, twoCarTotalConfirmed: false } as const;
 const cars = check({ car }, 123_000_000, 7_028_572);
-assert.deepEqual(cars.expenses?.oneTime.map(x => x.year), [5, 15, 25, 35, 45]);
+const yearsOfFive = (first: number) => [first,first+1,first+2,first+3,first+4];
+assert.deepEqual(cars.expenses?.oneTime.map(x => x.year), [...[5,15,25,35].flatMap(yearsOfFive),45]);
+assert.deepEqual(cars.expenses?.car, { purchases: 5, paymentClamped: true });
+assert.deepEqual(plan({car: {...car, carPaymentCode:"cash"}}).expenses?.oneTime.map(x => x.year), [5,15,25,35,45]);
 const delayed = { ...car, timing: "within_10y" } as const;
-assert.deepEqual(check({ car: delayed }, 120_000_000, 6_857_143).expenses?.oneTime.map(x => x.year), [10, 20, 30, 40]);
+assert.deepEqual(check({ car: delayed }, 120_000_000, 6_857_143).expenses?.oneTime.map(x => x.year), [10,20,30,40].flatMap(yearsOfFive));
 const pair = { ...car, codes: ["two_cars"] } as const;
 assert.deepEqual(plan({ car: { ...pair, twoCarTotalConfirmed: true } }), cars);
 assert.ok(check({ car: pair }, 108_000_000, 6_171_429).expenses?.flags.carBudgetNeedsConfirmation);
@@ -109,8 +112,10 @@ assert.equal(standard.calculatedTarget?.grossYen, 6_428_572);
 assert.deepEqual(standard.calculatedTarget?.line, [1, 3, 5, 10].map(year =>
   ({ year, grossYen: 5_000_000 + 1_428_572 * year / 10 })));
 assert.equal(standard.cashflow.continuedOutlook, "undetermined");
-assert.equal(early.calculatedTarget?.grossYen, 13_095_239);
-assert.equal(early.calculatedTarget?.bindingYear, 5);
+assert.equal(early.calculatedTarget, null);
+assert.equal(early.actual?.target, null);
+assert.equal(early.reason, "earlyConstraint");
+assert.deepEqual(early.actual?.fundingConstraint, { year: 5, horizonYears: 10 });
 assert.equal(plan({ currentIncomeYen: 8_000_000 }).calculatedTarget?.grossYen, 8_000_000);
 for (const currentIncomeYen of [null, 0, -1]) {
   const result = check({ currentIncomeYen }, 108_000_000, 6_171_429);
@@ -142,7 +147,8 @@ function minimumBalance(age: number, goal: number, yearFive = 0) {
   return minimum / (100 * h);
 }
 for (const [result, cost] of [[standard, 0], [early, big.budgetYen]] as const) {
-  const goal = result.calculatedTarget!.grossYen;
+  // 旧端点は独立した収支の境界確認にのみ使い、計算結果として外へ返さない。
+  const goal = result === early ? 13_095_239 : result.calculatedTarget!.grossYen;
   assert.ok(minimumBalance(40, goal, cost) >= 0);
   assert.ok(minimumBalance(40, goal - 1, cost) < 0);
 }
@@ -166,8 +172,11 @@ assert.ok(plan({ currentAssetsYen: null }).cashflow.currentAssetsMissing);
   for (const timing of [null, "timing_undecided", "within_3y"] as const) {
     const item = { ...words, timing };
     const years = plan({ car: { ...item, twoCarTotalConfirmed: true } }).expenses?.oneTime;
-    assert.deepEqual(years?.map(x => x.year), timing === "within_3y" ? [3,13,23,33,43] : [5,15,25,35,45]);
-    assert.ok(years?.every(x => x.yen === 100));
+    const starts = timing === "within_3y" ? [3,13,23,33,43] : [5,15,25,35,45];
+    assert.deepEqual(years, starts.flatMap(yearsOfFive).filter(year => year <= 45).map(year =>
+      ({ key: "car", year, yen: year < 45 ? 20 : timing === "within_3y" ? 60 : 100 })));
+    const cash = plan({ car: { ...item, twoCarTotalConfirmed: true, carPaymentCode: "cash" } });
+    assert.deepEqual(cash.expenses?.oneTime, starts.map(year => ({ key: "car", year, yen: 100 })));
     const result = plan({ housing: { ...home, ...item }, big: item, education: item });
     const year = timing === "within_3y" ? 3 : null;
     assert.deepEqual(result.expenses?.oneTime, [{ key: "housing", yen: 100, year },
@@ -250,4 +259,60 @@ for (const [age, currentAssetsYen] of [[40,20499999], [63,45799999], [64,4689999
   assert.equal(a.requiredYen, age === 64 ? 5000002 : 5000001);
   assert.equal(a.target!.actualYen, a.requiredYen);
   assert.equal(a.target!.enough, false);
+}
+
+const nowCar = { ...car, timing: "within_1y" } as const;
+for (const [carPaymentCode, term] of [["cash",1],["loan_3y",3],["loan_5y",5],["loan_7y",7],[null,5]] as const) {
+  const item = { ...nowCar, carPaymentCode };
+  const cash = term === 1;
+  const r = check({ car: item }, 123000000, cash ? 7714286 : 7028572);
+  assert.equal(r.actual!.requiredYen, cash ? 7714286 : 7028572);
+  assert.deepEqual(r.actual!.fundingConstraint, cash ? { year: 1, horizonYears: 10 } : null);
+  assert.equal(r.cashflow.requiredUpliftYen, cash ? 2714286 : 2028572);
+  assert.equal(r.calculatedTarget?.grossYen ?? null, cash ? null : 7473868);
+  assert.equal(r.actual!.target?.actualYen ?? null, cash ? null : 7473868);
+  assert.deepEqual(r.expenses!.car, { purchases: 5, paymentClamped: term === 7 });
+  for (const budgetYen of [1,2,103,3000001]) {
+    const other = { ...item, codes: ["other"], budgetYen } as const;
+    const paid = plan({ car: other }).expenses!;
+    assert.deepEqual(paid.car, { purchases: 1, paymentClamped: false });
+    const n = Math.floor(budgetYen / term);
+    assert.deepEqual(paid.oneTime, Array.from({ length: term }, (_, i) =>
+      ({ key: "car", year: i+1, yen: i === term-1 ? budgetYen-n*i : n })).filter(x => x.yen > 0));
+    for (const timing of [null,"timing_undecided"] as const) {
+      assert.deepEqual(plan({ car: { ...other, timing } }).expenses!.oneTime, [{ key: "car", year: null, yen: budgetYen }]);
+    }
+    const end = plan({ age: 80, car: { ...other, timing: "within_10y" } }).expenses!;
+    assert.equal(end.car.paymentClamped, !cash);
+    assert.deepEqual(end.oneTime, [{ key: "car", year: 10, yen: budgetYen }]);
+    const repeated = plan({ car: { ...item, budgetYen } }).expenses!.oneTime;
+    assert.equal(repeated.reduce((sum,x) => sum+x.yen,0), budgetYen*5);
+    assert.equal(new Set(repeated.map(x => x.year)).size, repeated.length);
+    assert.ok(repeated.every(x => x.yen > 0 && x.year! <= 45));
+  }
+}
+const otherPlan = plan({ car: { ...nowCar, codes: ["other"] } });
+assert.equal(otherPlan.actual!.requiredYen,6342858);
+assert.equal(otherPlan.actual!.target!.actualYen,6637631);
+const lowIncome = plan({ currentIncomeYen: 2000000 });
+assert.equal(lowIncome.actual!.requiredYen,6171429);
+assert.equal(lowIncome.cashflow.bindingConstraint!.year,45);
+assert.deepEqual(lowIncome.actual!.fundingConstraint,{year:1,horizonYears:10});
+for (const age of [54,60,61,62,63,64]) {
+  const r = plan({ age, incomeAfter60: 0.7, big: { ...big, timing: "within_1y", budgetYen: 100000000 } });
+  assert.deepEqual(r.actual!.fundingConstraint, age === 64 ? null : { year:1, horizonYears:Math.min(10,65-age) });
+  assert.equal(!!r.actual!.target,age === 64);
+  assert.equal(r.actual!.stepped,age === 54);
+}
+for (const currentIncomeYen of [0,null,100000000]) {
+  assert.equal(plan({ currentIncomeYen, big }).actual!.fundingConstraint,null);
+}
+assert.equal(plan({ currentAssetsYen: 500000000 }).actual!.fundingConstraint,null);
+// 63歳。1年目と65歳以降の下限がともに 17,000,000 / 7。最初の年を残しても後半で決まる。
+for (const offset of [-1,0,1]) {
+  const r = plan({ age:63, livingMonthlyYen:100000, currentIncomeYen:1000000, pensionMonthlyYen:100000,
+    retirement:{ ...retirement, budgetYen:500000+offset } });
+  assert.equal(r.reason,offset < 0 ? "earlyConstraint" : null);
+  assert.equal(r.calculatedTarget?.bindingYear,offset < 0 ? undefined : offset ? 3 : 1);
+  assert.equal(!!r.actual!.target,offset >= 0);
 }
