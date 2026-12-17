@@ -4,10 +4,10 @@ import { controls, hints, textError, type Change, type Phase } from "../lib/fiel
 import { NUMBER_SPECS } from "../lib/format";
 import { localMonth, moneySummary, wishKeys, type MoneySummary } from "../lib/moneySummary";
 import { pending } from "../lib/moneyAmounts";
-import { planRoutes, routeFigures, type Route } from "../lib/planRoutes";
+import { planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
 import { fundingSteps, story, type Pair } from "../lib/planWords";
 import { allowed, conditions, directions, exclusions, flow, growthAnswer, growthChange, jobs, times,
-  routeChange, stepChange, titles, verdict, type Conditions, type Growth, type Step, type YearAnswer } from "../lib/provisionalPlan";
+  removalText, routeChange, startsWithBaseline, stepChange, titles, verdict, type Conditions, type Growth, type Step, type YearAnswer } from "../lib/provisionalPlan";
 import { GrowthQuestion, Questions, RouteCards } from "./PlanChoices";
 import { IncomeCard, IncomeChart, MoneyPage, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
@@ -134,11 +134,15 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const invalid = raw !== undefined && (!parsed.ok || !raw.trim());
   const r = planRoutes(m.result,input,invalid ? undefined : candidate,edited);
   const figures = routeFigures(m.result,input,r);
+  const baseline = startsWithBaseline(r);
   const selected = funding || m.retired || at === "income" ? undefined :
     candidate && allowed(candidate,c,r) ? candidate : choice === null ? undefined :
-    r.kind === "reaches" ? "baseline" : r.kind === "undetermined" || r.kind === "unavailable" ? "check" : undefined;
+    baseline ? "baseline" : r.kind === "undetermined" || r.kind === "unavailable" ? "check" : undefined;
   const key = selected && selected !== "baseline" && selected !== "check" ? selected : undefined;
-  const estimate = key && r.estimates ? r.estimates[key] : null;
+  const estimate = key ? routeEstimate(r,key) : null;
+  const hideDestinationDetail = (estimate?.kind === "unavailable" && estimate.reason === "outside") ||
+    (selected === "baseline" && r.kind === "undetermined");
+  const conditionAboveCards = at === "routes" && r.kind === "uplift" && r.enough && !key;
   const accepts = estimate && !(estimate.kind === "unavailable" && estimate.reason === "outside");
   const amount = !accepts ? null : estimate.kind === "uplift" ? estimate.offered : edited || null;
   const overflow = amount !== null && amount > NUMBER_SPECS.annualIncomeYen.max;
@@ -156,7 +160,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
   const lead = { life:"選んだ暮らしを、文章に置きました。違う言葉だけ、触って直してください。",
     income:"生涯合計から逆算し、今のままで届くかを見ます。", funding:"",
-    routes:r.kind === "reaches" ? "今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。" :
+    routes:baseline ? "今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。" :
       r.kind === "uplift" ? "今の仕事を基準に、不足の埋め方を比べます。選ぶのはあなたです。" : "",
     years:names.years+"を並べました。確認するのは、この1年だけで大丈夫です。",step:"道の先ではなく、足元の一歩から。",
     done:"選んだ暮らしから置いた、あなたの計画です。" };
@@ -173,7 +177,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   }
   function replace(next: Conditions) {
     if (selected && !allowed(selected,next,r)) {
-      warn("選んでいた「"+titles(c)[selected]+"」は、避けたいことに入れた条件に当たるので、選択を外しました。条件を外すと、また選べます。");
+      warn(removalText(selected,c,next));
       select(null); typeAmount(undefined);
     }
     change(next);
@@ -237,7 +241,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     for (const k of old.keys()) if (!living(m).has(k)) changes.set(k,m.defs[k].heading);
     const before = original.f.route;
     if (!funding && !m.retired) {
-      if (selected && before.codes[0] !== selected && (before.codes.length || (selected !== "check" && !(selected === "baseline" && r.kind === "reaches")))) changes.set("route",titles(c)[selected]);
+      if (selected && before.codes[0] !== selected && (before.codes.length || (selected !== "check" && !(selected === "baseline" && baseline)))) changes.set("route",titles(c)[selected]);
       if (amount !== null && amount !== before.upliftYen && (before.upliftYen !== null || estimate?.kind !== "uplift" || amount !== estimate.required)) changes.set("amount","上乗せ　"+moneyText(amount));
       if (year?.words && year.words !== before.firstYearWords && (before.firstYearCode || year.words !== words.milestones[0][0])) changes.set("year",year.words);
       if (before.directionCodes.join() !== c.direction_codes.join() && c.direction_codes.length)
@@ -284,13 +288,14 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         {(figures || m.income?.chart) && <IncomeChart m={m} routes={r} />}
         {figures && <small>これまでの伸びは、{r.kind === "uplift" || r.kind === "reaches" ?
           r.h === 10 ? "10年目" : "64歳の年" : ""}まで続き、その後は保つ置き方です。</small>}
-        {!error && <p>{at === "income" && g === undefined && !m.f.income_growth.state ?
+        {!error && !conditionAboveCards && <p>{at === "income" && !r.enough && g === undefined && !m.f.income_growth.state ?
           "これまでの年収の伸びが分かると、今のままで届くか判定できます。" : verdict(r,selected,c,g)}</p>}
       </section>}
       {selected && (at === "routes" || summary) && <section className="mp-card">
         <h2>10年後の仕事{m.age !== null && "（"+(m.age+10)+"歳の年）"}</h2>
         <Tag text={!storyKey && c.direction_codes.includes("undecided") ? "まだ決めていない" : "仮案"} />
-        <div className="mp-lead">{words.destination[0]}</div>{!(estimate?.kind === "unavailable" && estimate.reason === "outside") && <p>{words.destination[1]}</p>}
+        <div className="mp-lead">{words.destination[0]}</div>
+        {!hideDestinationDetail && <p>{words.destination[1]}</p>}
         {!!c.direction_codes.length && <p>残している可能性　{c.direction_codes.map(k => directions[k]).join("、")}</p>}
         {!!c.exclusion_codes.length && <p>外した条件　{c.exclusion_codes.map(k => exclusions[k]).join("、")}</p>}
         {[saved.directionWords,saved.ownWords].map((s,i) => s && <p key={i} className="mp-words">「{s}」</p>)}

@@ -4,9 +4,22 @@ begin;
 -- 調査が必要な既存値は変更せず、トランザクション全体を止める。
 lock table public.plans, public.field_states in share row exclusive mode;
 do $$
+declare selected text[];
 begin
   if exists (select from public.field_states where field_key='income_growth' and cardinality(choice_codes)>0)
   then raise exception '0012: 既存の年収の伸びが不正です'; end if;
+  -- 道のコード規則は0011と同じ。1年確認には本人の選択済みの道が1つ必要。
+  for selected in
+    select f.choice_codes from public.plans p
+    left join public.field_states f on f.user_id=p.user_id and f.field_key='route'
+      and f.state in ('confirmed','auto')
+    where p.assumptions->'routePlan' ? 'firstYearCode'
+  loop
+    if cardinality(selected) is distinct from 1 then
+      raise exception '0012: 既存の1年確認に対応する道が不正です';
+    end if;
+    perform public.door7_codes('route',to_jsonb(selected));
+  end loop;
 end $$;
 
 create or replace function public.door7_codes(k text, v jsonb) returns text[]

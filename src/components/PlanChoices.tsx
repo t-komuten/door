@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { moneyText } from "../lib/fieldDisplay";
-import { blocked, directions, exclusions, growthOptions, jobs, times, titles, unavailableText,
-  type Conditions, type Growth } from "../lib/provisionalPlan";
-import { starts, type Additional, type Routes, type Route, type routeFigures } from "../lib/planRoutes";
+import { baselineShortfall, blocked, directions, enoughTitle, exclusions, growthOptions, jobs, startsWithBaseline,
+  times, titles, unavailableText, type Conditions, type Growth } from "../lib/provisionalPlan";
+import { routeEstimate, starts, type Additional, type Routes, type Route, type routeFigures } from "../lib/planRoutes";
 import { Tag } from "./PlanSummary";
 
 export function GrowthQuestion({ value, choose }: { value?: Growth; choose: (answer: Growth) => void }) {
@@ -58,17 +58,19 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
 }) {
   const [more, show] = useState(!!selected && selected !== "baseline");
   const names = titles(c);
-  if (routes.kind === "unavailable" || routes.kind === "undetermined") return <>
+  if (routes.kind === "unavailable" || (routes.kind === "undetermined" && !routes.enough)) return <>
     {routes.kind === "undetermined" && <h2>今のままで届くかは、未判定です</h2>}
     <button className="mp-card" aria-pressed={selected === "check"} onClick={() => select("check")}>
       {routes.kind === "undetermined" ? names.check : "進み方は、確かめてから選ぶ"}</button>
   </>;
   const reaches = routes.kind === "reaches";
-  const restricted = (routes.enough || reaches) && !more;
-  const mark = reaches ? "baseline" : blocked("combo",c) ? "internal" : "combo";
+  const unknown = routes.kind === "undetermined";
+  const baseline = startsWithBaseline(routes);
+  const restricted = baseline && !more;
+  const mark = baseline ? "baseline" : blocked("combo",c) ? "internal" : "combo";
   const details = {
-    baseline: ["大きくは変えない","比べた中では強め（これまでの伸びが続く前提）"],
-    internal: ["今の仕事の時間配分", growth! > 0 ? "中くらい（実績＋役割の条件しだい）" :
+    baseline: ["大きくは変えない",unknown ? null : "比べた中では強め（これまでの伸びが続く前提）"],
+    internal: ["今の仕事の時間配分", growth === null ? null : growth > 0 ? "中くらい（実績＋役割の条件しだい）" :
       growth === 0 ? "弱め（伸びが止まっていた分、条件の確認が要る）" : "弱め（これまでの伸びだけでは足りない分、条件の確認が要る）"],
     combo: [c.usable_time_code ? times[c.usable_time_code] : "使える時間","弱め（副業の相手がいるか未確認）"],
     transfer: ["今の環境と人間関係","弱い（相手しだいで上下する）"],
@@ -80,26 +82,27 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
     if (c.direction_codes.includes("independent")) keys.push("independent");
   }
   return <>
-    <div><h2>{reaches ? "今のままで届く計算です" : "差を埋める道を、並べました"}</h2>
-      {!reaches && !restricted && <>
-        <p>不足と条件は数字で示します。どの道にするかは、あなたが選んでください。</p>
+    <div><h2>{reaches ? "今のままで届く計算です" : routes.enough ? enoughTitle : "差を埋める道を、並べました"}</h2>
+      {routes.kind === "uplift" && routes.enough && <p>{baselineShortfall}</p>}
+      {routes.kind === "uplift" && !restricted && <>
+        {!routes.enough && <p>不足と条件は数字で示します。どの道にするかは、あなたが選んでください。</p>}
         <p>各道の数字は、その道が効き始める時期から、生涯の合計に届くのに要る年収の上乗せを、仮に置いたものです。効き始めが遅い道ほど、大きくなります。この道で実際にいくらになるかの見込みではありません。数字は直せます。</p>
       </>}
       <small>仮案の印はおすすめではありません。今の会社の中と副業の範囲で、計画の下書きに使った道です。転職と起業・独立は相手しだいで大きく変わるので、印を付けていません。</small>
     </div>
     {keys.map(key => {
       const disabled = blocked(key,c);
-      const result = key === "baseline" ? null : routes.estimates[key];
+      const result = key === "baseline" ? null : routeEstimate(routes,key);
       return <button key={key} className="mp-card route-card" aria-pressed={selected === key} disabled={!!disabled}
         onClick={() => select(key)}>
         {names[key]} {key === "baseline" && <Tag text="基準線" />}{key === mark && <Tag text="仮案" />}
         {key === selected && <Tag text="選んでいます" />}
+        {key !== "baseline" && result?.kind === "unavailable" && <small>{unavailableText(key,result)}</small>}
         {disabled ? <small>{disabled}</small> : <>
           {result?.kind === "uplift" && <span className="mp-lead">要る上乗せ　年 {figures!.upliftText(result.required)}</span>}
-          {key !== "baseline" && result?.kind === "unavailable" && key !== selected &&
-            <small>{unavailableText(key,result)}</small>}
-          <small>効く時期　{key === "baseline" ? "これまでの伸びのまま" : starts[key]+"年目から効く置き方"}</small>
-          <small>手放すもの　{details[key][0]}</small><small>根拠の強さ　{details[key][1]}</small>
+          <small>効く時期　{key === "baseline" ? unknown ? "今の年収のまま" : "これまでの伸びのまま" : starts[key]+"年目から効く置き方"}</small>
+          <small>手放すもの　{details[key][0]}</small>
+          {details[key][1] && <small>根拠の強さ　{details[key][1]}</small>}
           {key === "transfer" && c.exclusion_codes.includes("no_relocate") && <small>今の地域の中だけで考えます。</small>}
         </>}
       </button>;

@@ -26,6 +26,20 @@ declare
   lv bigint := 1;
   c uuid;
 begin
+  -- 直接保存はrangeであっても、decliningと数値（0を含む）は排他。
+  begin
+    perform apply_field_change('income_growth',null,null,lv,down || '{"value":{"yen_per_year":0}}');
+    assert false;
+  exception when raise_exception then assert sqlerrm='状態または否定の選択と値が一致しません'; end;
+  -- 候補はrangeを出どころにできない。数値を付けなくてもdeclining自体が拒否される。
+  begin
+    perform create_field_candidate('income_growth','draft',null,null,down-'origin');
+    assert false;
+  exception when raise_exception then assert sqlerrm='状態または否定の選択と値が一致しません'; end;
+  begin
+    perform create_field_candidate('income_growth','range',null,null,down-'origin');
+    assert false;
+  exception when raise_exception then assert sqlerrm='候補の項目・形式または出どころが不正です'; end;
   for k,bad in select * from (values
     ('next_step',base || '{"value":{"reason":"理由"}}'),
     ('next_step',base || jsonb_build_object('value',step||jsonb_build_object('reason',repeat('文',501)))),

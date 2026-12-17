@@ -196,6 +196,71 @@ function boundaries(entrance) {
     b.click();
   }
 }
+const enoughTitle="今の年収で足りるので、無理に上げていません";
+const baselineLead="今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。";
+const shortfall="これまでの伸びが続いた場合、今の仕事のままでは足りない計算です。";
+const definition="各道の数字は、その道が効き始める時期から、生涯の合計に届くのに要る年収の上乗せを、仮に置いたものです。効き始めが遅い道ほど、大きくなります。この道で実際にいくらになるかの見込みではありません。数字は直せます。";
+const once=word=>text().split(word).length===2;
+function onlyBaseline() {
+  const card=$(".route-card[aria-pressed=true]");
+  check(document.querySelectorAll(".route-card").length===1 && card?.textContent.includes("今の仕事を続ける") &&
+    card.textContent.includes("仮案") && button("ほかの道も見る") && text().includes(baselineLead) &&
+    [...document.querySelectorAll(".proposal h2")].some(h=>h.textContent===enoughTitle) &&
+    !text().includes("差を埋める道を、並べました"),"enough first");
+}
+function noEstimate(declining) {
+  const sentence=enoughTitle+"。"+(declining ?
+    "下がり幅をこちらで置くことはしないので、今の仕事の見込みと道の数字は置いていません。" :
+    "これまでの伸びが分からないので、今の仕事の見込みと道の数字は置いていません。仮の伸びでは判定しません。");
+  check(text().includes(sentence) && !/今のままで届くかは、未判定です|まず、これまでの伸びを確かめる|要る上乗せ|0円|届く計算です|差は消さずに|これまでの伸びのまま進む姿です/.test(text()) &&
+    !$('.proposal input,.mp-chart[aria-label*="続けた見込み"],.mp-legend[data-continued=true]'),"no invented outlook");
+}
+function fundingOnly() {
+  check(text().includes("必要な年収は約780万円です。") && !/計算したラインの|要る上乗せ|選んだ道/.test(text()) &&
+    !$(".mp-chart,.route-card"),"funding X without Y or route");
+}
+async function boundaryRoutes(App,save) {
+  const fields=[row("age"),row("monthly_living"),row("income_after_60",["keep"])];
+  const enough={age:40,current_income_yen:9000000};
+  const a={monthlyLivingYen:200000};
+  // 以前のcheckは表示上だけ外し、本人が進めるまでは書き換えない。
+  await start(App,enough,[...fields,row("route",["check"])],{...a,routePlan:{firstYearCode:"undecided"}});
+  await click("計画の仮案のつづき");
+  at("routes");
+  onlyBaseline();
+  check(!sent.length && data.field_states.at(-1).choice_codes[0]==="check","no implicit save");
+  const replacement=await save("道筋を見る","route","years");
+  check(replacement.choice_codes[0]==="baseline" && !replacement.value.first_year_code,"check replaced on approval");
+
+  await start(App,enough,[...fields,row("income_growth")],{...a,incomeGrowthYenPerYear:-1000000});
+  await click("計画の仮案のつづき");
+  at("routes");
+  onlyBaseline();
+  check(once(shortfall) && !text().includes("不足の埋め方") && $(".mp-legend[data-continued=true]"),"falling baseline");
+  await click("ほかの道も見る");
+  check(once(shortfall) && once(definition) && text().indexOf(shortfall)<text().indexOf(definition) &&
+    text().indexOf(definition)<text().indexOf("要る上乗せ") &&
+    !text().includes("不足と条件は数字で示します") && button("社内で役割を広げる").textContent.includes("要る上乗せ") &&
+    text().includes("弱め（これまでの伸びだけでは足りない分、条件の確認が要る）"),"conditional uplift once");
+  const baseline=await save("道筋を見る","route","years");
+  check(baseline.choice_codes[0]==="baseline" && baseline.value.uplift_yen===null && once(shortfall),"keep baseline");
+
+  for (const [age,title,year,unknown] of [[63,"転職する",3,false],[61,"起業・独立する",5,false],[63,"転職する",3,true]]) {
+    const growth=unknown ? {...row("income_growth"),state:"unknown",origin:null} : row("income_growth");
+    await start(App,{age,current_income_yen:50000000},[...fields,growth],unknown?a:{...a,incomeGrowthYenPerYear:0});
+    await click("計画の仮案のつづき");
+    if(year===5) await click("独立も考えたい");
+    await click("ほかの道も見る");
+    const why=year+"年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。";
+    const conclusion=why+(unknown?enoughTitle:"これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。");
+    check(button(title).textContent.includes(why),"outside before choice");
+    await click(title);
+    check(button(title).textContent.includes(why) && !$(".proposal input") && text().includes(conclusion) &&
+      !/要る上乗せ|差は消さずに|3年目ごろの切り替え|経験の届け方が形になっている姿/.test(text()),"outside after choice");
+    await save("道筋を見る","route","years");
+    check(text().includes(conclusion) && !text().includes("差は消さずに"),"outside standalone verdict");
+  }
+}
 async function planTests(App) {
   const {EntranceQuestions}=await import("../src/components/EntranceQuestions");
   root.render(<EntranceQuestions key={++id} initial={{profile:null,fieldStates:[],assumptions:{}}}
@@ -261,7 +326,11 @@ async function planTests(App) {
     at(stage);
     return sent.at(-1).p_change;
   };
-  for(const mode of ["empty","ordinary","funding","unknown","enough","reaches","early","outside","retired"]) {
+  await boundaryRoutes(App,save);
+  for(const mode of ["empty","ordinary","funding","unknown","unsure","enoughUnsure","enoughDeclining",
+    "enough","reaches","early","outside","retired"]) {
+    const noOutlook=mode==="enoughUnsure" || mode==="enoughDeclining";
+    const declining=mode==="unknown" || mode==="enoughDeclining";
     const funding=mode==="funding",empty=mode==="empty",retired=mode==="retired";
     const fields=[row("age"),row("monthly_living"),row("income_after_60",["keep"])];
     const a={monthlyLivingYen:200000,decisions:{earn:"合成の方向"}};
@@ -275,7 +344,9 @@ async function planTests(App) {
       await click(planLink);
     } else {
       await start(App,{age:retired?65:mode==="outside"?63:40,current_assets_yen:0,
-        current_income_yen:mode==="enough"?9000000:mode==="early"?3300000:5000000},fields,a);
+        current_income_yen:mode==="enough"||noOutlook?9000000:mode==="early"?3300000:5000000},fields,a);
+      check(button("仮案から、計画を完成させる").compareDocumentPosition($(".mp-hero")) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "banner before hero");
       await click("仮案から、計画を完成させる");
     }
     at("life");
@@ -283,9 +354,11 @@ async function planTests(App) {
     await click("必要な年収とラインを見る");
     at("income");
     if(funding) {
+      fundingOnly();
       check(!text().includes("計算したラインの") && !$(".mp-chart"),"funding no target");
       await click("この時期のお金");
       at("funding");
+      fundingOnly();
       check(text().includes("借りる分はありますか") && !$(".route-card"),"funding");
       await click("今月の一歩へ");
     } else if(retired) {
@@ -294,22 +367,47 @@ async function planTests(App) {
     } else {
       if(empty) await click("届き方を選ぶ");
       else {
-        const growth=mode==="unknown"?"下がってきている":mode==="reaches"?"毎年 +20万円":"ほぼ横ばい";
+        if(noOutlook) noEstimate(false);
+        const growth=declining?"下がってきている":mode==="unsure"||noOutlook?"分からない":mode==="reaches"?"毎年 +20万円":"ほぼ横ばい";
         await click(growth);
+        if(noOutlook) noEstimate(declining);
         const sentGrowth=await save("届き方を選ぶ","income_growth","routes");
-        if(mode==="unknown") check(sentGrowth.choice_codes[0]==="declining" && !sentGrowth.value,"declining");
+        if(growth==="分からない") check(sentGrowth.state==="unknown" && !sentGrowth.value,"unknown");
+        if(declining) check(sentGrowth.choice_codes[0]==="declining" && !sentGrowth.value,"declining");
       }
       at("routes");
       check(!button("起業・独立する"),"independent opt-in");
-      if(empty || mode==="unknown") check(!$(".route-card") && !text().includes("要る上乗せ"),"check only");
+      if(mode==="unknown" || mode==="unsure") check(button("まず、これまでの伸びを確かめる") &&
+        text().includes("今のままで届くかは、未判定です") && !button("ほかの道も見る"),"check when not enough");
+      if(empty || mode==="unknown" || mode==="unsure") check(!$(".route-card") && !text().includes("要る上乗せ"),"check only");
+      if(noOutlook) {
+        onlyBaseline();
+        noEstimate(declining);
+        const card=$(".route-card").textContent;
+        check(card.includes("効く時期　今の年収のまま") && card.includes("手放すもの　大きくは変えない") &&
+          !card.includes("根拠の強さ"),"baseline facts only");
+        await click("ほかの道も見る");
+        noEstimate(declining);
+        check(!button("社内で役割を広げる").textContent.includes("根拠の強さ") &&
+          button("転職する").textContent.includes("根拠の強さ"),"no growth based claims");
+        if(declining) { await click("転職する"); noEstimate(true); }
+      }
       if(mode==="ordinary") {
+        check(once(definition),"definition once");
         check(button("道筋を見る").disabled && button("社内で役割＋").textContent.includes("仮案"),"mark only");
         await click("独立も考えたい");
         await click("起業・独立する");
+        await click("独立も考えたい");
+        check(text().includes("残しておきたい可能性から「独立も考えたい」を外したので、選んでいた「起業・独立する」の選択を外しました。") &&
+          !button("起業・独立する"),"opt out");
+        await click("独立も考えたい");
+        await click("起業・独立する");
         await click("収入が下がる時期は避けたい");
+        check(text().includes("選んでいた「起業・独立する」は、避けたいことに入れた条件に当たるので、選択を外しました。条件を外すと、また選べます。"),"exclusion reason");
         check(button("起業・独立する").disabled && text().includes("選択を外しました"),"unselect");
         await click("社内で役割＋");
         await click("時間は増やせない");
+        check(text().includes("時間を増やせない前提では、副業は置いていません。選んでいた「社内で役割＋副業・複業」の選択を外しました。"),"time reason");
         check(button("社内で役割＋").disabled && button("道筋を見る").disabled,"combo disabled");
         await click("社内で役割を広げる");
         type($(".proposal input"),"");
@@ -323,7 +421,17 @@ async function planTests(App) {
         await click("転職する");
         check(text().includes("差は消さずに") && text().includes(mode==="early"?"その前のお金":"働く年数の外") &&
           !!$(".proposal input")===(mode==="early"),mode);
+        check(button("転職する").textContent.includes(mode==="early"?"その前のお金":"働く年数の外"),"selected card reason");
         if(mode==="outside") check(!text().includes("10年目"),"short");
+        if(mode==="early") {
+          check(!text().includes("置いた上乗せでも") && !$(".proposal input").value,"no automatic amount");
+          for(const [value,year,gap] of [["10万円",45,"約4,870万円"],["1億円",2,"約20万円"]]) {
+            type($(".proposal input"),value);
+            await tick();
+            check(text().includes("置いた上乗せでも、"+year+"年目までに要るお金との差が "+gap+" 残る計算です。差は消さずに置いています。") &&
+              !text().includes("届く計算です"),"cumulative gap "+value);
+          }
+        }
       }
       if(mode==="reaches"||mode==="enough") {
         check($(".route-card[aria-pressed=true]") && !button("転職する"),"baseline only");
@@ -332,6 +440,11 @@ async function planTests(App) {
         await click("転職する");
       }
       const route=await save("道筋を見る","route","years");
+      if(noOutlook) {
+        noEstimate(declining);
+        check(route.choice_codes[0]===(declining?"transfer":"baseline") && route.value.uplift_yen===null,"words saved");
+      }
+      if(mode==="unsure" || mode==="unknown") check(route.choice_codes[0]==="check","check saved");
       if(mode==="reaches"||mode==="enough") check(route.value.uplift_yen===null,"no zero");
       if(mode==="ordinary") check(route.value.uplift_yen===1 && route.value.usable_time_code==="none","all leaves");
       await click("もう少し小さく");
@@ -352,6 +465,9 @@ async function planTests(App) {
     if(empty) { type($(".proposal textarea"),"合成の一歩"); await tick(); }
     if(retired) await click("まだ決めていない");
     const out=await save("計画を完成させる","next_step","done");
+    if(noOutlook) noEstimate(declining);
+    if(funding) fundingOnly();
+    if(mode==="early") check(text().includes("2年目までに要るお金との差が 約20万円") && !text().includes("届く計算です"),"saved gap");
     if(retired) check(out.state==="undecided","undecided");
     else check(!!out.value.reason===!empty,"reason");
     if(funding || retired) check(sent.length===1 && !$(".mp-chart") && !text().includes("今回、あなたが変えたところ"),"step only");

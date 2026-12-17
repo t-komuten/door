@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { calculateLifePlan, type LifePlanInput } from "../src/lib/lifePlanMapping";
 import { planRoutes, routeFigures, type Route } from "../src/lib/planRoutes";
 import { moneySummary } from "../src/lib/moneySummary";
-import { flow, savedRoute, growthAnswer, growthChange, routeChange, conditions, stepChange, verdict } from "../src/lib/provisionalPlan";
+import { allowed, flow, savedRoute, growthAnswer, growthChange, routeChange, conditions, stepChange, verdict } from "../src/lib/provisionalPlan";
 import { parseNumberInput, NUMBER_SPECS } from "../src/lib/format";
 import { lifePlanInputFrom, readPlan } from "../src/lib/readAdapter";
 import { buildChange, requestFrom, resolveUncertain, saveBasis, startDraft } from "../src/lib/fieldSave";
@@ -36,8 +36,35 @@ for (const difference of [0,1,12345]) {
 }
 // 1年目に不足。後からいくら上乗せしても埋まらない。
 const early = solve({currentIncomeYen:3300000},"transfer",10000000000);
-assert.deepEqual(early.option,{kind:"unavailable",reason:"early",year:1});
-assert.deepEqual(early.estimates?.independent,early.option);
+const beforeStart = {kind:"unavailable",reason:"early",year:1};
+assert.deepEqual(early.option,{...beforeStart,remaining:{year:2,yen:180000}});
+assert.deepEqual(early.estimates?.independent,beforeStart);
+for (const key of ["transfer","independent"] as const) {
+  const diff = {currentIncomeYen:3300000};
+  const transfer = key === "transfer";
+  for (const value of [undefined,0]) assert.deepEqual(solve(diff,key,value).option,beforeStart);
+  // 45年分の支出1億800万円に対し25年分の手取り5775万円。上乗せは23年または21年だけ。
+  assert.deepEqual(solve(diff,key,100000).option,{...beforeStart,
+    remaining:{year:45,yen:transfer ? 48640000 : 48780000}});
+  for (const value of [100000000,10000000000]) {
+    assert.deepEqual(solve(diff,key,value).option,{...beforeStart,
+      remaining:{year:transfer ? 2 : 4,yen:transfer ? 180000 : 360000}});
+  }
+}
+// 56歳開始では60歳以降だけ49%、60歳開始では全就労年が実額の70%。
+for (const [age,year,yen] of [[56,29,51890000],[60,25,48240000]]) {
+  assert.deepEqual(solve({age,incomeAfter60:0.7,currentIncomeYen:3300000},"transfer",100000).option,
+    {...beforeStart,remaining:{year,yen}});
+}
+// 同額の不足が続く場合は最初の最大年。1年目が70,000円、2年目も同額。
+const tied = solve({currentIncomeYen:3200000,incomeGrowthYenPerYear:100000,
+  currentAssetsYen:0,livingMonthlyYen:200000,spouseIncomeYen:20000},"transfer",100000000);
+assert.deepEqual(tied.option,{...beforeStart,remaining:{year:1,yen:70000}});
+const tiny = solve({currentIncomeYen:3428571},"transfer",100000000);
+assert.deepEqual(tiny.option,{...beforeStart,remaining:{year:2,yen:1}});
+assert.equal(solve({livingMonthlyYen:null,travel:{state:"confirmed",codes:["yearly_1"],
+  timing:null,budgetYen:100000}}).reason,"livingMissing");
+assert.equal(solve({livingMonthlyYen:null}).reason,"noExpenses");
 assert.equal(solve({currentIncomeYen:3000000}).reason,"earlyConstraint");
 assert.equal(solve({age:65}).reason,"retired");
 for (const bad of [{age:null},{currentIncomeYen:null},{currentIncomeYen:0},{livingMonthlyYen:0}])
@@ -59,6 +86,14 @@ const huge = solve({age:64,livingMonthlyYen:100000000},"internal");
 assert.ok(huge.option?.kind === "uplift" && huge.option.required > NUMBER_SPECS.annualIncomeYen.max);
 const enough = solve({currentIncomeYen:9000000});
 assert.ok(enough.enough && enough.kind==="reaches");
+const negative = solve({currentIncomeYen:9000000,incomeGrowthYenPerYear:-1000000});
+assert.ok(negative.enough && negative.kind==="uplift");
+assert.deepEqual(negative.estimates?.internal,
+  {kind:"uplift",required:4731429,offered:4731429,bindingYear:45,difference:0});
+assert.equal(negative.continued?.[10].actualYen,0);
+const mild = solve({currentIncomeYen:9000000,incomeGrowthYenPerYear:-100000});
+assert.ok(mild.enough && mild.kind==="reaches");
+assert.deepEqual(mild.estimates?.internal,{kind:"reaches"});
 const covered = {currentAssetsYen:200000000};
 assert.equal(calculateLifePlan({...base,...covered}).actual?.requiredYen,0);
 assert.equal(solve(covered).kind,"reaches");
@@ -106,6 +141,36 @@ for (const origin of ["range","direct","document_actual"] as const) {
 const prior=readPlan(empty).fields.route;
 const c=conditions(prior);
 assert.ok(verdict(early,"transfer",c).includes("差は消さずに"));
+assert.ok(verdict(tiny,"transfer",c).includes("2年目までに要るお金との差が 約1円 残る計算です。"));
+const unknownEnough = solve({currentIncomeYen:9000000,incomeGrowthYenPerYear:null});
+assert.deepEqual(unknownEnough,{kind:"undetermined",enough:true,workingYears:25});
+for (const path of ["baseline","internal","combo","transfer"] as const) assert.ok(allowed(path,c,unknownEnough));
+assert.ok(!allowed("check",c,unknownEnough));
+assert.ok(!allowed("independent",c,unknownEnough));
+assert.ok(!allowed("combo",{...c,exclusion_codes:["no_more_hours"]},unknownEnough));
+assert.ok(!allowed("combo",{...c,usable_time_code:"none"},unknownEnough));
+assert.ok(allowed("independent",{...c,direction_codes:["independent"]},unknownEnough));
+assert.ok(!allowed("independent",{...c,direction_codes:["independent"],exclusion_codes:["no_dip"]},unknownEnough));
+const oldCheck = moneySummary({...empty,profile:{age:40,current_income_yen:9000000} as NonNullable<Snapshot["profile"]>,
+  fieldStates:[{...row,field_key:"route",choice_codes:["check"],origin:"direct"}],
+  assumptions:{monthlyLivingYen:200000,routePlan:{firstYearCode:"undecided"}}},"2026-04");
+assert.equal(savedRoute(oldCheck).key,undefined);
+assert.equal(flow(oldCheck).resume,"routes");
+assert.deepEqual(oldCheck.f.route.codes,["check"]);
+for (const [age,path,start] of [[63,"transfer",3],[61,"independent",5]] as const) {
+  const why = start+"年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。";
+  const paid = {age,currentIncomeYen:50000000};
+  const r = solve(paid,path);
+  assert.deepEqual(r.option,{kind:"unavailable",reason:"outside",year:start});
+  assert.deepEqual(solve({...paid,age:age-1},path).option,{kind:"reaches"});
+  assert.equal(verdict(r,path,c),why+"これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。");
+  const unknown = solve({...paid,incomeGrowthYenPerYear:null},path);
+  assert.equal(verdict(unknown,path,c),why+verdict(unknown,"baseline",c));
+  const falling = solve({...paid,incomeGrowthYenPerYear:-50000000},path);
+  assert.ok(falling.enough && falling.kind==="uplift");
+  for (const short of [falling,solve({age},path)])
+    assert.equal(verdict(short,path,c),why+"差は消さずに置いています。");
+}
 const saved: Snapshot={...empty,plan:{id:"synthetic",version:2},
   fieldStates:[{...row,field_key:"route",choice_codes:["internal"],origin:"direct"}],
   assumptions:{routePlan:{firstYearCode:"confirmed",firstYearWords:"確認",upliftYen:1}}};

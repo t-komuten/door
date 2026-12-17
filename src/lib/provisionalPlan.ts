@@ -2,7 +2,7 @@ import type { FieldCode, FieldValue } from "./fieldStates";
 import type { Change } from "./fieldSave";
 import type { MoneySummary } from "./moneySummary";
 import { pending, minimumText } from "./moneyAmounts";
-import { planRoutes, starts, type Estimate, type Route, type Routes } from "./planRoutes";
+import { planRoutes, routeEstimate, starts, type Estimate, type Route, type Routes } from "./planRoutes";
 
 export const growthOptions = [
   ["下がってきている","declining"], ["ほぼ横ばい",0], ["毎年 +10万円くらい",100000],
@@ -66,8 +66,20 @@ export function blocked(key: Route, c: Conditions) {
   if (key === "independent" && c.exclusion_codes.includes("no_dip"))
     return "「収入が下がる時期は避けたい」を選んでいるので、この道は選べません。";
 }
+export function removalText(key: Route, before: Conditions, after: Conditions) {
+  const name = titles(before)[key];
+  if (key === "combo" && before.usable_time_code !== "none" && after.usable_time_code === "none")
+    return "時間を増やせない前提では、副業は置いていません。選んでいた「"+name+"」の選択を外しました。";
+  if (key === "independent" && before.direction_codes.includes("independent") && !after.direction_codes.includes("independent"))
+    return "残しておきたい可能性から「独立も考えたい」を外したので、選んでいた「"+name+"」の選択を外しました。";
+  return "選んでいた「"+name+"」は、避けたいことに入れた条件に当たるので、選択を外しました。条件を外すと、また選べます。";
+}
+
+export function startsWithBaseline(routes: Routes) {
+  return routes.kind === "reaches" || routes.enough === true;
+}
 export function allowed(key: Route, c: Conditions, routes: Routes) {
-  if (routes.kind === "undetermined" || routes.kind === "unavailable") return key === "check";
+  if ((routes.kind === "undetermined" && !routes.enough) || routes.kind === "unavailable") return key === "check";
   return key !== "check" && !blocked(key,c) && (key !== "independent" || c.direction_codes.includes("independent"));
 }
 export function unavailableText(key: keyof typeof starts, e: Extract<Estimate,{ kind:"unavailable" }>) {
@@ -75,16 +87,29 @@ export function unavailableText(key: keyof typeof starts, e: Extract<Estimate,{ 
     "年目から効く置き方では、その前のお金が先に要るため、この道の上乗せの数字は出せません。" :
     "年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。");
 }
+export const enoughTitle = "今の年収で足りるので、無理に上げていません";
+export const baselineShortfall = "これまでの伸びが続いた場合、今の仕事のままでは足りない計算です。";
+const baselineReaches = "これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。";
 export function verdict(r: Routes, key: Route | undefined, c: Conditions, growth?: Growth) {
   if (r.kind === "unavailable") return "";
-  if (r.kind === "undetermined") return growth === "declining" ?
-    "下がり幅をこちらで置くことはしないので、今の仕事の見込みと道の数字は置いていません。" :
-    "必要な年収は出せますが、これまでの伸びが分からないので、今の仕事の見込みと道の数字は置いていません。仮の伸びでは判定しません。";
-  if (!key || key === "baseline" || key === "check") return r.kind === "reaches" ?
-    "これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。" :
-    "これまでの伸びが続いた場合、今の仕事のままでは足りない計算です。";
+  if (r.kind === "undetermined") {
+    const path = key && key !== "baseline" && key !== "check" ? key : null;
+    const e = path && routeEstimate(r,path);
+    const reason = path && e?.kind === "unavailable" ? unavailableText(path,e) : "";
+    const fact = r.enough ? enoughTitle + "。" : growth === "declining" ? "" : "必要な年収は出せますが、";
+    return reason + fact + (growth === "declining" ?
+      "下がり幅をこちらで置くことはしないので、今の仕事の見込みと道の数字は置いていません。" :
+      "これまでの伸びが分からないので、今の仕事の見込みと道の数字は置いていません。仮の伸びでは判定しません。");
+  }
+  if (!key || key === "baseline" || key === "check") return r.kind === "reaches" ? baselineReaches : baselineShortfall;
   const e = r.estimates[key];
-  if (e.kind === "unavailable") return unavailableText(key,e) + "差は消さずに置いています。";
+  if (e.kind === "unavailable") {
+    const reason = unavailableText(key,e);
+    if (r.kind === "reaches") return reason + baselineReaches;
+    const gap = e.reason === "early" && e.remaining;
+    return reason + (gap ? "置いた上乗せでも、" + gap.year + "年目までに要るお金との差が " +
+      minimumText(gap.yen) + " 残る計算です。" : "") + "差は消さずに置いています。";
+  }
   if (e.kind === "reaches" && !r.chosen.length) return verdict(r,"baseline",c);
   if (e.kind === "uplift" && e.difference)
     return "この上乗せでは、届くのに要る上乗せとの差が 年 " + minimumText(e.difference,e.required,e.offered) +
@@ -114,9 +139,10 @@ export function flow(m: MoneySummary) {
   const { route, income_growth: growth, next_step: step } = m.f;
   const { key: valid, routes } = savedRoute(m);
   const needsAmount = routes.option?.kind === "uplift" && route.upliftYen === null;
+  const obsoleteCheck = route.codes[0] === "check" && routes.kind === "undetermined" && routes.enough;
   const finished = !!m.step.current || step.state === "undecided";
   const resume: keyof typeof names = funding || m.retired ? finished ? "done" : "life" :
-    needsAmount ? "routes" : !valid ? growth.state && growth.state !== "unset" && !pending(growth) ? "routes" : "life" :
+    needsAmount || obsoleteCheck ? "routes" : !valid ? growth.state && growth.state !== "unset" && !pending(growth) ? "routes" : "life" :
     !route.firstYearCode ? "years" : finished ? "done" : "step";
   const n = stages.findIndex(k => k === resume) + 1;
   return { names, stages, marks, resume, funding,

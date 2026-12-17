@@ -8,18 +8,26 @@ export type Additional = keyof typeof starts;
 type Plan = ReturnType<typeof calculateLifePlan>;
 type Point = { year: number; actualYen: number };
 export type Estimate =
-  | { kind: "unavailable"; reason: "outside" | "early"; year: number }
+  | { kind: "unavailable"; reason: "outside"; year: number }
+  | { kind: "unavailable"; reason: "early"; year: number; remaining?: { yen: number; year: number } }
   | { kind: "reaches" }
   | { kind: "uplift"; required: number; bindingYear: number; difference: number; offered: number };
+
+function outside(key: Additional, years: number) {
+  const year = starts[key];
+  return year > years ? { kind: "unavailable" as const, reason: "outside" as const, year } : null;
+}
 
 export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, edited: number | null = null) {
   const { age, currentIncomeYen: current, incomeGrowthYenPerYear: growth } = input;
   const { actual, constraints, cashflow, reason } = plan;
-  if (!actual?.target || age === null || !current || input.livingMonthlyYen === null)
+  if (input.livingMonthlyYen === null && cashflow.lifetimeYen && (actual?.target || reason === "earlyConstraint"))
+    return { kind: "unavailable" as const, reason: "livingMissing" as const };
+  if (!actual?.target || age === null || !current)
     return { kind: "unavailable" as const, reason: reason ?? "noExpenses" };
   const { target } = actual;
-  if (growth === null) return { kind: "undetermined" as const, enough: target.enough };
   const years = cashflow.workingYears!;
+  if (growth === null) return { kind: "undetermined" as const, enough: target.enough, workingYears: years };
   const h = Math.min(10, years);
   const basis = (t: number) => Math.max(0, current + growth * Math.min(t, h));
   // 60歳以降から始める場合は初めから実額。重みの割合と二重に掛けない。
@@ -37,16 +45,28 @@ export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, e
   const reaches = gaps.every(row => row.missing <= 0);
   function estimate(key: Additional): Estimate {
     const start = starts[key];
-    if (start > years) return { kind: "unavailable", reason: "outside", year: start };
+    const unavailable = outside(key, years);
+    if (unavailable) return unavailable;
     if (reaches) return { kind: "reaches" };
+    const placed = selected === key && edited !== null && edited > 0 ? edited : null;
     let sum = 0, max = 0, bindingYear = 0;
+    let earlyYear = 0, residual = 0, residualYear = 0;
     for (const { year, p, missing } of gaps) {
       if (year >= start) sum += p;
       if (missing <= 0) continue;
-      if (sum === 0) return { kind: "unavailable", reason: "early", year };
+      if (!sum && !earlyYear) earlyYear = year;
+      if (earlyYear) {
+        // 解なしの場合は年額でなく手取り累積の残り。最大になる最初の年を採る。
+        if (placed === null) return { kind: "unavailable", reason: "early", year: earlyYear };
+        const left = missing - sum * placed;
+        if (left > residual) { residual = left; residualYear = year; }
+        continue;
+      }
       const lower = missing / sum;
       if (lower > max) { max = lower; bindingYear = year; }
     }
+    if (earlyYear) return { kind: "unavailable", reason: "early", year: earlyYear,
+      remaining: { yen: Math.ceil(residual / 100), year: residualYear } };
     const required = Math.ceil(max);
     const offered = selected === key && edited !== null ? edited : required;
     return { kind: "uplift", required, bindingYear, offered, difference: Math.max(0, required - offered) };
@@ -66,6 +86,11 @@ export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, e
 }
 
 export type Routes = ReturnType<typeof planRoutes>;
+// 伸びが未判定でも、効き始めが働く年数の外かどうかは分かる。
+export function routeEstimate(routes: Routes, key: Additional) {
+  return routes.kind === "undetermined" ? outside(key, routes.workingYears) : routes.estimates?.[key] ?? null;
+}
+
 export function routeFigures(plan: Plan, input: LifePlanInput, routes: Routes) {
   if (!plan.actual?.target || routes.kind === "unavailable" || routes.kind === "undetermined") return null;
   const { target } = plan.actual;
