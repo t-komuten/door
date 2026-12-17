@@ -190,6 +190,19 @@ assert.ok(plan({ currentAssetsYen: null }).cashflow.currentAssetsMissing);
 }
 
 // 実額面。境界年、直線と基準線、65歳までの短い期間を同じ入力で比較。
+const boundary51 = plan({ age: 51, livingMonthlyYen: 50000, incomeAfter60: 0.7, currentIncomeYen: 2331429 }).actual!;
+assert.equal(boundary51.requiredYen, 2331429);
+assert.equal(boundary51.requiredAfter60Yen, 1632001);
+assert.equal(boundary51.target!.enough, true);
+assert.equal(boundary51.target!.actualYen, boundary51.requiredAfter60Yen);
+assert.equal(boundary51.target!.grid.at(-1)!.actualYen, boundary51.requiredAfter60Yen);
+
+const enough62 = plan({ age: 62, incomeAfter60: 0.7, currentIncomeYen: 5100000, livingMonthlyYen: 10000 });
+assert.equal(enough62.actual!.target!.enough, true);
+assert.equal(enough62.actual!.target!.actualYen, 5100000);
+assert.equal(enough62.calculatedTarget!.grossYen, 7285715);
+assert.ok(enough62.calculatedTarget!.line.every(p => p.grossYen === 7285715));
+
 for (const age of [40, 50, 51, 54, 55, 56, 59, 60, 61, 62, 63, 64, 65]) {
   for (const incomeAfter60 of [1, 0.7, 0.5, null] as const) {
     const f = incomeAfter60 ?? 0.7;
@@ -231,7 +244,7 @@ for (const age of [40, 50, 51, 54, 55, 56, 59, 60, 61, 62, 63, 64, 65]) {
       const paid = plan({ ...changes, currentAssetsYen, currentIncomeYen }).actual!;
       assert.equal(paid.requiredYen === 0, !!currentAssetsYen);
       assert.equal(paid.target!.enough, true);
-      assert.equal(paid.target!.actualYen, stepped ? Math.round(f * currentIncomeYen) : currentIncomeYen);
+      assert.equal(paid.target!.actualYen, stepped ? Math.ceil(currentIncomeYen * (f * 10) / 10) : currentIncomeYen);
     }
     if (age >= 60) {
       const cost = (85 - age) * 2400000;

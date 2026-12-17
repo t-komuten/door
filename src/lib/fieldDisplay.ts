@@ -1,6 +1,7 @@
 import { FIELD_CODE_RULES, originCategory, weakestOrigin, type FieldCode, type FieldKey } from "./fieldStates";
 import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
 import { parseNumberInput, percentLabel, type NumberInputSpec } from "./format";
+import { usesCarPayment } from "./lifePlanMapping";
 
 export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite">;
 export type Field = ReadPlan["fields"][EditableKey];
@@ -10,7 +11,8 @@ export const carPayments = {
 } satisfies Record<CarPayment, string>;
 export const carPaymentQuestion = {
   heading: "車のお金は、どう払う形で置きますか？",
-  description: "選ばなければ5年ローンの仮案で置きます。金利は含めていません。",
+  description: (codes: readonly string[], timing: Timing | null) => usesCarPayment(codes, timing) ?
+    "選ばなければ5年ローンの仮案で置きます。金利は含めていません。" : "時期が決まれば、選んだ支払い方を使います。",
   codes: FIELD_CODE_RULES.car_payment_code.codes,
 };
 export const carPaymentText = (code: CarPayment | null) => code ? carPayments[code] : "5年ローン（仮案）";
@@ -235,7 +237,7 @@ export function fieldDisplay(f: Field, def: Definition) {
     const range = f.origin === "range" && config && rangeLabel(config, n);
     parts.push(range ? range + "　" + unit + text + "で置いています" : unit + text);
   }
-  if (eligible && f.key === "wish_car" && active.includes("budgetYen")) {
+  if (eligible && f.key === "wish_car" && active.includes("budgetYen") && usesCarPayment(codes, f.timing)) {
     parts.push(carPaymentText(f.carPaymentCode));
     if (f.carPaymentCode !== "cash") help.push("金利は含めていません。");
   }

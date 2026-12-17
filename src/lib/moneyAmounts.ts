@@ -1,5 +1,5 @@
 import { projectAssetsBreakdown } from "./calc";
-import { moneyText } from "./fieldDisplay";
+import { labels, moneyText } from "./fieldDisplay";
 import { provisionalRate } from "./fieldDefinitions";
 import { originCategory, weakestOrigin } from "./fieldStates";
 import { percentLabel } from "./format";
@@ -41,13 +41,17 @@ export function minimumText(n: number, ...compare: (number | null)[]) {
 export function incomeFigures(a: ActualIncome, current: number | null) {
   const { target, requiredYen, requiredAfter60Yen } = a;
   const comparisons = new Map<number, number[]>();
-  function pair(left: number, right: number) {
-    if (left === right) return;
+  function pair(left: number, right: number, exactRight = false) {
+    // 足りるときの目標は丸めずに出すので、同額でも比較から外さない。
+    if (left === right && !exactRight) return;
     comparisons.set(left, [...(comparisons.get(left) ?? []), right]);
-    comparisons.set(right, [...(comparisons.get(right) ?? []), left]);
+    if (!exactRight) comparisons.set(right, [...(comparisons.get(right) ?? []), left]);
   }
   const chart = target && !target.enough ? target : null;
-  if (a.stepped) pair(requiredYen, requiredAfter60Yen);
+  if (a.stepped) {
+    pair(requiredYen, requiredAfter60Yen);
+    if (target) pair(requiredAfter60Yen, target.actualYen, target.enough);
+  }
   if (chart) {
     pair(requiredYen, chart.actualYen);
     for (const point of chart.grid) {
@@ -98,8 +102,10 @@ export function assetModel(f: Fields) {
     (!totalYen || total > 0) && (!grownCurrentAssetsYen || grown > 0) &&
     Math.sign(gain) === Math.sign(contributionGainYen) &&
     (goal === null || consistent(totalYen, total, goal)))!;
-  const reason = (saving === null ? (pending(f.monthly_saving) ? "毎月の積立は要確認なので、" :
-    "積立は入っていないので、") + "今の資産だけが" :
+  // 未確認の説明は積立の入力行にある。旧入力の確認が必要で、行の説明が異なるときだけ補う。
+  const savingNote = f.monthly_saving.marks.includes("needs_confirmation") ? "毎月の積立は、" + labels.pendingHelp :
+    pending(f.monthly_saving) ? "" : "積立は入っていないので、";
+  const reason = (saving === null ? savingNote + "今の資産だけが" :
     saving === 0 ? "毎月の積立は0円なので、今の資産だけが" : "今の資産と、毎月の積立が、") +
     (rate === 0 ? "増えも減りもしないものとして置いています。" : rate < 0 ?
       "年" + percentLabel(-rate) + "ずつ減るものとして置いています。" : rateText + "で育つものとして置いています。");

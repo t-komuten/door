@@ -66,7 +66,6 @@ function Explanation({ view }: { view: MoneyView }) {
       <small>{i.source}</small>
       {i.funding && <>
         <p>{i.message}</p>
-        <p>{i.funding.premise}</p>
         <p>{i.funding.question}</p>
       </>}
       {i.noGoal && <p>{i.noGoal}</p>}

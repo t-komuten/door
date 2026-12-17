@@ -4,6 +4,7 @@ import { amountDefinition, amountHelp, fieldDisplay, inputText, isWish, labels, 
   type AmountDefinition, type Field, type Slot } from "./fieldDisplay";
 import { answer, toggleCode, buildChange, controls, hasAnswer, startDraft, type Draft, type FieldClient, type Phase } from "./fieldSave";
 import { lifePlanInputFrom, readPlan, type ReadPlan } from "./readAdapter";
+import { usesCarPayment } from "./lifePlanMapping";
 import type { Snapshot } from "./userData";
 
 export const copy = {
@@ -123,7 +124,8 @@ export function draftText(d: Draft, def: Definition) {
   const count = def.childCounts?.find(c => c.count === d.childCount)?.label;
   const amounts = slots(def.key, d.codes, d.words).map(k => d.numbers[k].raw);
   return [...picked, count, d.words, d.state === "undecided" && labels.undecided, d.timing && timings[d.timing],
-    ...amounts, def.key === "wish_car" && d.state === "confirmed" && amounts.length > 0 && d.carPaymentCode && carPayments[d.carPaymentCode],
+    ...amounts, def.key === "wish_car" && d.state === "confirmed" && amounts.length > 0 &&
+      usesCarPayment(d.codes, d.timing) && d.carPaymentCode && carPayments[d.carPaymentCode],
     ...(def.kind === "values" ? d.items : [])].filter(Boolean).join("・");
 }
 
@@ -162,7 +164,8 @@ export function prompt(s: Session, defs: ReturnType<typeof fieldDefinitions>) {
   if (!key) return null;
   const def = defs[key];
   const fallback = skipLabel(key, part);
-  if (part === "payment") return { kind: "payment", ...carPaymentQuestion, fallback } as const;
+  if (part === "payment") return { kind: "payment", ...carPaymentQuestion,
+    description: carPaymentQuestion.description(d.codes, d.timing), fallback } as const;
   if (part === "abroad") {
     const { heading, description } = defs.education_abroad;
     return { kind: "abroad", fallback, heading, description } as const;

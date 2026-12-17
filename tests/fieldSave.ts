@@ -185,7 +185,11 @@ for (const slot of ["rentMonthlyYen", "currentHomeMonthlyYen", "rentUntilPurchas
 for (const key of ["wish_education", "wish_car", "wish_big", "wish_oldage", "wish_travel"] as const)
   assert.equal(validDefinition({ ...def, key, monthly: undefined }), true);
 
-const sql = readFileSync("supabase/migrations/0010_stay_current_housing_cost.sql", "utf8");
+const migration = readFileSync("supabase/migrations/0011_car_payment.sql", "utf8");
+// 冒頭の移行時検査は保存 RPC の例外ではない。再定義された door7_codes から照合する。
+const firstFunction = migration.indexOf("create or replace function public.door7_codes(");
+assert.ok(firstFunction >= 0);
+const sql = migration.slice(firstFunction);
 const sqlConflicts = [...sql.matchAll(/raise exception '([^']+競合しました)'/g)].map(m => m[1]);
 assert.deepEqual(sqlConflicts.sort(), [...conflicts].sort());
 const fail = (message: string) => ({ error: { message }, data: null });
@@ -237,20 +241,21 @@ for (const [message, reason] of expectedReasons) {
   assert.deepEqual(classify(fail(message)), { kind: "rejected", reason });
   assert.deepEqual(classify(fail(message + "。")), { kind: "rejected", reason });
 }
-for (const [, message] of sql.matchAll(/raise exception '([^']+)'/g)) {
+const messages = [...sql.matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
+assert.equal(messages.filter(m => m.startsWith("選択コード")).length, 2);
+for (const message of messages) {
   if (!conflicts.includes(message) && message !== "ログインが必要です")
     assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: expectedReasons.get(message) }, message);
 }
-// 0007 では現在も参照される3つの補助関数だけを対象にする。
+// 0007 の定義を引き続き使う補助関数だけを対象にする。
 const helpers = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
-const reasons7 = ["codes", "text", "put"].flatMap(name => {
+const reasons7 = ["text", "put"].flatMap(name => {
   const start = helpers.indexOf("create function public.door7_" + name + "(");
   const end = helpers.indexOf("end $$;", start);
   assert.ok(start >= 0 && end > start);
   return [...helpers.slice(start, end).matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
 });
-assert.equal(reasons7.length, 5);
-assert.equal(reasons7.filter(m => m.startsWith("選択コード")).length, 2);
+assert.equal(reasons7.length, 3);
 for (const reason of reasons7) {
   const expected = expectedReasons.get(reason);
   assert.deepEqual(classify(fail(reason)), { kind: "rejected", reason: expected });
@@ -902,7 +907,6 @@ import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
   assert.ok(sheetSource.indexOf("{preview &&") < sheetSource.indexOf("{model.warning.map"));
   assert.equal(sheetSource.split('className="fe-impact"').length, 2);
 
-  const sql = readFileSync("supabase/migrations/0010_stay_current_housing_cost.sql", "utf8");
   for (const [key, path] of [["current_assets","current_assets_yen"], ["current_income","current_income_yen"],
     ["monthly_saving","monthly_saving_yen"]] as const) {
     assert.ok(sql.includes(path + "=case when k='" + key + "' then n"));
@@ -920,6 +924,11 @@ import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
   assert.ok(sql.includes("array['wantDetails',key_name,'budgetYen'],v->'budget_yen'"));
   assert.ok(sql.includes("array['wishTiming',key_name],v->'timing_code'"));
   const wish = { budget_yen: 72, timing_code: "within_3y" } as const;
+  assert.ok(sql.includes("public.door7_put(a,'{carPaymentCode}',v->'car_payment_code')"));
+  assert.ok(sql.includes("jsonb_build_object('car_payment_code',a->'carPaymentCode')"));
+  assert.deepEqual(previewSnapshot(blank, "wish_car", { state: "confirmed", choice_codes: ["maintain"],
+    value: { ...wish, car_payment_code: "loan_3y" } })?.assumptions,
+    { wantDetails: { car: { budgetYen: 72 } }, wishTiming: { car: "within_3y" }, carPaymentCode: "loan_3y" });
   for (const key of ["wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const) {
     const name = key.slice(5);
     assert.deepEqual(previewSnapshot(blank, key, { state: "confirmed", value: wish })?.assumptions,

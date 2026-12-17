@@ -2,7 +2,7 @@ import { definitions, revisit } from "./entrance";
 import { moneyDefinitions, pensionEnded } from "./fieldDefinitions";
 import { carPaymentText, fieldDisplay, isNegative, labels, moneyText, timingVisible, type Definition } from "./fieldDisplay";
 import { hasAnswer, previewSnapshot, type Impact } from "./fieldSave";
-import { calculateLifePlan, type ActualIncome, type LifePlanInput } from "./lifePlanMapping";
+import { calculateLifePlan, usesCarPayment, type ActualIncome, type LifePlanInput } from "./lifePlanMapping";
 import { assetModel, incomeFigures, minimumText, pending, sourceOf, stepText, usable, type Fields } from "./moneyAmounts";
 import { lifePlanInputFrom, readPlan, type ReadField, type ReadPlan } from "./readAdapter";
 import type { Snapshot } from "./userData";
@@ -65,7 +65,8 @@ function wishes(f: Fields, defs: Definitions) {
     const label = names[key];
     return { key, label, budget, excluded, help, badge: display.badge,
       answer: choices.join("、") + (positive && field.key === "wish_car" && !pair &&
-        (choices.length || field.ownWords) ? (choices.length ? "・" : "") + carPaymentText(field.carPaymentCode) : ""),
+        usesCarPayment(codes, field.timing) && (choices.length || field.ownWords) ?
+        (choices.length ? "・" : "") + carPaymentText(field.carPaymentCode) : ""),
       chip: positive && choices.length ? label + "・" + choices.join("、") + (budget || missing &&
         (codes.includes("rent") || codes.includes("stay_current")) ? "（金額はまだ）" : "") : "",
       words: [field.ownWords, field.legacyNote].filter((v): v is string => !!v),
@@ -88,7 +89,7 @@ function expenseRows(plan: Plan, f: Fields, defs: Definitions) {
       label += "（" + (f.wish_car.codes.includes("two_cars") ? "2台分の合計を、" : "") + "10年ごとに" + expenses!.car.purchases + "回分）";
     }
     let note = key === "purchase" ? defs.housing.amount!.note!(f.housing.timing) : null;
-    if (key === "car") {
+    if (key === "car" && usesCarPayment(f.wish_car.codes, f.wish_car.timing)) {
       const code = f.wish_car.carPaymentCode;
       label += "　" + carPaymentText(code);
       if (code !== "cash") note = "金利は含めていません。" + (expenses!.car.paymentClamped ?
@@ -157,7 +158,7 @@ function fundingQuestion(age: number, year: number, expenses: NonNullable<Plan["
   const positive = assets !== null && assets > 0;
   const premise = positive ? "入れた今の資産は、全部を計画に使えるものとして、すでに計算に入っています。" :
     assets === 0 ? "今の資産は0円で置いています。" :
-    pending(f.current_assets) ? "今の資産は要確認なので、計算には入れていません。" :
+    pending(f.current_assets) ? "今の資産は、" + labels.pendingHelp :
     f.current_assets.state === "unknown" ? "今の資産は分からないままなので、計算には入れていません。" :
     "今の資産は、まだ計算に入れていません。";
   const question = "この時期のお金は、どう用意しますか。資産から" + (positive ? "、ほかにも" : "") +

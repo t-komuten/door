@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { adjust, askOne, begin, budgetPrompt, choose, copy, EntranceSave, entranceView, followups, pending, progress, prompt,
+import { adjust, askOne, begin, budgetPrompt, choose, copy, draftText, EntranceSave, entranceView, followups, pending, progress, prompt,
   revisit, sequence, skip, skipLabel, step, type Session } from "../src/lib/entrance";
 import { optionsFor } from "../src/lib/fieldDisplay";
 import { fieldDefinitions, order, type Question } from "../src/lib/fieldDefinitions";
@@ -126,6 +126,16 @@ for (const code of ["maintain", "two_cars", "", "other"]) {
   assert.equal(prompt(payment, defs)?.description, "選ばなければ5年ローンの仮案で置きます。金利は含めていません。");
   assert.equal(step(payment).save, true);
   assert.deepEqual(pending(payment).change?.value, { budget_yen: null, timing_code: "within_3y", car_payment_code: null });
+  for (const timing of [null, "timing_undecided"] as const) {
+    const d = { ...payment.draft, timing, carPaymentCode: "loan_7y" as const };
+    const next = { ...payment, draft: d };
+    const question = prompt(next, defs);
+    assert.equal(question?.heading, "車のお金は、どう払う形で置きますか？");
+    assert.equal(question?.description, code === "other" ? "時期が決まれば、選んだ支払い方を使います。" :
+      "選ばなければ5年ローンの仮案で置きます。金利は含めていません。");
+    assert.equal(draftText(d, defs.wish_car).includes("7年ローン"), code !== "other");
+    assert.deepEqual(pending(next).change?.value, { budget_yen: null, timing_code: timing, car_payment_code: "loan_7y" });
+  }
   assert.equal(prompt(amount, defs)?.description?.endsWith("決めていなければ、予算はあとで大丈夫です。"), true);
 }
 const home = step(begin(empty, "review", 7), draft("housing", "buy")).next;

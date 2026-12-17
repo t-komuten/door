@@ -210,7 +210,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
               {f.key === "wish_car" && timing && <>
                 {editors}
                 <div className="fe-label">{carPaymentQuestion.heading}</div>
-                <p>{carPaymentQuestion.description}</p>
+                <p>{carPaymentQuestion.description(d.codes, d.timing)}</p>
                 <div className="fe-chips">{carPaymentQuestion.codes.map(code =>
                   <Chip key={code} selected={d.carPaymentCode === code}
                     click={() => update({ ...d, carPaymentCode: d.carPaymentCode === code ? null : code })}>

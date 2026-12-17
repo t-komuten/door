@@ -97,6 +97,31 @@ const age26 = view(sample(26));
 assert.equal(age26.income!.required, "約520万円");
 assert.equal(age26.grid!.find(p => p.year === 5)!.text, "約511万円");
 
+// 足りる場合は図がなく、目標は円単位のまま。段のあとの必要額と直接比較する。
+const enoughStep = withRow({ ...sample(52,0,5100000), assumptions: { monthlyLivingYen: 102000 } },
+  row("income_after_60",["seventy_percent"]));
+const enoughIncome = view(enoughStep).income!;
+assert.equal(enoughIncome.chart, null);
+assert.equal(enoughIncome.after, "60歳から64歳までは、その7割の約352万円で数えています。");
+assert.equal(enoughIncome.goal, "357万円");
+const enoughInput = lifePlanInputFrom(readPlan(enoughStep));
+for (let age = 51; age <= 59; age++) {
+  for (const incomeAfter60 of [0.5,0.7] as const) {
+    for (const livingMonthlyYen of [50000,102000,200000]) {
+      const input = { ...enoughInput, age, incomeAfter60, livingMonthlyYen };
+      const required = calculateLifePlan(input).actual!.requiredYen;
+      for (const currentIncomeYen of [required, required + 1, required + 50000]) {
+        const a = calculateLifePlan({ ...input, currentIncomeYen }).actual!;
+        assert.ok(a.stepped && a.target?.enough);
+        const figures = incomeFigures(a, currentIncomeYen);
+        assert.ok(a.target!.actualYen >= a.requiredAfter60Yen);
+        assert.equal(Math.sign(shown(figures.goal!) - shown(figures.after60!)),
+          Math.sign(a.target!.actualYen - a.requiredAfter60Yen));
+      }
+    }
+  }
+}
+
 // 段の両側が10万円単位で同じ表示になる小額帯。図がないときも内訳に段の説明がある。
 const smallStep = withRow({ ...sample(52,5000000,1), assumptions: {
   monthlyLivingYen: 8685, wantDetails: { education: { budgetYen: 3000000 } },

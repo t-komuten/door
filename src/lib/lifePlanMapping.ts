@@ -30,6 +30,12 @@ export interface LifePlanInput extends Omit<AnnualCashflowInput, "recurring" | "
 }
 
 const years = { within_1y: 1, within_3y: 3, within_5y: 5, within_10y: 10, timing_undecided: null };
+const timingYear = (timing: Timing) => timing == null ? null : years[timing];
+
+export function usesCarPayment(codes: readonly string[], timing: Timing) {
+  return !codes.includes("other") || timingYear(timing) !== null;
+}
+
 const negative = new Set(["not_buy", "no_car", "no_travel", "no_children", "not_applicable", "nothing"]);
 
 function selected(item: Item<keyof typeof FIELD_CODE_RULES>) {
@@ -49,7 +55,6 @@ function positive(value: number | null): value is number {
 function mapExpenses(input: LifePlanInput, age: number) {
   const { lifeYears, workingYears } = planYears(age);
   const clamp = (year: number) => Math.min(lifeYears, Math.max(1, year));
-  const timingYear = (timing: Timing) => timing == null ? null : years[timing];
   const recurring: AnnualCashflowInput["recurring"][number][] = [];
   const oneTime: AnnualCashflowInput["oneTime"][number][] = [];
   const car = { purchases: 0, paymentClamped: false };
@@ -115,7 +120,7 @@ function mapExpenses(input: LifePlanInput, age: number) {
       }
       const other = codes.includes("other");
       const scheduled = timingYear(item.timing);
-      if (other && scheduled === null) {
+      if (!usesCarPayment(codes, item.timing)) {
         car.purchases = 1;
         once(key, yen, null);
         continue;
@@ -214,17 +219,18 @@ function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], in
     actual.fundingConstraint = { year: earlyYear, horizonYears: h };
     return unavailable("earlyConstraint");
   }
-  const start = toBasis(current);
+  // calculatedTarget は基準尺度（grossYen は切り上げた整数、line は端数可）。実額は actual を使う。
+  const start = enough ? Math.ceil(toBasis(current)) : toBasis(current);
   const grossYen = enough ? start : Math.ceil(toBasis(minimum));
   const years = [1, 3, 5, h].filter((year, index, all) => year <= h && all.indexOf(year) === index);
   const line = years.map(year => ({ year, grossYen: start + (grossYen - start) * year / h }));
 
   const end = Math.ceil(minimum);
-  // 不足時は端数を切り上げ、足りる場合の f×C は最も近い円にする。
+  // 足りる場合も必要額と同じく、実額の端数を切り上げる。
   const point = (year: number): ActualPoint => {
     const scale = stepped && age + year - 1 >= 60 ? tenth : 10;
     const yen = (current * (h - year) + end * year) * scale / (10 * h);
-    return { year, actualYen: enough ? Math.round(yen) : Math.ceil(yen) };
+    return { year, actualYen: Math.ceil(yen) };
   };
   const crosses = !after && destinationAge >= 60;
   const plot = [...new Set([0, ...years, ...(crosses ? [60 - age, 61 - age] : [])])].sort((a,b) => a-b);
