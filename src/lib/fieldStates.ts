@@ -74,6 +74,7 @@ export const FIELD_CODE_RULES = {
   "wish_big": {"single": false, "codes": ["nothing", "large_replacement", "hobby", "business_investment", "learning", "other"], "exclusive": ["nothing", "other"]},
   "income_after_60": {"single": true, "codes": ["keep", "seventy_percent", "fifty_percent"], "exclusive": []},
   "route": {"single": true, "codes": ["baseline", "internal", "combo", "transfer", "independent", "check"], "exclusive": []},
+  "car_payment_code": {"single": true, "codes": ["cash", "loan_3y", "loan_5y", "loan_7y"], "exclusive": []},
   "timing_code": {"single": true, "codes": ["within_1y", "within_3y", "within_5y", "within_10y", "timing_undecided"], "exclusive": []},
   "job_content_code": {"single": true, "codes": ["specialist_tech", "sales_customer", "planning_management", "operations", "other", "unknown"], "exclusive": []},
   "usable_time_code": {"single": true, "codes": ["none", "weekly_2h", "weekly_5h", "weekly_10h", "unknown"], "exclusive": []},
@@ -95,6 +96,7 @@ export type FieldValue<K extends FieldKey> =
     rent_until_purchase_yen: number | null;
     current_home_monthly_yen: number | null;
   } :
+  K extends "wish_car" ? WishValue & { car_payment_code: Code<"car_payment_code"> | null } :
   K extends `wish_${string}` ? WishValue :
   K extends "route" ? {
     uplift_yen: number | null;

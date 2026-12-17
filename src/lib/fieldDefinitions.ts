@@ -1,6 +1,6 @@
 import { planYears } from "./annualCashflow";
 import { FIELD_CODE_RULES } from "./fieldStates";
-import { NUMBER_SPECS as numbers, WISH_BUDGET_SPECS as budgets } from "./format";
+import { percentLabel, NUMBER_SPECS as numbers, WISH_BUDGET_SPECS as budgets } from "./format";
 import { isNegative, labels, type AmountDefinition, type Definition, type Timing } from "./fieldDisplay";
 
 export const order = [
@@ -180,4 +180,36 @@ export function fieldDefinitions(age: number | null, abroad?: Definition["relate
       description: "1つに絞らなくて大丈夫です。書かなくても進めます。", itemActions: { add: "足す", remove: "外す" },
       calculated: false, remove: true, unknown: false, undecided: false, words: false },
   };
+}
+
+export const provisionalRate = 0.05;
+export const pensionEnded = "年金は84歳の年までで数えているので、この計算には入っていません。";
+export function moneyDefinitions(age: number | null, initialMonth: string) {
+  const rate = "年" + percentLabel(provisionalRate) + "（仮案）";
+  function number(key: Definition["key"], heading: string, shortName: string, description: string,
+    spec: AmountDefinition["spec"], unit: string, unknown = false): Definition {
+    return { key, heading, shortName, description, kind: "number", calculated: key !== "target_assets",
+      remove: true, unknown, amount: { heading: shortName, spec, unit, boundary: "" } };
+  }
+  const annual_return_rate = number("annual_return_rate", "資産の育ち方は、年どれくらい？", "資産の育ち方",
+    "資産の見込みだけに使います。必要な年収には入れていません。実際にどう育つかは分からないので、目安として置いてください。決めていなければ、" +
+    rate + "で数えます。", numbers.annualReturnPercent, "");
+  annual_return_rate.amount!.provisionalText = rate;
+  return {
+    income_after_60: { key: "income_after_60", heading: "60歳以降の収入は、どう置きますか？", shortName: "60歳以降の収入",
+      description: "60歳から64歳までの年収を、60歳前と比べてどう置くかです。65歳からは本人の収入なしで数えます。決めていなければ、7割（仮案）で数えます。",
+      kind: "choice", calculated: true, options: options("income_after_60", ["保つ", "7割", "5割"]), undecided: true, remove: true },
+    target_assets: number("target_assets", "10年後に持っていたい資産は、どれくらい？", "資産目標",
+      "資産目標は、10年後に持っていたい額です。「老後のゆとり」とは別のもので、必要な年収には足していません。", numbers.assetsYen, ""),
+    monthly_saving: number("monthly_saving", "毎月の積立は、いまどれくらい？（任意）", "毎月の積立",
+      "いま積み立てている額を、そのまま入れてください。入れなければ、積立なしの見込みのままです。", numbers.monthlyYen, "月"),
+    annual_return_rate,
+    pension_monthly: number("pension_monthly", "年金は、月にいくらくらい？（任意）", "年金",
+      (age !== null && age >= 65 ? "いま受け取っている" : "65歳から受け取る") + "年金の、毎月の目安です。分からなければ、「分からない」で大丈夫です。" +
+      (age !== null && age >= 85 ? pensionEnded : ""), numbers.monthlyYen, "月", true),
+    spouse_income: number("spouse_income", "配偶者の手取りは、年にいくらくらい？（任意）", "配偶者の手取り",
+      "働く年数のあいだ、入れた額をそのまま足します。いなければ、入れなくて大丈夫です。", numbers.annualIncomeYen, "年", true),
+    next_step: { key: "next_step", heading: "今月は、どんな一歩にしますか？", shortName: "今月の一歩",
+      description: "", kind: "next_step", monthLabel: "年月", initialMonth, calculated: false, remove: true, unknown: true },
+  } satisfies Record<string, Definition>;
 }

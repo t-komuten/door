@@ -26,6 +26,8 @@ export interface AnnualCashflow {
   lifetimeYen: number | null;
   items: (Expense & { kind: "yearly" | "once" })[];
   requiredIncomeYen: number | null;
+  // 60歳以降から始める場合、基準額の切り上げ前に割合を適用する。
+  requiredActualYen: number | null;
   bindingConstraint: { year: number; expenses: Expense[] } | null;
   lifetimeOnlyIncomeYen: number | null;
   timingEffectYen: number | null;
@@ -73,7 +75,7 @@ function calculate(input: AnnualCashflowInput, constraints?: AnnualConstraint[])
   if (age == null || !Number.isSafeInteger(age) || age < 0) {
     return {
       lifeYears: null, workingYears: null, lifetimeYen: null, items: [],
-      requiredIncomeYen: null, bindingConstraint: null, lifetimeOnlyIncomeYen: null,
+      requiredIncomeYen: null, requiredActualYen: null, bindingConstraint: null, lifetimeOnlyIncomeYen: null,
       timingEffectYen: null, usedProvisionalAfter60: false, currentAssetsMissing,
       unscheduled: [], destination: null, requiredUpliftYen: null, continuedOutlook: null,
       uncoveredShortfallYen: null,
@@ -110,6 +112,7 @@ function calculate(input: AnnualCashflowInput, constraints?: AnnualConstraint[])
   let cumulativePercent = 0;
   let maxIncome = 0;
   let finalIncome = 0;
+  let maxActual = 0;
   let bindingConstraint: AnnualCashflow["bindingConstraint"] = null;
   let uncoveredShortfallYen = 0;
   for (let t = 1; t <= lifeYears; t++) {
@@ -131,15 +134,20 @@ function calculate(input: AnnualCashflowInput, constraints?: AnnualConstraint[])
     finalIncome = gap * 100 / cumulativePercent;
     if (finalIncome > maxIncome) {
       maxIncome = finalIncome;
+      // 全就労年が60歳以降なら分母の f と分子の f が約分できる。
+      maxActual = age < 60 ? finalIncome : gap * 100 / (70 * Math.min(t, workingYears));
       bindingConstraint = { year: t, expenses: yearExpenses };
     }
   }
 
   const canCalculateIncome = workingYears > 0 && lifetimeYen > 0;
   const requiredIncomeYen = canCalculateIncome ? Math.ceil(maxIncome) : null;
+  const requiredActualYen = canCalculateIncome ? Math.ceil(maxActual) : null;
+  const current = amount(currentIncomeYen ?? 0);
+  const currentBasis = age < 60 ? current : current * 70 / after60Percent;
   const lifetimeOnlyIncomeYen = canCalculateIncome ? Math.ceil(finalIncome) : null;
   return {
-    lifeYears, workingYears, lifetimeYen, items, requiredIncomeYen, bindingConstraint,
+    lifeYears, workingYears, lifetimeYen, items, requiredIncomeYen, requiredActualYen, bindingConstraint,
     lifetimeOnlyIncomeYen,
     timingEffectYen: requiredIncomeYen == null || lifetimeOnlyIncomeYen == null
       ? null : requiredIncomeYen - lifetimeOnlyIncomeYen,
@@ -147,7 +155,7 @@ function calculate(input: AnnualCashflowInput, constraints?: AnnualConstraint[])
     currentAssetsMissing, unscheduled,
     destination: workingYears === 0 ? "none" : workingYears < 10 ? "age65" : "in10Years",
     requiredUpliftYen: requiredIncomeYen == null || currentIncomeYen == null
-      ? null : Math.max(0, requiredIncomeYen - amount(currentIncomeYen)),
+      ? null : current >= requiredActualYen! ? 0 : Math.ceil(requiredIncomeYen - currentBasis),
     // 伸びの入力有無だけを区別し、見込みの線や目標年収は計算しない。
     continuedOutlook: workingYears === 0 ? null
       : input.incomeGrowthYenPerYear == null ? "undetermined" : "growthProvided",

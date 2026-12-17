@@ -62,6 +62,7 @@ export interface WishDetail {
 // plans.assumptions に持つ、テーブル化していない設定・言葉。
 export interface Assumptions {
   housingRent?: { timingCode?: FieldCode<"timing_code">; monthlyRentYen?: number; rentUntilPurchaseYen?: number; currentHomeMonthlyYen?: number | null };
+  carPaymentCode?: FieldCode<"car_payment_code"> | null;
   wishTiming?: Partial<Record<"car" | "travel" | "education" | "oldage" | "big", FieldCode<"timing_code">>>;
   familyChildCount?: 1 | 2 | 3;
   incomeGrowthYenPerYear?: number;

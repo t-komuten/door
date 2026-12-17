@@ -1,9 +1,21 @@
 import { FIELD_CODE_RULES, originCategory, weakestOrigin, type FieldCode, type FieldKey } from "./fieldStates";
 import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
 import { parseNumberInput, percentLabel, type NumberInputSpec } from "./format";
+import { usesCarPayment } from "./lifePlanMapping";
 
 export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite">;
 export type Field = ReadPlan["fields"][EditableKey];
+export type CarPayment = FieldCode<"car_payment_code">;
+export const carPayments = {
+  cash: "現金", loan_3y: "3年ローン", loan_5y: "5年ローン", loan_7y: "7年ローン",
+} satisfies Record<CarPayment, string>;
+export const carPaymentQuestion = {
+  heading: "車のお金は、どう払う形で置きますか？",
+  description: (codes: readonly string[], timing: Timing | null) => usesCarPayment(codes, timing) ?
+    "選ばなければ5年ローンの仮案で置きます。金利は含めていません。" : "時期が決まれば、選んだ支払い方を使います。",
+  codes: FIELD_CODE_RULES.car_payment_code.codes,
+};
+export const carPaymentText = (code: CarPayment | null) => code ? carPayments[code] : "5年ローン（仮案）";
 export type Timing = FieldCode<"timing_code">;
 export const timings = {
   within_1y: "1年以内", within_3y: "3年以内", within_5y: "5年以内",
@@ -14,6 +26,7 @@ export type Range = { label: string; yen: number };
 export type AmountDefinition = {
   heading: string; shortName?: string; unit: string; boundary: string; ranges?: readonly Range[];
   note?: (timing: Timing | null) => string | null;
+  provisionalText?: string;
   spec: NumberInputSpec | "age"; step?: number; clear?: string;
 };
 export type Definition = {
@@ -31,6 +44,8 @@ export type Definition = {
   related?: { heading: string; current: string; open?: () => void };
   childCounts?: readonly { count: 1 | 2 | 3; label: string }[];
   itemActions?: { add: string; remove: string };
+  // next_step の保存済み年月・本文がどちらも無い場合だけ使用。
+  initialMonth?: string;
   monthLabel?: string; timingHeading?: string;
 };
 
@@ -149,7 +164,7 @@ export const labels = {
   pendingEmpty: "この項目を開いて決めるまで、いまの答えとしては置いていません。",
   stayPrevious: "以前入れていた金額と時期は残していますが、計算には入れていません。",
   pendingValue: "いま見えているのは以前の入力です。", pendingHelp: "この項目を開いて決めるまで、計算に入れていません。",
-  needs: "以前の入力は、書いてあったまま残しています。計算には入れていません。答え直すと、計算に入ります。",
+  needs: "以前の入力は、書いてあったまま残しています。計算には入れていません。答え直すと、計算に入れられます。",
   living: "この額に家賃などの住まいの費用が入っているかは、まだ選んでいません。この額のまま計算に入れています。",
   pair: "以前は1台分の額を聞いていました。2台分の合計を入れ直すまで、車は計算に入れていません。",
   rent: "家賃が入っていないので、住まいの費用は計算に入れていません。",
@@ -199,7 +214,8 @@ export function fieldDisplay(f: Field, def: Definition) {
       const count = def.childCounts?.find(c => c.count === f.childCount);
       if (count) parts.push(count.label);
     }
-    if ("timing" in f && f.timing && timingVisible(key, codes, f.ownWords ?? "")) parts.push(timings[f.timing]);
+    if ("timing" in f && f.timing && (key !== "wish_car" || state !== "undecided") &&
+        timingVisible(key, codes, f.ownWords ?? "")) parts.push(timings[f.timing]);
   }
   if ("month" in f && f.month) parts.push(f.month);
   if ("text" in f && f.text) parts.push(f.text);
@@ -220,6 +236,10 @@ export function fieldDisplay(f: Field, def: Definition) {
     included = def.calculated;
     const range = f.origin === "range" && config && rangeLabel(config, n);
     parts.push(range ? range + "　" + unit + text + "で置いています" : unit + text);
+  }
+  if (eligible && f.key === "wish_car" && active.includes("budgetYen") && usesCarPayment(codes, f.timing)) {
+    parts.push(carPaymentText(f.carPaymentCode));
+    if (f.carPaymentCode !== "cash") help.push("金利は含めていません。");
   }
   let badge: string | null = null;
   const zero = marks.includes("zero_for_calculation");
@@ -267,4 +287,8 @@ export function fieldDisplay(f: Field, def: Definition) {
     codes.includes("rent") ? labels.rent : codes.includes("stay_current") ? labels.stay :
     f.timing === "timing_undecided" ? labels.laterTiming : labels.noTiming);
   return { badge, value: parts.join("・"), previous, help, included, origin, category };
+}
+
+export function provisionalPlaceholder(f: Field, config: AmountDefinition) {
+  return f.key === "annual_return_rate" && f.value === null ? config.provisionalText : undefined;
 }

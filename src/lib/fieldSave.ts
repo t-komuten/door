@@ -1,9 +1,9 @@
 import { FIELD_KEYS, type ApplyFieldChangeRPC, type FieldChange, type FieldValue } from "./fieldStates";
 import { readPlan } from "./readAdapter";
 import { SESSION_EXPIRED, type Submit } from "./submission";
-import { validVersion, type LoadUserDataResult, type Snapshot } from "./userData";
+import { EMPTY_PROFILE, validVersion, type LoadUserDataResult, type Snapshot } from "./userData";
 import {
-  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, shortName, slots, validCodes,
+  carPayments, type CarPayment, amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, shortName, slots, validCodes,
   type AmountDefinition, type Definition, type EditableKey, type Field, type Slot, type Timing,
 } from "./fieldDisplay";
 
@@ -14,7 +14,7 @@ export type Change<K extends EditableKey = EditableKey> = FieldChange<K> |
   } : never);
 type Entry = { raw: string | null; method?: "range" | "direct"; range?: string };
 export type Draft = {
-  state: Answer; codes: string[]; words: string; timing: Timing | null;
+  state: Answer; codes: string[]; words: string; timing: Timing | null; carPaymentCode: CarPayment | null;
   numbers: Record<Slot, Entry>; typed: boolean; living?: "includes" | "excludes";
   text: string; month: string; items: string[]; childCount: 1 | 2 | 3 | null;
 };
@@ -31,6 +31,8 @@ export function validDefinition(def: Definition) {
     key === "scene" || key.startsWith("story_") ? "text" :
     key === "values" || key === "next_step" ? key : "number";
   return FIELD_KEYS.includes(key) && !["route", "income_growth", "chat_sentence", "document_invite"].includes(key)
+    && (def.initialMonth === undefined || (key === "next_step" && typeof def.initialMonth === "string" &&
+      /^\d{4}-(0[1-9]|1[0-2])$/.test(def.initialMonth)))
     && kind === expected && (!def.undecided || allowsUndecided(key))
     && !(key === "age" && def.unknown)
     && !(key.startsWith("milestone_") && (def.remove || def.unknown))
@@ -42,7 +44,9 @@ export function validDefinition(def: Definition) {
     && (kind !== "values" || !!def.itemActions) && (kind !== "next_step" || !!def.monthLabel);
 }
 
-export function startDraft(f: Field): Draft {
+export function startDraft(f: Field, def?: Definition): Draft {
+  const initialMonth = f.key === "next_step" && !f.text && !f.month && def?.key === f.key && validDefinition(def)
+    ? def.initialMonth : undefined;
   const amounts = savedAmounts(f);
   const entry = (slot: Slot): Entry => ({
     raw: amounts[slot] == null ? null : inputText(f.key, amounts[slot]),
@@ -54,9 +58,10 @@ export function startDraft(f: Field): Draft {
   return {
     state, codes: invalid || state !== "confirmed" || (f.key === "income_after_60" && f.state !== "confirmed") ? [] : codes,
     words: f.ownWords ?? "", timing: "timing" in f ? f.timing : null,
+    carPaymentCode: f.key === "wish_car" ? f.carPaymentCode : null,
     numbers: { value: entry("value"), budgetYen: entry("budgetYen"), rentMonthlyYen: entry("rentMonthlyYen"),
       currentHomeMonthlyYen: entry("currentHomeMonthlyYen"), rentUntilPurchaseMonthlyYen: entry("rentUntilPurchaseMonthlyYen") },
-    typed: false, text: "text" in f ? f.text ?? "" : "", month: "month" in f ? f.month ?? "" : "",
+    typed: false, text: "text" in f ? f.text ?? "" : "", month: "month" in f ? f.month ?? initialMonth ?? "" : "",
     items: "items" in f && f.items.length ? [...f.items] : [""],
     childCount: f.key === "family" ? f.childCount : null,
   };
@@ -86,7 +91,7 @@ function meaning(def: Definition, d: Draft) {
     const parsed = readNumber(raw, config.spec, false);
     return parsed.ok && parsed.value !== null ? parsed.value : raw;
   });
-  return JSON.stringify([state, codes, words, timing, childCount, text, month, items, values]);
+  return JSON.stringify([state, codes, words, timing, d.carPaymentCode, childCount, text, month, items, values]);
 }
 export function numberFields(def: Definition, d: Draft) {
   return slots(def.key, d.codes, d.words).map(slot => ({
@@ -122,10 +127,12 @@ export const hints = {
   numberImpact: "数字を入れると、計画のどこが変わるかをここで確認できます。",
   choiceImpact: "選ぶと、計画のどこが変わるかをここで確認できます。",
 };
-export type Impact = (draft: Draft) => `保存すると、${string}` | "ageMissing" | null;
-export function impactText(def: Definition, d: Draft, impact?: Impact) {
+export type Impact = (draft: Draft, change: Change | null, basis?: Snapshot) =>
+  `保存すると、${string}` | `保存しても、${string}` | "none" | "ageMissing" | null;
+export function impactText(def: Definition, d: Draft, impact?: Impact, change: Change | null = null, basis?: Snapshot) {
   if (!impact) return null;
-  const text = impact(d);
+  const text = impact(d, change, basis);
+  if (text === "none") return null;
   return text === "ageMissing" ? hints.ageMissing :
     text ?? (def.kind === "number" ? hints.numberImpact : hints.choiceImpact);
 }
@@ -140,6 +147,7 @@ export function warnings(f: Field, def: Definition, d: Draft): string[] {
     if (f.key === "wish_education") notes.push(hints.abroad);
   } else if (d.state === "unknown") {
     const clearsValue = previous || ("codes" in f && f.codes.length > 0) ||
+      (f.key === "wish_car" && f.carPaymentCode !== null) ||
       ("timing" in f && f.timing !== null) || ("text" in f && f.text !== null) ||
       ("items" in f && f.items.length > 0) || (f.key === "family" && f.childCount !== null) ||
       (f.key === "next_step" && f.month !== null);
@@ -205,6 +213,7 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   const { state, codes } = d;
   const invalid = (error: string) => ({ change: null, error });
   if (!["confirmed", "unknown", "unset", "undecided"].includes(state) ||
+      (d.carPaymentCode !== null && (key !== "wish_car" || !Object.hasOwn(carPayments, d.carPaymentCode))) ||
       (d.timing !== null && !Object.hasOwn(timings, d.timing))) return invalid(hints.reselect);
   if (d.childCount !== null && ![1,2,3].includes(d.childCount)) return invalid(hints.childCount);
   if (key !== def.key || !validDefinition(def) || !validCodes(key, codes) ||
@@ -238,7 +247,7 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
       (!d.living || (d.living === "includes" && numbers.value === amounts.value))) return invalid(hints.living);
   if (f.marks.includes("two_car_total_unconfirmed") && !isNegative(codes) &&
       (!d.numbers.budgetYen.method || numbers.budgetYen == null)) return invalid(hints.pair);
-  const origin: "range" | "direct" = range && !d.typed && meaning(def, d) !== meaning(def, startDraft(f))
+  const origin: "range" | "direct" = range && !d.typed && meaning(def, d) !== meaning(def, startDraft(f, def))
     ? "range" : "direct";
   const confirmed = { ...common, state: "confirmed" as const, origin };
   let value: Change["value"];
@@ -263,14 +272,16 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
       value = { current_home_monthly_yen: numbers.currentHomeMonthlyYen ?? null };
   } else if (isWish(key) && !isNegative(codes)) {
     const wish = { budget_yen: numbers.budgetYen ?? null, timing_code: codes.includes("rent") ? null : d.timing };
-    value = key !== "housing" ? wish : { ...wish, monthly_rent_yen: numbers.rentMonthlyYen ?? null,
+    if (key === "wish_car") value = { ...wish, car_payment_code: d.carPaymentCode };
+    else if (key !== "housing") value = wish;
+    else value = { ...wish, monthly_rent_yen: numbers.rentMonthlyYen ?? null,
       current_home_monthly_yen: null, rent_until_purchase_yen: numbers.rentUntilPurchaseMonthlyYen ?? null };
   }
   // キーごとの許可コードは上で FIELD_CODE_RULES に照合済み。
   return finish({ ...confirmed, ...(value ? { value } : {}) } as Change);
 }
 
-export function inspectDraft(f: Field, def: Definition, d: Draft, initial = startDraft(f)) {
+export function inspectDraft(f: Field, def: Definition, d: Draft, initial = startDraft(f, def)) {
   const built = buildChange(f, def, d);
   const needs = f.marks.includes("needs_confirmation") || ("codes" in f && !validCodes(f.key, f.codes));
   const pair = f.marks.includes("two_car_total_unconfirmed");
@@ -419,6 +430,7 @@ function leaves(f: Field): Record<string, unknown> {
   if ("value" in f) return { [f.key === "age" ? "age" : f.key === "annual_return_rate" ? "rate" : "yen"]: f.value };
   if (f.key === "family") return { child_count: f.childCount };
   if ("budgetYen" in f) return { budget_yen: f.budgetYen, timing_code: f.timing,
+    ...(f.key === "wish_car" && { car_payment_code: f.carPaymentCode }),
     ...(f.key === "housing" && { current_home_monthly_yen: f.currentHomeMonthlyYen,
       monthly_rent_yen: f.rentMonthlyYen, rent_until_purchase_yen: f.rentUntilPurchaseMonthlyYen }) };
   if ("items" in f) return { items: f.items };
@@ -433,7 +445,7 @@ function fingerprint(f: Field) {
     "manual" in f ? f.manual : null]);
 }
 
-// 0010 door8_change の profile_item / state_only と同じ分類（編集対象のみ）。
+// 0011 door8_change の profile_item / state_only と同じ分類（編集対象のみ）。
 function sharedKind(key: EditableKey) {
   switch (key) {
     case "age": case "current_income": case "current_assets": case "monthly_saving": return "profile";
@@ -455,12 +467,20 @@ export function saveBasis(draft: Snapshot, latest: Snapshot | null, before: Fiel
   return newer ? latest : draft;
 }
 
+function keepCarValues(change: Change) {
+  const codes: readonly string[] = change.choice_codes ?? [];
+  return change.state === "undecided" || codes.includes("no_car");
+}
+
 function projection(f: Field, change: Change) {
   const values = leaves(f);
   return [f.state, f.origin, f.confidence, f.ownWords, "codes" in f ? f.codes : [],
     Object.keys(change.value ?? {}).map(k => values[k]), f.unreadableCodes];
 }
 export function resolveUncertain(before: Field, now: Field, change: Change): "same" | "unchanged" | "compare" {
+  if (before.key === "wish_car" && now.key === "wish_car" &&
+      (now.version === before.version || keepCarValues(change)) &&
+      JSON.stringify(leaves(before)) !== JSON.stringify(leaves(now))) return "compare";
   const current = JSON.stringify(projection(now, change));
   if (now.version === before.version)
     return current === JSON.stringify(projection(before, change)) ? "unchanged" : "compare";
@@ -611,4 +631,80 @@ export function closeAction(dirty: boolean, warned: boolean, via: "cancel" | "ba
 export function numberError(message: string | null, blurred: boolean, attempted: boolean, entry?: Entry) {
   const invalidSavedValue = !!entry?.raw?.trim() && !entry.method;
   return blurred || attempted || invalidSavedValue ? message : null;
+}
+
+// 表示専用。状態行を差し替え、項目の変更を複製へ反映する。
+// 0011 の保存先と対照。旧値を採用するかは readPlan が決める。
+export function previewSnapshot(snapshot: Snapshot, key: EditableKey, change: Change): Snapshot | null {
+  const wish = (name: string) => ({
+    budget_yen: ["assumptions", "wantDetails", name, "budgetYen"],
+    timing_code: ["assumptions", "wishTiming", name],
+  });
+  const paths: Partial<Record<EditableKey, Record<string, string[]>>> = {
+    monthly_living: { yen: ["assumptions", "monthlyLivingYen"] },
+    current_income: { yen: ["profile", "current_income_yen"] },
+    current_assets: { yen: ["profile", "current_assets_yen"] },
+    monthly_saving: { yen: ["profile", "monthly_saving_yen"] },
+    annual_return_rate: { rate: ["assumptions", "annualReturnRate"] },
+    pension_monthly: { yen: ["assumptions", "pensionMonthlyYen"] },
+    spouse_income: { yen: ["assumptions", "spouseIncomeYen"] },
+    income_after_60: {},
+    housing: {
+      ...wish("house"), timing_code: ["assumptions", "housingRent", "timingCode"],
+      monthly_rent_yen: ["assumptions", "housingRent", "monthlyRentYen"],
+      current_home_monthly_yen: ["assumptions", "housingRent", "currentHomeMonthlyYen"],
+      rent_until_purchase_yen: ["assumptions", "housingRent", "rentUntilPurchaseYen"],
+    },
+    wish_car: { ...wish("car"), car_payment_code: ["assumptions", "carPaymentCode"] },
+    wish_travel: wish("travel"), wish_education: wish("education"),
+    wish_oldage: wish("oldage"), wish_big: wish("big"),
+  };
+  const object = (v: unknown): v is Record<string, unknown> =>
+    typeof v === "object" && v !== null && !Array.isArray(v);
+  const map = paths[key];
+  if (!map || !Object.hasOwn(paths, key) || !object(snapshot.assumptions) ||
+      !Array.isArray(snapshot.fieldStates) || (snapshot.profile !== null && !object(snapshot.profile)) ||
+      (change.value != null && !object(change.value))) return null;
+  const copy = structuredClone(snapshot);
+  const old = copy.fieldStates.find(r => r.field_key === key);
+  copy.fieldStates = copy.fieldStates.filter(r => r.field_key !== key);
+  copy.fieldStates.push({
+    user_id: "", version: 1, updated_at: "", approved_at: null, ...old,
+    field_key: key, state: change.state, choice_codes: [...(change.choice_codes ?? [])],
+    own_words: change.own_words ?? null, origin: change.origin ?? null, confidence: change.confidence ?? null,
+  });
+  const leaves: Record<string, unknown> = change.value ?? {};
+  if (Object.keys(leaves).some(name => !Object.hasOwn(map, name))) return null;
+  // 車は項目単位で置換。持たない・未決のときだけ旧値を保持する。
+  const keepCar = key === "wish_car" && keepCarValues(change);
+  pathsLoop: for (const [name, path] of Object.entries(map)) {
+    const supplied = Object.hasOwn(leaves, name);
+    const value = leaves[name];
+    const ancestors: [Record<string, unknown>, string][] = [];
+    let parent: Record<string, unknown> = copy;
+    for (const part of path.slice(0, -1)) {
+      if (!Object.hasOwn(parent, part) || (part === "profile" && copy.profile === null)) {
+        if (!supplied || value === null) continue pathsLoop;
+        parent[part] = part === "profile" ? { ...EMPTY_PROFILE } : {};
+      }
+      const next = parent[part];
+      if (!object(next)) return null;
+      if (part !== "assumptions") ancestors.push([parent, part]);
+      parent = next;
+    }
+    if (keepCar || (!supplied && key !== "wish_car")) continue;
+    const leaf = path[path.length - 1];
+    if (!supplied || value === null) {
+      if (!Object.hasOwn(parent, leaf)) continue;
+      delete parent[leaf];
+      if (key === "wish_car") {
+        for (const [container, part] of ancestors.reverse()) {
+          if (Object.keys(parent).length) break;
+          delete container[part];
+          parent = container;
+        }
+      }
+    } else parent[leaf] = value;
+  }
+  return copy;
 }

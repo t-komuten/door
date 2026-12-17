@@ -388,3 +388,57 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   .entrance .progress > div { transition: none; }
 }
+
+/* まとめ・お金の内訳 */
+.mp { max-width: 576px; margin-inline: auto; background: #f6f7fa; color: #1e2a5a; }
+.mp-flow { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; padding: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+.mp-flow h1, .mp-flow h2, .mp-flow h3 { color: inherit; margin: 0; line-height: 1.45; }
+.mp-flow h2 { font-size: 1.15rem; }
+.mp-flow h3 { font-size: 1rem; margin-top: 24px; }
+.mp-flow p, .mp-flow small { color: #5b6172; display: block; margin: 8px 0; font-size: .875rem; }
+.mp-flow small { font-size: .78rem; }
+.mp-flow button { font: inherit; font-weight: 700; color: #34519e; background: transparent; text-align: start;
+  cursor: pointer; padding: 6px 0; border: none; min-height: 40px; max-width: 100%; }
+.mp-flow button:focus-visible { outline: 2px solid #5b7bc7; outline-offset: 2px; }
+.mp-flow .mp-card, .mp-hero, .mp-next { background: white; padding: 20px; border-radius: 20px; }
+.mp-hero, .mp-next { border-radius: 24px; }
+.mp-hero { background: linear-gradient(135deg,#eef2fd,#e1e9fb); }
+.mp-next { background: linear-gradient(135deg,#1e2a5a,#34519e); color: white; }
+.mp-next h2 { font-size: .8rem; letter-spacing: .08em; }
+.mp-next p, .mp-next .mp-quote { color: white; }
+.mp-flow .mp-quote { color: inherit; }
+.mp-words, .mp-lead, .mp-flow .field-status { white-space: pre-wrap; }
+.mp-words, .mp-lead { display: block; }
+.mp-lead { font-size: clamp(1.25rem,5vw,1.6rem); font-weight: 900; }
+.mp-chips, .mp-legend, .mp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.mp-head { justify-content: space-between; margin-top: 0; }
+.mp-flow .mp-chip, .mp-pill { border-radius: 999px; padding: 8px 14px; font-size: .875rem; background: white; color: #1e2a5a; }
+.mp-flow .mp-chip { border: 1px solid #c3cfe0; }
+.mp-pill { display: inline-block; background: #eef2fd; }
+.mp-flow .mp-link { text-decoration: underline; font-size: .875rem; }
+.mp-flow .mp-row { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; padding: 12px 0; border-top: 1px solid #e1e9fb; font-size: .9rem; }
+.mp-row > :first-child { margin-right: auto; }
+.mp-row > :last-child { flex-shrink: 0; }
+.mp-row > .field-status { flex: 1; text-align: right; }
+.mp-flow .mp-amount { font-size: clamp(1.5rem,7vw,2.5rem); font-weight: 900; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.mp-result { margin: 20px 0 12px; }
+.mp-chart { width: 100%; display: block; }
+.mp-chart text { font: 10px system-ui,sans-serif; fill: #5b6172; }
+.mp-legend { font-size: .75rem; }
+.mp-legend span::before { content: ""; display: inline-block; width: 18px; border-top: 3px solid #1e2a5a; margin-right: 5px; vertical-align: middle; }
+.mp-legend span:nth-child(2)::before { border-top: 2px dashed #8a93a8; }
+.mp-legend span:nth-child(3)::before { border-top: 2px dotted #e4572e; }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,92px),1fr)); gap: 6px; margin: 16px 0; }
+.mp-grid > div { border-radius: 14px; background: #eef2fd; padding: 10px 4px; text-align: center; font-size: .8rem; }
+.mp-grid small { margin: 0; font-size: .68rem; }
+.mp-bars > div, .mp-stack { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
+.mp-bars span { background: #5b7bc7; }
+.mp-bars span + span { background: #e4572e; }
+.mp-bars > div + div span { background: #1e2a5a; }
+.mp-stack { height: 36px; margin: 18px 0; }
+.mp-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+@media (max-width: 380px) {
+  .mp-flow { padding: 10px; }
+  .mp-flow .mp-card, .mp-hero, .mp-next { padding: 14px; }
+}

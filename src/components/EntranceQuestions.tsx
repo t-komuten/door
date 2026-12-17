@@ -2,7 +2,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider,
   progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
 import { order, questions, type EntranceKey } from "../lib/fieldDefinitions";
-import { moneyText, optionsFor, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
+import { carPayments, moneyText, optionsFor, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
 import { controls, enter, hasAnswer, hints, optionalHint, startDraft, textError, validateNumber, type Draft, type FieldClient } from "../lib/fieldSave";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
@@ -189,6 +189,12 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
               data-muted={t === "timing_undecided"} aria-pressed={d.timing === t}
               onClick={() => submit({ ...d, timing: t })}>{timings[t]}</button>)}
           </div>}
+          {q.kind === "payment" && <>
+            <div className="fe-chips">{q.codes.map(code => <button key={code} className="fe-chip"
+              aria-pressed={d.carPaymentCode === code}
+              onClick={() => submit({ ...d, carPaymentCode: code })}>{carPayments[code]}</button>)}</div>
+            <button className="fe-link" onClick={() => submit({ ...d, carPaymentCode: null })}>{q.fallback}</button>
+          </>}
           {q.kind === "abroad" && <>
             {hasAnswer(fields.education_abroad) ? <>{bubble("education_abroad")}
               <button className="primary" onClick={() => submit(d, null)}>次へ</button></> :

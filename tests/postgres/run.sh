@@ -29,8 +29,18 @@ fi
 grep -F '0007: 保存関数が既に存在します' <<<"$result"
 
 "${db[@]}" -f supabase/migrations/0008_field_candidates_rpc.sql \
-  -f supabase/migrations/0010_stay_current_housing_cost.sql \
-  -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql -f tests/postgres/stay_current.sql
+  -f supabase/migrations/0010_stay_current_housing_cost.sql
+
+car=supabase/migrations/0011_car_payment.sql
+if result=$("${db[@]}" -c "begin; insert into auth.users values ('00000000-0000-0000-0000-000000000001');
+  insert into plans(user_id,assumptions) values ('00000000-0000-0000-0000-000000000001',
+    jsonb_build_object('carPaymentCode','bad'))" -f "$car" 2>&1); then
+  echo "0011 accepted invalid existing payment" >&2
+  exit 1
+fi
+grep -F '0011: 既存の車の支払い方が不正です' <<<"$result"
+"${db[@]}" -f "$car" -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql \
+  -f tests/postgres/stay_current.sql -f tests/postgres/car_payment.sql
 
 "${db[@]}" -f tests/postgres/ai_limits.sql
 
