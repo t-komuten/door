@@ -3,6 +3,7 @@ import { labels, moneyText } from "./fieldDisplay";
 import { provisionalRate } from "./fieldDefinitions";
 import { originCategory, weakestOrigin } from "./fieldStates";
 import { percentLabel } from "./format";
+import type { ActualIncome } from "./lifePlanMapping";
 import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
 
 export type Fields = ReadPlan["fields"];
@@ -33,6 +34,33 @@ export function minimumText(n: number, ...compare: (number | null)[]) {
   const unit = units.find(u => n >= u && compare.every(v =>
     v === null || consistent(n, ceil(n, u), v, u))) ?? 1;
   return moneyText(ceil(n, unit), true);
+}
+
+// 比較する両側の精度をそろえる。生値が同じ点は比較先も表示も共有し、
+// 丸めた値と丸める前の同額を比べて円単位まで細かくしない。
+export function incomeFigures(a: ActualIncome, current: number | null) {
+  const { target, requiredYen, requiredAfter60Yen } = a;
+  const comparisons = new Map<number, number[]>();
+  function pair(left: number, right: number) {
+    if (left === right) return;
+    comparisons.set(left, [...(comparisons.get(left) ?? []), right]);
+    comparisons.set(right, [...(comparisons.get(right) ?? []), left]);
+  }
+  const chart = target && !target.enough ? target : null;
+  if (chart) {
+    pair(requiredYen, chart.actualYen);
+    for (const point of chart.grid) {
+      const baseline = chart.baseline.find(p => p.year === point.year)!;
+      pair(point.actualYen, baseline.actualYen);
+    }
+  }
+  const text = (n: number) => minimumText(n, current, ...(comparisons.get(n) ?? []));
+  return {
+    required: requiredYen === 0 ? null : text(requiredYen),
+    after60: requiredAfter60Yen === 0 ? null : text(requiredAfter60Yen),
+    goal: !target ? null : target.enough ? moneyText(target.actualYen) : text(target.actualYen),
+    grid: chart?.grid.map(p => ({ year: p.year, text: text(p.actualYen) })),
+  };
 }
 
 export function stepText(n: number) {

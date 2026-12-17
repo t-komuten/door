@@ -3,7 +3,7 @@ import { moneyDefinitions, pensionEnded } from "./fieldDefinitions";
 import { fieldDisplay, isNegative, labels, moneyText, type Definition } from "./fieldDisplay";
 import { hasAnswer, previewSnapshot, type Impact } from "./fieldSave";
 import { calculateLifePlan, type ActualIncome, type LifePlanInput } from "./lifePlanMapping";
-import { assetModel, minimumText, pending, sourceOf, stepText, usable, type Fields } from "./moneyAmounts";
+import { assetModel, incomeFigures, minimumText, pending, sourceOf, stepText, usable, type Fields } from "./moneyAmounts";
 import { lifePlanInputFrom, readPlan, type ReadField, type ReadPlan } from "./readAdapter";
 import type { Snapshot } from "./userData";
 
@@ -139,12 +139,10 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
   const short = age >= 56;
   const heading = short ? "65歳までの目標" : "10年後の目標";
   const zero = requiredYen === 0;
-  const required = zero ? null : minimumText(requiredYen, current, stepped ? null : target?.actualYen ?? null);
-  const goal = !target ? null : target.enough ? moneyText(target.actualYen) :
-    minimumText(target.actualYen, current, stepped ? null : requiredYen);
+  const { required, goal, after60, grid } = incomeFigures(a, current);
   const rate = input.incomeAfter60 === 0.5 ? "5割" : "7割";
   const after = stepped && !zero ? "60歳から64歳までは、その" + rate + "の" +
-    minimumText(a.requiredAfter60Yen, current) + "で数えています。" : "";
+    after60 + "で数えています。" : "";
   const note = zero ? "" : "選んだ暮らしと希望の時期から置いた概算です。" + (age >= 60 ?
     "65歳からは本人の収入なしで数えています。" : input.incomeAfter60 === 1 ?
     "60歳から64歳までも、60歳前と同じ年収で数えています。" :
@@ -165,7 +163,8 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
     const start = "必要な年収は" + required + "です。";
     if (stepped) {
       message = start + after + "今の年収から60歳前の基準で毎年同じ幅で上げる置き方では、前半に必要な年収を下回る分を後で取り戻します。" +
-        "60歳からは" + rate + "で数えるので、図は60歳で段になります。目標は、" + destinationAge + "歳の年の実際の年収です。";
+        "60歳からは" + rate + "で数えるので、図は60歳で段になります。目標は、" + destinationAge + "歳の年の実際の年収" +
+        (target.actualYen === requiredYen ? "で、60歳前の基準の必要な年収と同じ額です。" : "です。");
       pill = "60歳前の基準では、毎年 約+" + stepText(target.basisAnnualStepYen) + "の直線です";
     } else {
       message = start + (age === 64 ? "働く年は今年の1年なので、65歳までの目標は必要な年収と同じ額です。" :
@@ -175,7 +174,7 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
       pill = "今 " + moneyText(current) + " から、毎年 約+" + stepText(target.actualAnnualStepYen!);
     }
   }
-  return { heading, required, goal, note, message, pill, after, definition, covered,
+  return { heading, required, goal, grid, note, message, pill, after, definition, covered,
     chart: target && !target.enough ? target : null,
     shortNote: short ? "働くのは65歳になるまでなので、10年後ではなく、64歳の年の年収として置いています。資産の見込みは10年後のままです。" : "",
     source: sourceOf(sources), targetSource: target ? sourceOf([...sources, f.current_income]) : null };
@@ -245,12 +244,7 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   const banner = revisit(f);
   const answered = !!banner.answered || Object.keys(defs).some(k => hasAnswer(f[k as MoneyKey])) || !!plan.legacyDecideFirst;
   const values = f.values.items;
-  const chart = income?.chart;
-  const grid = chart?.grid.map(point => ({
-    year: point.year, text: point.year === chart.grid.at(-1)!.year ? income!.goal! :
-      minimumText(point.actualYen, chart.points[0].actualYen),
-  }));
-  return { f, defs, assets, income, grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
+  return { f, defs, assets, income, grid: income?.grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
     hello: answered ? "チャットで答えた、あなたの計画です。" : "あなたの計画です。",
     intro: livingMonthlyYen !== null ? "選んだ暮らしを、ここに置いています。" : "答えたことが、ここに並びます。",
     step: step(plan, month), wishes: wishesView, excluded: total ? wishesView.filter(w => w.excluded) : [],

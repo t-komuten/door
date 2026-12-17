@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import { NUMBER_SPECS, parseNumberInput } from "../src/lib/format";
 import { projectAssetsBreakdown } from "../src/lib/calc";
 import { answer, controls, enter, inspectDraft, previewSnapshot, startDraft, type Draft } from "../src/lib/fieldSave";
 import type { FieldStateRow } from "../src/lib/fieldStates";
@@ -60,6 +61,56 @@ assert.equal(legacy.income?.source, legacy.lifetimeSource);
 assert.equal(view(sample()).income?.source, "出どころ：回答");
 assert.equal(view({ ...sample(), fieldStates: [row("age")] }).income?.source, "出どころ：以前の入力を含む");
 assert.ok(legacy.f.monthly_living.marks.includes("living_housing_unconfirmed"));
+
+// 表示した円を読み戻し、計算側の同じ年の点との順序を照合する。
+function shown(text: string) {
+  const parsed = parseNumberInput(text.replace(/^約/, ""), NUMBER_SPECS.assetsYen);
+  if (!parsed.ok || parsed.value === null) throw Error(text);
+  return parsed.value;
+}
+for (const age of [26,40,50,51,54,55,56,57,58,59,60,61,62,63,64]) {
+  for (const code of ["keep","seventy_percent","fifty_percent"]) {
+    const s = withRow(sample(age), row("income_after_60",[code]));
+    const raw = calculateLifePlan(lifePlanInputFrom(readPlan(s))).actual!;
+    for (const current of [5000000, raw.requiredYen - 1, raw.requiredYen - 9999, raw.requiredYen - 100001]) {
+      const fixture = withRow(sample(age,0,current), row("income_after_60",[code]));
+      const m = view(fixture);
+      const target = calculateLifePlan(lifePlanInputFrom(readPlan(fixture))).actual!.target!;
+      const before = shown(m.income!.required!);
+      const after = raw.stepped ? shown(m.income!.after.match(/約[^円]+円/)![0]) : before;
+      assert.equal(m.grid!.length, target.grid.length);
+      for (const point of target.grid) {
+        const line = target.baseline.find(p => p.year === point.year)!.actualYen;
+        const displayed = shown(m.grid!.find(p => p.year === point.year)!.text);
+        const reference = age + point.year - 1 < 60 ? before : after;
+        assert.ok(displayed >= point.actualYen);
+        assert.equal(Math.sign(displayed - reference), Math.sign(point.actualYen - line));
+        assert.equal(Math.sign(displayed - current), Math.sign(point.actualYen - current));
+      }
+      assert.equal(m.grid!.at(-1)!.text, m.income!.goal);
+    }
+  }
+}
+const age26 = view(sample(26));
+assert.equal(age26.income!.required, "約519万円");
+assert.equal(age26.grid!.find(p => p.year === 5)!.text, "約511万円");
+const age64 = view(sample(64,3000000)).income!;
+assert.equal(age64.required, "約6,780万円");
+assert.equal(age64.goal, age64.required);
+for (const [age, current, assets] of [[51,1000000,44849944], [54,5000000,6000000],
+  [55,5000000,18990906], [56,5000000,22041167], [59,5000000,28476915]]) {
+  const income = (offset: number) => view(withRow(sample(age,assets + offset,current),
+    row("income_after_60",["seventy_percent"]))).income!;
+  const equal = income(0);
+  const destination = Math.min(age + 9,64);
+  assert.equal(equal.chart!.actualYen, equal.chart!.baseline[0].actualYen);
+  assert.equal(equal.goal, equal.required);
+  assert.ok(equal.message.endsWith("図は60歳で段になります。目標は、" + destination +
+    "歳の年の実際の年収で、60歳前の基準の必要な年収と同じ額です。"));
+  const different = income(1000);
+  assert.ok(different.chart!.actualYen !== different.chart!.baseline[0].actualYen);
+  assert.ok(different.message.endsWith("図は60歳で段になります。目標は、" + destination + "歳の年の実際の年収です。"));
+}
 
 for (const [age, assets] of [[40,20499999], [63,45799999], [64,46899999]]) {
   const i = view(sample(age, assets)).income!;
