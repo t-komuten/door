@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { calculateLifePlan, type LifePlanInput } from "../src/lib/lifePlanMapping";
 import { planRoutes, routeFigures, type Route } from "../src/lib/planRoutes";
+import { story } from "../src/lib/planWords";
 import { moneySummary } from "../src/lib/moneySummary";
 import { allowed, flow, savedRoute, growthAnswer, growthChange, routeChange, conditions, stepChange, verdict } from "../src/lib/provisionalPlan";
 import { parseNumberInput, NUMBER_SPECS } from "../src/lib/format";
@@ -181,8 +182,24 @@ const changed = moneySummary({ ...saved, fieldStates:[...saved.fieldStates,{...r
     routePlan:{ firstYearCode:"confirmed",firstYearWords:"確認" } } }, "2026-04");
 const resumed = savedRoute(changed);
 assert.equal(flow(changed).resume,"routes");
-assert.deepEqual(resumed.routes.chosen,[]);
-assert.ok(resumed.routes.option?.kind==="uplift" && resumed.routes.option.difference>0);
+// 未設定は0円の指定ではない。試算は仮案を使い、保存値は未設定のまま。
+assert.equal(changed.f.route.upliftYen,null);
+assert.deepEqual(resumed.routes.chosen,planRoutes(changed.result,changed.input,"internal",null).chosen);
+assert.ok(resumed.routes.option?.kind==="uplift" && resumed.routes.option.difference===0 &&
+  resumed.routes.option.offered===resumed.routes.option.required);
+assert.equal(verdict(resumed.routes,resumed.key,c),"「社内で役割を広げる」の上乗せの仮案で、生涯の合計に届く計算です。");
+for (const upliftYen of [0,1]) {
+  const placed = savedRoute({...changed,f:{...changed.f,route:{...changed.f.route,upliftYen}}});
+  const option = placed.routes.option;
+  assert.ok(option?.kind==="uplift" && option.offered===upliftYen && option.difference===option.required-upliftYen);
+  assert.ok(verdict(placed.routes,placed.key,c).startsWith("この上乗せでは、届くのに要る上乗せとの差が"));
+}
+for (const age of [null,40,55,56,63,64]) {
+  const m = moneySummary({...empty,profile:{age} as NonNullable<Snapshot["profile"]>},"2026-04");
+  const { workTitle } = flow(m);
+  assert.equal(workTitle,age!==null && age>=56 ? "64歳の年の仕事" : "10年目の仕事");
+  assert.equal(story(undefined,["undecided"],false,workTitle,undefined).destination[0],workTitle+"は、まだ決めていない");
+}
 const f=readPlan(saved).fields.route;
 const change=routeChange(f,c,"internal",1);
 assert.equal(change.value?.first_year_words,"確認");

@@ -12,7 +12,7 @@ export function GrowthQuestion({ value, choose }: { value?: Growth; choose: (ans
     <div className="mp-chips">{growthOptions.map(([label,answer]) =>
       <button className="mp-chip" key={label} aria-pressed={value === answer} onClick={() => choose(answer)}>{label}</button>)}</div>
     {value === 300000 ? <p>「+30万円以上」は、毎年+30万円として見込みに置きます。それより大きく伸びてきた場合も、30万円より多くは置きません。</p> :
-      typeof value === "number" && <p>今の仕事を続けた見込み　毎年{value > 0 && "+"}{moneyText(value)}</p>}
+      typeof value === "number" && value > 0 && <p>今の仕事を続けた見込み　毎年+{moneyText(value)}</p>}
   </section>;
 }
 

@@ -114,13 +114,13 @@ export function verdict(r: Routes, key: Route | undefined, c: Conditions, growth
   if (e.kind === "uplift" && e.difference)
     return "この上乗せでは、届くのに要る上乗せとの差が 年 " + minimumText(e.difference,e.required,e.offered) +
       " 残る計算です（" + e.bindingYear + "年目が決めています）。差は消さずに置いています。";
-  return titles(c)[key] + "の上乗せの仮案で、生涯の合計に届く計算です。";
+  return "「" + titles(c)[key] + "」の上乗せの仮案で、生涯の合計に届く計算です。";
 }
-// 確認した額がないときは、再計算した必要額を本人の上乗せとして扱わない。
+// 未設定は仮案のまま判定する。本人が置いた0円とは区別する。
 export function savedRoute(m: MoneySummary) {
   const f = m.f.route;
   const saved = f.state === "confirmed" && !pending(f) ? f.codes[0] : undefined;
-  const routes = planRoutes(m.result,m.input,saved,f.upliftYen ?? 0);
+  const routes = planRoutes(m.result,m.input,saved,f.upliftYen);
   if (!saved || !allowed(saved,conditions(f),routes)) return { routes: planRoutes(m.result,m.input) };
   return { key: saved, routes };
 }
@@ -128,13 +128,14 @@ export function flow(m: MoneySummary) {
   const funding = !!m.income?.funding;
   const years = m.workingYears;
   const short = years !== null && years > 0 && years < 10;
+  const workTitle = short ? "64歳の年の仕事" : "10年目の仕事";
   const marks = [1,3,5].filter(y => !short || y <= years);
   const labels = marks.map(y => y+"年目");
   if (!short || !marks.includes(years)) labels.push(short ? "64歳の年" : "10年目");
   else labels[labels.length-1] += "（64歳の年）";
   const timeline = labels.join("・");
   const stages = ["life","income",...(m.retired ? [] : funding ? ["funding"] as const : ["routes","years"] as const),"step"] as const;
-  const names = { life:"望む暮らし",income:"必要な年収とライン",funding:"この時期のお金",
+  const names = { life:"望む暮らし",income:funding ? "必要な年収" : "必要な年収とライン",funding:"この時期のお金",
     routes:"届き方を選ぶ",years:timeline,step:"今月の一歩",done:"計画ができました" };
   const { route, income_growth: growth, next_step: step } = m.f;
   const { key: valid, routes } = savedRoute(m);
@@ -145,8 +146,9 @@ export function flow(m: MoneySummary) {
     needsAmount || obsoleteCheck ? "routes" : !valid ? growth.state && growth.state !== "unset" && !pending(growth) ? "routes" : "life" :
     !route.firstYearCode ? "years" : finished ? "done" : "step";
   const n = stages.findIndex(k => k === resume) + 1;
-  return { names, stages, marks, resume, funding,
+  return { names, stages, marks, resume, funding, workTitle,
     banner: resume === "done" ? ["完成した計画を見る"] : resume === "life" ?
-      ["仮案から、計画を完成させる","暮らし・必要な年収・10年後の仕事を、違う所だけ直して進みます。"] :
+      ["仮案から、計画を完成させる", ...(stages.some(k => k === "routes") ?
+        ["暮らし・必要な年収・10年後の仕事を、違う所だけ直して進みます。"] : [])] :
       ["計画の仮案のつづき",stages.length+"つのうち、"+n+"つ目の「"+names[resume]+"」から続けられます。"] };
 }

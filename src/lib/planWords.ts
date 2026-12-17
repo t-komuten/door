@@ -1,4 +1,5 @@
 import type { Route } from "./planRoutes";
+import type { Growth } from "./provisionalPlan";
 import type { FieldCode } from "./fieldStates";
 
 export type Pair = readonly [string, string];
@@ -73,7 +74,7 @@ const paths: Record<Route, Story> = {
     ],
   },
   check: {
-    destination: ["進み方は、確かめてから選ぶ", "これまでの伸びが分からないので、届くかどうかは未判定です。計算したラインだけ置いています。"],
+    destination: ["進み方は、確かめてから選ぶ", "届くかどうかは未判定です。計算したラインだけ置いています。"],
     milestones: [
       ["これまでの伸びを確かめる", "実績が分かれば、今のままで届くか判定できます。"],
       ["確かめた数字で、進み方を選べている", "基準線が見えれば、道の比べ方ができます。"],
@@ -180,7 +181,7 @@ const withoutNumbers: Record<FieldCode<"direction_codes"> | "open" | "multi", St
     ],
   },
   undecided: {
-    destination: ["10年後の仕事は、まだ決めていない", "決めていないまま、足元の一歩だけ置けます。決めたくなったときに、ここへ戻れます。"],
+    destination: ["まだ決めていない", "決めていないまま、足元の一歩だけ置けます。決めたくなったときに、ここへ戻れます。"],
     milestones: [
       ["これまでの経験を言葉にする", "先を決める前に、持っているものを確かめます。"],
       ["進み方を、改めて選べる状態になっている", "言葉にした経験が、そのときの材料になります。"],
@@ -200,11 +201,18 @@ export const fundingSteps: Pair[] = [
       ["収入のあてを1つ確かめる", "収入のあてが実際にあるかが分かります。"],
 ];
 
-export function story(route: Route | undefined, directions: readonly FieldCode<"direction_codes">[], specialist: boolean): Story {
+export function story(route: Route | undefined, directions: readonly FieldCode<"direction_codes">[], specialist: boolean,
+  workTitle: string, growth: Growth | undefined): Story {
   const key = directions.length > 1 ? "multi" : directions[0] ?? "open";
   const original = route ? paths[route] : withoutNumbers[key];
-  if (!specialist) return original;
   const [title, detail] = original.destination;
+  if (route === "check") {
+    const reason = growth === "declining" ? "下がり幅をこちらで置くことはしないので、" :
+      growth === "unknown" ? "これまでの伸びが分からないので、" : "";
+    return { ...original, destination: [title, reason + detail] };
+  }
+  if (!route && key === "undecided") return { ...original, destination: [workTitle + "は、" + title, detail] };
+  if (!specialist) return original;
   if (route === "internal") return { ...original, destination: ["今の仕事の専門性で、任される範囲が広がっている", detail] };
   if (!route && key === "specialist")
     return { ...original, destination: [title, "人を管理する役割ではなく、仕事そのものの深さで進む姿です。"] };

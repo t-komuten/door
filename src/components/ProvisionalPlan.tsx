@@ -102,7 +102,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const { m, snapshot, refresh } = view;
   const { client } = config;
   const month = localMonth(config.now);
-  const { stages, names, resume, marks, funding } = flow(m);
+  const { stages, names, resume, marks, funding, workTitle } = flow(m);
   const [at, move] = useState<Stage>(config.start ? "life" : resume);
   const [original] = useState(m);
   const [phase, setPhase] = useState<Phase>({kind:"clean"});
@@ -145,11 +145,11 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const conditionAboveCards = at === "routes" && r.kind === "uplift" && r.enough && !key;
   const accepts = estimate && !(estimate.kind === "unavailable" && estimate.reason === "outside");
   const amount = !accepts ? null : estimate.kind === "uplift" ? estimate.offered : edited || null;
-  const overflow = amount !== null && amount > NUMBER_SPECS.annualIncomeYen.max;
-  const error = accepts && raw !== undefined && !parsed.ok ? parsed.message :
-    estimate?.kind === "uplift" && invalid ? hints.empty : overflow ? "金額を保存できませんでした。数字を見直してください。" : "";
+  // 自動で置いた額にも、本人が入力した額と同じ範囲の検証を使う。
+  const checked = raw === undefined && amount !== null ? readNumber(String(amount),NUMBER_SPECS.annualIncomeYen,false) : parsed;
+  const error = accepts && !checked.ok ? checked.message : estimate?.kind === "uplift" && invalid ? hints.empty : "";
   const storyKey = r.kind === "unavailable" ? undefined : selected;
-  const words = story(storyKey,c.direction_codes,c.exclusion_codes.includes("no_management"));
+  const words = story(storyKey,c.direction_codes,c.exclusion_codes.includes("no_management"),workTitle,g);
   const year = answer ?? (selected === saved.codes[0] && saved.firstYearCode ?
     { code:saved.firstYearCode, words:saved.firstYearWords } : undefined);
   const current: Step | undefined = step ?? (m.step.current ?
@@ -164,7 +164,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       r.kind === "uplift" ? "今の仕事を基準に、不足の埋め方を比べます。選ぶのはあなたです。" : "",
     years:names.years+"を並べました。確認するのは、この1年だけで大丈夫です。",step:"道の先ではなく、足元の一歩から。",
     done:"選んだ暮らしから置いた、あなたの計画です。" };
-  const action = { life:"必要な年収とラインを見る",income:names[next],routes:"道筋を見る",
+  const action = { life:names.income+"を見る",income:names[next],routes:"道筋を見る",
     years:"今月の一歩へ",funding:"今月の一歩へ",step:"計画を完成させる",done:"まとめで見る" };
   const wait = { life:"",funding:"",done:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
     routes:"道を1つ選ぶと、道筋に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
@@ -260,7 +260,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       <div className="tab-heading"><h1>{heading}</h1>{lead[at] && <p>{lead[at]}</p>}</div>
       {(at === "life" || done) && <Life view={view} done={done} />}
       {(at === "income" || done) && <>
-        {done && <h2>必要な年収とライン{selected && "と選んだ道"}</h2>}
+        {done && <h2>{names.income}{selected && "と選んだ道"}</h2>}
         <IncomeCard view={view} compact figures={figures} />
         {m.retired && <p>65歳からの年収のラインは、この計画では置いていません。空けたまま、この先へ進めます。</p>}
       </>}
@@ -288,11 +288,11 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         {(figures || m.income?.chart) && <IncomeChart m={m} routes={r} />}
         {figures && <small>これまでの伸びは、{r.kind === "uplift" || r.kind === "reaches" ?
           r.h === 10 ? "10年目" : "64歳の年" : ""}まで続き、その後は保つ置き方です。</small>}
-        {!error && !conditionAboveCards && <p>{at === "income" && !r.enough && g === undefined && !m.f.income_growth.state ?
+        {!error && !conditionAboveCards && <p>{at === "income" && g === undefined && !m.f.income_growth.state ?
           "これまでの年収の伸びが分かると、今のままで届くか判定できます。" : verdict(r,selected,c,g)}</p>}
       </section>}
       {selected && (at === "routes" || summary) && <section className="mp-card">
-        <h2>10年後の仕事{m.age !== null && "（"+(m.age+10)+"歳の年）"}</h2>
+        <h2>{workTitle}</h2>
         <Tag text={!storyKey && c.direction_codes.includes("undecided") ? "まだ決めていない" : "仮案"} />
         <div className="mp-lead">{words.destination[0]}</div>
         {!hideDestinationDetail && <p>{words.destination[1]}</p>}
