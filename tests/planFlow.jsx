@@ -94,7 +94,7 @@ async function milestones(App,profile,tab) {
     for (const item of ["年収","資産"]) {
       await click(item+"を置く",stage+" .stage-add");
       const dialog = $("dialog");
-      check(dialog.querySelector("h2").textContent===year+"年後の"+item && dialog.querySelectorAll("input").length===1,
+      check(dialog.querySelector("h2").textContent===(profile.age+year)+"歳の年の"+item && dialog.querySelectorAll("input").length===1,
         "open only selected milestone");
       check(!$(".tabs, .fe-impact") && !$("dialog input").value &&
         !/975|外す|分からない|自動の目安|このままで決める/.test(dialog.innerText),"empty milestone sheet");
@@ -123,7 +123,7 @@ async function milestones(App,profile,tab) {
   check(three.querySelector(".stage-rows").innerText.includes("0円") &&
     three.querySelectorAll(".stage-add").length===1 && three.querySelector(".stage-add").innerText==="資産を置く","zero saved");
   check(incomeCard()===before && text().includes("877万円"),"calculation and personal goal unchanged");
-  await click("3年後の年収",".stage-rows .mp-row");
+  await click("43歳の年の年収",".stage-rows .mp-row");
   check($("dialog input").value==="0円","reopen saved zero");
   await click("キャンセル");
   await click("自分で置いた10年後の年収");
@@ -156,7 +156,220 @@ async function breakdownLock(App,tab) {
   await wait(()=>!$("dialog"),"original asset goal save completed");
   check(sent.length===1 && button("‹ まとめ") && text().includes("300万円"),"saved on breakdown");
 }
+// Confirmed writes become visible only after the synthetic RPC and a fresh read.
+function commit(key) {
+  const request=sent.at(-1);
+  check(request.p_field_key===key && request.name==="apply_field_change","save "+key);
+  const {p_change:change}=request;
+  const old=data.field_states.find(r=>r.field_key===key);
+  check(request.p_expected_field_version===(old?.version??null) &&
+    request.p_expected_plan_version===data.plans.version && change.state!=="auto","versions "+key);
+  const version=(old?.version??0)+1;
+  data.field_states=[...data.field_states.filter(r=>r!==old),
+    {...row(key,change.choice_codes??[]),version,state:change.state,origin:change.origin??null}];
+  const v=change.value, a={...data.plans.assumptions};
+  if(key==="values") a.importantValues=v.items;
+  if(key==="income_growth") a.incomeGrowthYenPerYear=v?.yen_per_year;
+  if(key==="route") a.routePlan=Object.fromEntries(Object.entries(v).filter(([,val])=>val!==null)
+    .map(([k,val])=>[k.replace(/_([a-z])/g,(_,c)=>c.toUpperCase()),val]));
+  if(key==="next_step") a.nextStep=v;
+  data.plans={...data.plans,assumptions:a,version:data.plans.version+1};
+  reply(ok({field_version:version,profile_version:null,plan_version:data.plans.version}));
+}
+const planLink="計画の仮案を見る";
+async function emptyEntrance() {
+  for(let i=0;i<order.length;i++) {
+    check(!button(planLink),"no plan mid-entrance");
+    await click(i?"飛ばす":"入れずに進む",".entrance section button");
+  }
+  check(button("まとめを見る"),"summary remains");
+}
+function at(stage) {
+  check($(".proposal")?.dataset.stage===stage && !$(".tabs") &&
+    !/準備中|必要なライン|10年後の目標|NaN|Infinity/.test(text()),"full screen "+stage);
+  check(document.documentElement.scrollWidth<=innerWidth,"overflow "+stage);
+}
+function boundaries(entrance) {
+  for(const title of entrance?[planLink,"まとめを見る"]:["戻る","‹ まとめに戻る","届き方を選ぶ"]) {
+    const b=button(title);
+    check(b?.matches(":disabled") && !$(".tabs"),"locked "+title);
+    b.click();
+  }
+}
+async function planTests(App) {
+  const {EntranceQuestions}=await import("../src/components/EntranceQuestions");
+  root.render(<EntranceQuestions key={++id} initial={{profile:null,fieldStates:[],assumptions:{}}}
+    client={{}} mode="resume" onComplete={()=>{}} onSummary={()=>{}} />);
+  await tick();
+  await emptyEntrance();
+  check(!button(planLink),"no dedicated callback");
+  await start(App);
+  await emptyEntrance();
+  type($(".entrance section input"),"合成の言葉");
+  await tick();
+  await click(planLink);
+  await wait(()=>sent.length===1,"pending entrance");
+  boundaries(true);
+  commit("values");
+  await wait(()=>$(".proposal"),"confirmed entrance");
+  at("life");
+  for(const entrance of [true,false]) for(const result of ["conflict","uncertain","saved"]) {
+    if(entrance) {
+      await start(App);
+      await emptyEntrance();
+      type($(".entrance section input"),"合成の言葉");
+      await tick();
+      await click(planLink);
+    } else {
+      await start(App,{age:40,current_income_yen:5000000},[row("age")],{monthlyLivingYen:200000});
+      await click("届き方を考える");
+      await click("必要な年収とラインを見る");
+      await click("ほぼ横ばい");
+      await click("届き方を選ぶ");
+    }
+    await wait(()=>sent.length===1,"submit");
+    boundaries(entrance);
+    reloadError=true;
+    if(result==="saved") commit(entrance?"values":"income_growth");
+    else {
+      reply({data:null,error:{message:result==="conflict"?"項目の更新が競合しました":"unknown"}});
+      await wait(()=>button("最新の内容を読み込む"),result);
+      boundaries(entrance);
+      await click("最新の内容を読み込む");
+    }
+    await wait(()=>button("もう一度読み込む"),"read failure");
+    boundaries(entrance);
+    reloadError=false;
+    await click("もう一度読み込む");
+    check(sent.length===1,"no second save");
+    if(result==="conflict") {
+      boundaries(entrance);
+      await click("保存されている方にする");
+    }
+    if(result==="saved") {
+      if(entrance && $(".entrance")) await click(planLink);
+      at(entrance?"life":"routes");
+    }
+  }
+  const save=async (action,key,stage)=>{
+    const count=sent.length;
+    await click(action,".proposal button");
+    await wait(()=>sent.length===count+1,"RPC "+key);
+    check(!$(".tabs") && button("‹ まとめに戻る").matches(":disabled"),"guard "+key);
+    commit(key);
+    await wait(()=>$(".proposal")?.dataset.stage===stage,"saved "+stage);
+    at(stage);
+    return sent.at(-1).p_change;
+  };
+  for(const mode of ["empty","ordinary","funding","unknown","enough","reaches","early","outside","retired"]) {
+    const funding=mode==="funding",empty=mode==="empty",retired=mode==="retired";
+    const fields=[row("age"),row("monthly_living"),row("income_after_60",["keep"])];
+    const a={monthlyLivingYen:200000,decisions:{earn:"合成の方向"}};
+    if(funding) {
+      fields.push(row("wish_car",["maintain"]));
+      Object.assign(a,{carPaymentCode:"cash",wishTiming:{car:"within_1y"},wantDetails:{car:{budgetYen:3000000}}});
+    }
+    if(empty) {
+      await start(App);
+      await emptyEntrance();
+      await click(planLink);
+    } else {
+      await start(App,{age:retired?65:mode==="outside"?63:40,current_assets_yen:0,
+        current_income_yen:mode==="enough"?9000000:mode==="early"?3300000:5000000},fields,a);
+      await click("仮案から、計画を完成させる");
+    }
+    at("life");
+    check($(".proposal .progress-count").textContent==="1 / "+(funding?4:retired?3:5),"actual count");
+    await click("必要な年収とラインを見る");
+    at("income");
+    if(funding) {
+      check(!text().includes("計算したラインの") && !$(".mp-chart"),"funding no target");
+      await click("この時期のお金");
+      at("funding");
+      check(text().includes("借りる分はありますか") && !$(".route-card"),"funding");
+      await click("今月の一歩へ");
+    } else if(retired) {
+      check(!$(".route-card") && text().includes("65歳からの年収"),"retired");
+      await click("今月の一歩");
+    } else {
+      if(empty) await click("届き方を選ぶ");
+      else {
+        const growth=mode==="unknown"?"下がってきている":mode==="reaches"?"毎年 +20万円":"ほぼ横ばい";
+        await click(growth);
+        const sentGrowth=await save("届き方を選ぶ","income_growth","routes");
+        if(mode==="unknown") check(sentGrowth.choice_codes[0]==="declining" && !sentGrowth.value,"declining");
+      }
+      at("routes");
+      check(!button("起業・独立する"),"independent opt-in");
+      if(empty || mode==="unknown") check(!$(".route-card") && !text().includes("要る上乗せ"),"check only");
+      if(mode==="ordinary") {
+        check(button("道筋を見る").disabled && button("社内で役割＋").textContent.includes("仮案"),"mark only");
+        await click("独立も考えたい");
+        await click("起業・独立する");
+        await click("収入が下がる時期は避けたい");
+        check(button("起業・独立する").disabled && text().includes("選択を外しました"),"unselect");
+        await click("社内で役割＋");
+        await click("時間は増やせない");
+        check(button("社内で役割＋").disabled && button("道筋を見る").disabled,"combo disabled");
+        await click("社内で役割を広げる");
+        type($(".proposal input"),"");
+        await tick();
+        check(button("道筋を見る").disabled,"blank is not approval of calculated amount");
+        type($(".proposal input"),"1円");
+        await tick();
+        check(text().includes("年目が決めています"),"binding year");
+      }
+      if(mode==="early"||mode==="outside") {
+        await click("転職する");
+        check(text().includes("差は消さずに") && text().includes(mode==="early"?"その前のお金":"働く年数の外") &&
+          !!$(".proposal input")===(mode==="early"),mode);
+        if(mode==="outside") check(!text().includes("10年目"),"short");
+      }
+      if(mode==="reaches"||mode==="enough") {
+        check($(".route-card[aria-pressed=true]") && !button("転職する"),"baseline only");
+        await click("ほかの道も見る");
+        check(!text().includes("要る上乗せ") && !button("転職する").textContent.includes("0円"),"words only");
+        await click("転職する");
+      }
+      const route=await save("道筋を見る","route","years");
+      if(mode==="reaches"||mode==="enough") check(route.value.uplift_yen===null,"no zero");
+      if(mode==="ordinary") check(route.value.uplift_yen===1 && route.value.usable_time_code==="none","all leaves");
+      await click("もう少し小さく");
+      if(mode==="ordinary") {
+        await click("言葉を少し直す");
+        check(button("今月の一歩へ").disabled,"cannot bypass first year edit");
+        await click("キャンセル");
+      }
+      const year=await save("今月の一歩へ","route","step");
+      check(year.value.first_year_code==="confirmed" && year.value.first_year_words.startsWith("できる範囲で、") &&
+        year.value.uplift_yen===route.value.uplift_yen,"words only");
+    }
+    at("step");
+    const options=document.querySelectorAll(".proposal .mp-row");
+    check(options.length===3 && [...options].every(b=>b.textContent.includes("これで分かること")),"three steps");
+    options[0].click();
+    await tick();
+    if(empty) { type($(".proposal textarea"),"合成の一歩"); await tick(); }
+    if(retired) await click("まだ決めていない");
+    const out=await save("計画を完成させる","next_step","done");
+    if(retired) check(out.state==="undecided","undecided");
+    else check(!!out.value.reason===!empty,"reason");
+    if(funding || retired) check(sent.length===1 && !$(".mp-chart") && !text().includes("今回、あなたが変えたところ"),"step only");
+    if(mode==="ordinary") check(text().includes("今回、あなたが変えたところ"),"session changes");
+    await click("まとめで見る");
+    check($(".tabs") && button("完成した計画を見る"),"return");
+    await click("完成した計画を見る");
+    at("done");
+    check(!text().includes("今回、あなたが変えたところ"),"no persisted changes");
+    await click("まとめで見る");
+    await click("やること",".tabs button");
+    check(!/考え方の方向|合成の方向/.test(text()),"no old directions");
+    if(!empty && !retired) check(text().includes(out.value.reason),"saved reason");
+  }
+}
+
 async function exercise(App) {
+  await planTests(App);
   await start(App,null,[],{onboarded:true});
   check(!$(".tabs") && text().includes("今の年齢は？"),"empty");
   checkPadding();
@@ -195,7 +408,7 @@ async function exercise(App) {
   await click("足りないもの");
   check(!$(".tabs,.progress-count,.eq-reply") && text().includes("月にいくら"),"single");
   await click("飛ばす");
-  check(!$(".entrance input") && !text().includes("家はどうしたい"),"single skip");
+  check(!button(planLink) && !$(".entrance input") && !text().includes("家はどうしたい"),"single skip");
   await click("まとめを見る");
   await click("足りないもの");
   await click("25〜35万円");
@@ -204,7 +417,7 @@ async function exercise(App) {
   data.field_states.push({...row("monthly_living"),origin:"range"});
   reply(ok({field_version:1,plan_version:2,profile_version:null}));
   await wait(()=>button("まとめを見る"),"single saved");
-  check(!$(".tabs,.eq-reply,.entrance input") && !text().includes("家はどうしたい"),"single only");
+  check(!button(planLink) && !$(".tabs,.eq-reply,.entrance input") && !text().includes("家はどうしたい"),"single only");
   await click("まとめを見る");
   check(text().includes("月30万円"),"saved single on summary");
   await tab("これから");

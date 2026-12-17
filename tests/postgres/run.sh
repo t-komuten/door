@@ -42,6 +42,16 @@ grep -F '0011: 既存の車の支払い方が不正です' <<<"$result"
 "${db[@]}" -f "$car" -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql \
   -f tests/postgres/stay_current.sql -f tests/postgres/car_payment.sql
 
+plan=supabase/migrations/0012_provisional_plan.sql
+if result=$("${db[@]}" -c "begin; insert into auth.users values ('00000000-0000-0000-0000-000000000001');
+  insert into plans(user_id,assumptions) values ('00000000-0000-0000-0000-000000000001',
+    jsonb_build_object('nextStep',jsonb_build_object('reason','理由だけ')))" -f "$plan" 2>&1); then
+  echo "0012 accepted a reason without a step" >&2
+  exit 1
+fi
+grep -F '一歩の年月または本文が不正です' <<<"$result"
+"${db[@]}" -f "$plan" -f tests/postgres/provisional_plan.sql
+
 "${db[@]}" -f tests/postgres/ai_limits.sql
 
 # Separate connections contend for a single user's slot across both kinds.

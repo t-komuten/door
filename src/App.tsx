@@ -8,6 +8,7 @@ import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
 import { Fold } from "./components/ui";
 import { EntranceQuestions } from "./components/EntranceQuestions";
+import { ProvisionalPlan } from "./components/ProvisionalPlan";
 import { PlanSummary, type MoneyProps } from "./components/PlanSummary";
 import { MoneyBreakdown } from "./components/MoneyBreakdown";
 import { Future, Me, Actions } from "./components/PlanTabs";
@@ -41,18 +42,24 @@ type Entrance = { mode: Mode; question?: Question };
 type Loaded = { snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
 function Plan({ snapshot, client, now, careers }: Loaded) {
+  const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [tab, setTab] = useState<TabId>("summary");
-  const [entrance, open] = useState<Entrance | null>(() =>
-    revisit(readPlan(snapshot).fields).answered ? null : { mode: "resume" });
+  const [entrance, open] = useState<Entrance | null>(() => {
+    const { fields } = readPlan(snapshot);
+    return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume" };
+  });
   useEffect(() => { window.scrollTo(0, 0); }, [tab]);
   function go(to: TabId) {
+    plan(null);
     open(null);
     setTab(to);
     if (to === tab) window.scrollTo(0, 0);
   }
+  if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
+    start={planning === "start"} onSummary={() => go("summary")} />;
   if (entrance) return <EntranceQuestions initial={snapshot} client={client}
     mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
-    onSummary={() => go("summary")} />;
+    onPlan={() => plan("start")} onSummary={() => go("summary")} />;
 
   // タブもシートと同じ境界に置き、開いている間は遷移先を作らない。
   const tabs = <nav className="tabs">
@@ -62,7 +69,7 @@ function Plan({ snapshot, client, now, careers }: Loaded) {
   </nav>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs };
   switch (tab) {
-    case "summary": return <PlanSummary {...props}
+    case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
       onQuestion={question => open({ mode: "review", question })}
       onReview={() => open({ mode: "review" })}

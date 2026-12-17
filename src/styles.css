@@ -531,3 +531,20 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 }
 .mp-row > span:nth-child(2):not([aria-hidden]) { flex-shrink: 0; max-width: 52%; }
 .mp-row > span:first-child { min-width: 0; }
+
+.proposal, .proposal fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+.proposal fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.proposal .mp-head { margin: 0; }
+.proposal .progress { width: 100%; flex: none; }
+.proposal summary { cursor: pointer; font-weight: 700; margin: 16px 0; }
+.proposal .primary, .proposal .mp-chip[aria-pressed=true] { background: #1e2a5a; color: white; }
+.proposal .primary { text-align: center; padding: 14px; border-radius: 14px; }
+.proposal :is(.mp-card,.mp-row)[aria-pressed=true] { box-shadow: inset 0 0 0 2px #34519e; background: #eef2fd; }
+.proposal .mp-row[aria-pressed] { padding: 12px; border-radius: 14px; margin: 10px 0; }
+.proposal .mp-row[aria-pressed] > span { max-width: 100%; flex-shrink: 1; }
+.proposal .mp-quote { color: #34519e; white-space: pre-wrap; }
+.proposal button:disabled { cursor: default; opacity: .65; }
+.proposal fieldset:disabled button { opacity: 1; }
+.proposal textarea { min-height: 6em; }
+.mp-legend[data-continued="true"] span:nth-child(2)::before { border-color: #5b7bc7; }
+.mp-legend span:nth-child(4)::before { border-color: #34519e; }

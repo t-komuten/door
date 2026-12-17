@@ -43,6 +43,7 @@ try {
       assumptions: { monthlyLivingYen:200000, importantValues:["海のそば"], incomeGrowthYenPerYear:100000,
         wantDetails:{ travel:{choice:"年1回", budgetYen:100000},education:{choice:"大学まで応援",budgetYen:900000} } } };
     const { summary, breakdown } = render(initial);
+    assert.doesNotMatch(summary,/仮案から、計画を完成させる|届き方を考える/);
     const m = moneySummary(initial, "2026-01");
     for (const html of [summary, breakdown]) {
       assert.ok(html.includes(m.assets.forecast.text));
@@ -51,7 +52,7 @@ try {
     }
     assert.equal(summary.includes("<svg"), age !== null && age < 65);
     assert.equal(breakdown.includes("60歳以降の収入"), age !== null && age < 60);
-    assert.equal(summary.includes("65歳までの目標年収"), age >= 56 && age < 65);
+    assert.equal(summary.includes("計算したラインの64歳の年"), age >= 56 && age < 65);
     if (age >= 51 && age < 60) assert.equal(summary.match(/<path d="[^"]+V/g)?.length, 2);
     if (age === null) assert.doesNotMatch(breakdown, /mp-stack/);
     if (age === 40) {
@@ -154,7 +155,7 @@ try {
       assert.doesNotMatch(html,/今の資産は要確認/);
       assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
         "まず、この時期のお金をどう用意するかを見ます。</p>" + (summary ? "<p>" + premise + "</p>" : "") + "<p>" + full + "</p>"));
-      assert.doesNotMatch(html,/3,220万|32,142,858|10年後の目標|65歳までの目標|mp-pill|mp-grid|<svg|<table|おすすめ|推奨/);
+      assert.doesNotMatch(html,/3,220万|32,142,858|計算したラインの10年目|計算したラインの64歳の年|mp-pill|mp-grid|<svg|<table|おすすめ|推奨/);
       for (const b of buttons(html)) assert.doesNotMatch(b,/借りる|収入のあて|約780万円|mp-result|mp-amount/);
     }
     const chips = screens.summary.split(full+"</p>")[1].split("</div>")[0];
