@@ -1,3 +1,4 @@
+import { futureDefinitions } from "../src/lib/fieldDefinitions";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { unknownAmounts } from "../src/lib/coachCheck";
@@ -16,16 +17,26 @@ const extract = readFileSync("supabase/functions/extract-document/index.ts", "ut
 const sql4 = readFileSync("supabase/migrations/0004_invite_test_numbers.sql", "utf8");
 const sql5 = readFileSync("supabase/migrations/0005_invite_test_ai_import.sql", "utf8");
 
-// プロフィール保存中に編集された計画を、古い閉包で上書きしない。
-assert.ok(app.includes("void saveAssump(assumpRef.current)"));
-assert.ok(app.includes("assumpRef.current = next;"));
-// 入口はプロフィール保存の失敗時に onboarded だけを残さない。
-assert.ok(app.includes("if (!(await saveProfile(result.profile))) return;"));
-// 計画保存の失敗は上部バナーだけでなく固定トーストにも出る。
-assert.ok(app.includes("ページ上部からもう一度保存できます"));
-// 物語5欄の key が空文字どうしで重ならない。
-for (const k of ["scene-", "origin-", "now-", "next-", "tenYears-"])
-  assert.ok(app.includes("key={`" + k), k);
+// 正本の更新で利用者の世代を変えず、見比べ中のシートを破棄しない。
+const publish = app.slice(app.indexOf("publish: snapshot"), app.indexOf("setLoaded({ snapshot:"));
+assert.ok(publish.includes("if (current())") && publish.includes("{ ...previous, snapshot }"));
+assert.equal(/generationRef|beginLoad|resetUserState|setTab/.test(publish), false);
+assert.equal(/onboarded|saveProfile|saveAssump|save_own_plan|assumpRef/.test(app), false);
+const sheet = readFileSync("src/components/FieldEditSheet.tsx", "utf8");
+assert.ok(sheet.includes("if (result.close) onClose(result.message)") && sheet.includes("else setPhase(next)"));
+assert.ok(sheet.includes('role="status">{ui.message}') && sheet.includes("key={props.definition.key}"));
+const pages = readFileSync("src/components/PlanSummary.tsx", "utf8");
+assert.ok(pages.includes("inert={!!sheet}") && pages.includes("{!sheet && props.tabs}"));
+assert.ok(pages.includes("client.latest ?? snapshot"));
+assert.ok(sheet.includes("if (!ui.cancel || ui.reload || busy.current) return;"));
+const entrance = readFileSync("src/components/EntranceQuestions.tsx", "utf8");
+assert.ok(entrance.includes("!controlsForStep.reload && !controlsForStep.compare && !sheet"));
+assert.equal(/<nav|setTab/.test(entrance), false);
+const tabs = readFileSync("src/components/PlanTabs.tsx", "utf8");
+const breakdown = readFileSync("src/components/MoneyBreakdown.tsx", "utf8");
+assert.equal(/\.rpc\(|\.from\(/.test(entrance + pages + sheet + tabs + breakdown), false);
+for (const k of ["scene", "story_origin", "story_now", "story_next", "story_ten_years"] as const)
+  assert.equal(futureDefinitions[k].key, k);
 
 // coach のホワイトリストは、画面が実際に送り得るキーと一致する。
 const full = buildCoachMaterials({

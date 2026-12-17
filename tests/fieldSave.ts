@@ -741,7 +741,10 @@ for (const path of ["src/lib/fieldSave.ts", "src/lib/fieldDisplay.ts", "src/comp
   assert.equal(/\.(insert|update|upsert)\(|\.from\([^)]+\)\.delete\(|save_own_plan|field_candidate|\.functions\.invoke|localStorage/.test(
     readFileSync(path, "utf8")), false);
 }
-assert.equal(/FieldEditSheet|FieldStatus|fieldSave|fieldDisplay/.test(readFileSync("src/App.tsx", "utf8")), false);
+const app = readFileSync("src/App.tsx", "utf8");
+assert.ok(app.includes("new FieldClient(") && app.includes("submit: guard(userId, generation)"));
+assert.ok(app.includes("reloadSnapshot(db, userId)") && app.includes("previous?.client === client"));
+assert.equal(/save_own_plan|saveProfile|saveAssump|LatestSerialSaver|\.(insert|upsert|update)\(/.test(app), false);
 clientTests().then(() => console.log("fieldSave tests passed"), e => { console.error(e); process.exitCode = 1; });
 
 for (const [draft, error] of [

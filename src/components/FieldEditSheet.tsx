@@ -72,7 +72,11 @@ export function FieldEditSheet(props: Props) {
 
 function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const [opened] = useState(() => snapshot);
-  const [f] = useState(() => readPlan(opened).fields[def.key]);
+  // 旧自動値は初期入力にも無操作の確定にも使わない。版の照合には元のsnapshotを渡す。
+  const [f] = useState(() => {
+    const field = readPlan(opened).fields[def.key];
+    return "manual" in field && field.manual !== true ? { ...field, displayable: false } : field;
+  });
   const [initial] = useState(() => startDraft(f, def));
   const [d, setDraft] = useState(initial);
   const [phase, setPhase] = useState<Phase>({ kind: "clean" });
@@ -135,7 +139,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
     setPhase({ kind: inspectDraft(f, def, next, initial).dirty ? "dirty" : "clean" });
   }
   function close(via: "cancel" | "background" | "related") {
-    if (!ui.cancel || busy.current) return;
+    if (!ui.cancel || ui.reload || busy.current) return;
     if (closeAction(model.dirty, warned, via) === "warn") return setWarned(true);
     client.abandon(def.key);
     onClose();
@@ -168,7 +172,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
         <div className="fe-handle" />
         <h2 id={title} tabIndex={-1}>{def.heading}</h2>
         <p>{def.description}</p>
-        <FieldStatus field={current} definition={def} sheet />
+        {(!("manual" in current) || current.manual === true) &&
+          <FieldStatus field={current} definition={def} sheet />}
         {ui.compare && <h3>直した内容</h3>}
         <fieldset disabled={!ui.editable} onBlur={e => {
           if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "month"))
@@ -176,7 +181,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
         }}>
           {!removing && <>
             {def.kind === "wish" && <p>金額がなくても、希望はそのまま残ります。</p>}
-            {def.kind === "number" && <p>直すと、まとめの表示も変わります。</p>}
+            {def.kind === "number" && (def.calculated || def.key === "target_assets") && <p>直すと、まとめの表示も変わります。</p>}
             {choices && !choices.single && <p>あてはまるものをいくつでも</p>}
             <div className="fe-chips">
               {optionsFor(def).map(o => o.code === "undecided" ?
@@ -262,7 +267,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
           <button onClick={() => run()}>直した内容で保存</button>
         </div>}
         <div className="fe-actions">
-          <button disabled={!ui.cancel} onClick={() => close("cancel")}>キャンセル</button>
+          <button disabled={!ui.cancel || !!ui.reload} onClick={() => close("cancel")}>キャンセル</button>
           {ui.reload ? <button onClick={() => run(true)}>{ui.reload}</button> :
             !ui.compare && <button className={model.confirm ? "" : "fe-save"} disabled={!ui.editable || !model.change}
               onClick={() => run()}>{ui.retry ?? model.label}</button>}

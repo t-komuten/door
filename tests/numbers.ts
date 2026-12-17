@@ -1,3 +1,7 @@
+import { futureDefinitions } from "../src/lib/fieldDefinitions";
+import { buildChange, enter, requestFrom, startDraft } from "../src/lib/fieldSave";
+import { moneySummary } from "../src/lib/moneySummary";
+import { EMPTY_PROFILE } from "../src/lib/userData";
 import "./lifePlanMapping";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
@@ -299,9 +303,23 @@ assert.ok(frontCodes.includes("data") && frontCodes.includes("newbiz"));
 // --- H-06 / H-10 の静的回帰（表示の出所、列の分離、既存データを消さない） ---
 const app = readFileSync("src/App.tsx", "utf8");
 assert.equal(app.includes("assump.targetIncomeYen ?? plan.requiredIncomeYen"), false);
-assert.ok(app.includes("const requiredIncome = plan.requiredIncomeYen;"));
-assert.ok(app.includes("p_required_income_yen: job.requiredIncomeYen,"));
-assert.ok(app.includes("p_target_income_yen: job.assumptions.targetIncomeYen ?? null,"));
+// 4Fでは必要な年収は4Eの計算だけ。本人の目標の保存には計算結果を含めない。
+{
+  const snapshot = { profile: { ...EMPTY_PROFILE, age: 40, current_income_yen: 4000000 },
+    assumptions: { monthlyLivingYen: 250000 }, fieldStates: [], plan: null, profileVersion: 1 };
+  const withTarget = { ...snapshot, assumptions: { ...snapshot.assumptions, targetIncomeYen: 9876543 } };
+  const model = moneySummary(withTarget, "2026-01");
+  assert.ok(model.income?.required && model.income.goal);
+  assert.deepEqual(model.income, moneySummary(snapshot, "2026-01").income);
+  assert.equal(model.f.target_income.value, 9876543);
+  const f = model.f.target_income;
+  const built = buildChange(f, futureDefinitions.target_income, enter(startDraft(f), "value", "844万円"));
+  if (!built.change) throw Error(built.error);
+  const args = requestFrom(withTarget, "target_income", built.change);
+  assert.deepEqual(args.p_change.value, { yen: 8440000 });
+  assert.equal(args.p_field_key, "target_income");
+  assert.equal(/p_required_income_yen|p_target_income_yen|save_own_plan/.test(app), false);
+}
 assert.equal(app.includes("numOrNull"), false);
 assert.ok(migration.includes("required_income_yen_legacy_20261214"));
 assert.ok(migration.includes("assumptions ? 'targetIncomeYen'"));

@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider,
   progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
-import { order, questions, type EntranceKey } from "../lib/fieldDefinitions";
+import { order, questions, type EntranceKey, type Question } from "../lib/fieldDefinitions";
 import { carPayments, moneyText, optionsFor, ruleFor, timings, type Definition, type Timing } from "../lib/fieldDisplay";
 import { controls, enter, hasAnswer, hints, optionalHint, startDraft, textError, validateNumber, type Draft, type FieldClient } from "../lib/fieldSave";
 import type { Snapshot } from "../lib/userData";
@@ -11,6 +11,7 @@ import { FieldStatus } from "./FieldStatus";
 type Callback = (snapshot: Snapshot) => void;
 type Props = {
   initial: Snapshot; client: FieldClient; mode: Mode;
+  startKey?: Question; single?: boolean;
   onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
 };
 
@@ -85,16 +86,17 @@ function Values({ def, draft, update, error }: {
 }
 
 // 利用者・世代が変わるときは呼び出し側でシートと一緒に破棄する。
-export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, onSummary }: Props) {
-  const [s, set] = useState(() => begin(initial, mode));
+export function EntranceQuestions({ initial, client, mode, startKey, single = false, onComplete, onLeave, onSummary }: Props) {
+  const [s, set] = useState(() => begin(initial, mode, startKey ? order.indexOf(startKey) : 0, single));
   const save = useMemo(() => new EntranceSave(client), [client]);
   const [sheet, open] = useState<EntranceKey | null>(null);
   const [notice, notify] = useState<{ key: EntranceKey; message: string }>();
   const [adding, setAdding] = useState(false);
   const top = useRef<HTMLElement>(null);
   const { key, draft: d, partial } = s;
-  const { fields, defs, target, ui, hasValues, editable, review, q, status, details, canFinish, editBubble, log } =
+  const { fields, defs, target, ui: controlsForStep, hasValues, editable, review, q, status, details, canFinish, editBubble, log } =
     entranceView(s, () => open("education_abroad"));
+  const ui = { ...controlsForStep, cancel: controlsForStep.cancel && !controlsForStep.reload && !controlsForStep.compare && !sheet };
   const abroad = s.abroad ?? startDraft(fields.education_abroad);
   const finish = onComplete ?? onSummary;
 
@@ -113,7 +115,7 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
   async function complete(action?: Callback, one = false) {
     const next = hasValues ? s : await save.run(s, set);
     if (next && one) set(askOne(next));
-    else if (next) action?.(next.snapshot);
+    else if (next && action) save.leave(next, action);
   }
   function bubble(k: EntranceKey) {
     return <div className="eq-reply">
@@ -128,13 +130,13 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
       {onLeave && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onLeave)}>‹ まとめに戻る</button>}
       <strong>チャットで答える</strong>
       {key && onSummary && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onSummary)}>まとめへ ›</button>}
-      <div className="progress-row">
+      {!single && <div className="progress-row">
         <div className="progress"><div style={{ width: progress(s) / order.length * 100 + "%" }} /></div>
         <span className="progress-count">{progress(s)} / 13</span>
-      </div>
+      </div>}
     </header>
-    <div className="card"><strong>{copy.hello}</strong><p>{copy.start}</p></div>
-    {log.map(k => <Fragment key={k}>
+    {!single && <div className="card"><strong>{copy.hello}</strong><p>{copy.start}</p></div>}
+    {!single && log.map(k => <Fragment key={k}>
       {k === "monthly_living" && <p>{copy.divider}</p>}
       <div className="card"><strong>{questions[k].title}</strong><p>{questions[k].description}</p></div>
       {hasAnswer(fields[k]) ? bubble(k) :
@@ -143,7 +145,7 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
       {k === "wish_education" && hasAnswer(fields.education_abroad) && bubble("education_abroad")}
     </Fragment>)}
     <section className="card" ref={top} tabIndex={-1}>
-      {key === "monthly_living" && <p>{copy.divider}</p>}
+      {!single && key === "monthly_living" && <p>{copy.divider}</p>}
       {key && q ? <>
         {!partial && <>
           {s.part !== "question" && <>
@@ -205,6 +207,10 @@ export function EntranceQuestions({ initial, client, mode, onComplete, onLeave, 
           {q.kind === "number" && <Amount key={key + q.slot} question={q} session={s} update={update}
             submit={submit} omit={() => set(skip(s))} />}
         </fieldset>}
+      </> : single ? <>
+        {s.reflected && <h2>{copy.reflected}</h2>}
+        {finish && <button className="primary" disabled={!ui.cancel}
+          onClick={() => save.leave(s, finish)}>まとめを見る</button>}
       </> : <>
         <h2>{s.reflected ? copy.reflected : copy.thanks}</h2><p>{status.completion}</p>
         {hasValues ? bubble("values") : <fieldset disabled={!editable}>

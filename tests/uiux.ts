@@ -102,10 +102,12 @@ assert.ok(app.includes("保存内容を読み込めませんでした"));
 assert.ok(app.includes("空のデータとしては扱っていません"));
 assert.ok(app.includes("もう一度読み込む"));
 
-// 場面は「これから」冒頭が正。「まとめの冒頭に出ます」という誤約束を残さない。
-assert.ok(app.includes("言葉で描く10年後"));
-assert.equal(app.includes("「まとめ」の冒頭と壁打ちに出ます"), false);
-assert.ok(app.includes("場面はこのページの冒頭に"));
+const planTabs = readFileSync("src/components/PlanTabs.tsx", "utf8");
+const summary = readFileSync("src/components/PlanSummary.tsx", "utf8");
+const screens = app + planTabs + summary + readFileSync("src/components/EntranceQuestions.tsx","utf8") +
+  readFileSync("src/components/MoneyBreakdown.tsx","utf8");
+assert.ok(planTabs.includes("tenYears.primary") && planTabs.includes("tenYears.secondary"));
+assert.equal(screens.includes("「まとめ」の冒頭と壁打ちに出ます"), false);
 
 // 金額アップ提案に見える常時表示・線を出さない。目標ラインと差の事実は残す。
 for (const gone of ["targetPace", "staged=", "目標に届く積立は", "月+1万円", "3.5))}"]) {
@@ -114,23 +116,16 @@ for (const gone of ["targetPace", "staged=", "目標に届く積立は", "月+1�
 assert.equal(ui.includes("青線＝参考・段階案"), false);
 assert.equal(ui.includes("破線＝目標ペース"), false);
 assert.ok(ui.includes("実線＝今のペース"));
-assert.ok(app.includes("差は事実としてここに置きます"));
-
-// 同じ CompareBars は1つだけ。10年後行は本人の目標を出す。
-assert.equal(app.split("<CompareBars").length - 1, 1);
-assert.ok(app.includes("t.years === 10 ? assump.targetIncomeYen"));
-assert.ok(app.includes("t.years === 10 ? assump.targetAssetsYen"));
-
-// 保存の見え方: 固定トースト、未保存プロフィールの明示、入口・試す・出力の扱い。
-assert.ok(app.includes("status-toast"));
-assert.ok(app.includes("未保存の変更が含まれています"));
-assert.ok(app.includes("ここで触った数字は保存されません"));
+assert.ok(summary.includes("forecast.comparison") && summary.includes("forecast.diff"));
+assert.equal((summary.match(/<IncomeChart /g) ?? []).length, 1);
+assert.ok(planTabs.includes("f.target_income") && planTabs.includes("f.target_assets"));
+assert.equal(/CompareBars|TryNumbers|試す|精度|プロフィールを保存|月の生活費|未保存の変更が含まれています|chooseWish|toggleWish|withWishChoice|editWishNote/.test(screens), false);
+assert.ok(app.includes("status-toast") && summary.includes("<FieldNotice"));
 assert.ok(onboarding.includes("答えはまだ保存されていません"));
 assert.ok(exportDocs.includes("文章に未保存の変更があります"));
 // 保存ボタンをタブバーへ戻していない。
-const tabs = app.slice(app.indexOf('<nav className="tabs">'));
-assert.equal(tabs.includes("保存"), false);
-
+const tabs = app.match(/<nav className="tabs">[\s\S]*?<\/nav>/)?.[0];
+assert.ok(tabs && tabs.includes("TABS.map") && !tabs.includes("保存"));
 // 2026-12-14決定: グラフ内の差はオレンジ。本文（App）にオレンジの直接指定はない。
 assert.ok(css.includes(".gap-seg { background: #e4572e;"));
 assert.equal(app.includes("#e4572e"), false);
@@ -140,9 +135,10 @@ assert.ok(app.includes('result.caution ?? ""'));
 assert.ok(coach.includes("数字に無い項目は未入力"));
 assert.ok(coach.includes("unknownAmounts(allText, allowed)")); // 金額検査を弱めていない
 
-// 2026-12-14決定: 旧素材を残さず、丸っぽい相棒と道の自前イラスト2場面を2か所ずつ使う。
-assert.equal((app + onboarding).split("points-round-v1.png").length - 1, 2);
-assert.equal((app + onboarding).split("points-road-v1.png").length - 1, 2);
+// ロゴのみ。旧入口が再接続されても人物入り画像を到達可能にしない。
+assert.ok(app.includes("<Logo size={32}") && readFileSync("src/components/Logo.tsx","utf8").includes("logo-points-road.png"));
+assert.equal(/illustrations\/|points-(round|road)-v1|summary-stairs|scene-img|Onboarding/.test(screens), false);
+assert.equal(/points-(round|road)-v1|summary-stairs/.test(css), false);
 assert.equal((app + onboarding).includes("dialogue-route-v1.png"), false);
 assert.equal((app + onboarding).includes("summary-stairs-v2.png"), false);
 assert.ok(existsSync("public/illustrations/points-round-v1.png"));
@@ -171,7 +167,7 @@ assert.ok(onboarding.includes("useState<number | null>(initial.age)"));
 assert.ok(onboarding.includes('{age ?? "—"}'));
 assert.ok(onboarding.includes("chooseAge(Number(e.target.value))"));
 assert.equal((app + onboarding).includes("35歳と仮置き"), false);
-assert.ok(app.includes("年齢を入れると、必要な年収が出ます。"));
+assert.ok(summary.includes("m.reason") && readFileSync("src/lib/moneySummary.ts", "utf8").includes("今の年齢が入ると、必要な年収が出ます。"));
 assert.ok(onboarding.includes("年齢を入れると、必要な年収が出ます。"));
 
 // 旧形式は完全一致だけを読み替え、読み取りだけでは変更しない。
@@ -243,5 +239,5 @@ for (const studyAbroadChoice of studyAbroadChoices) {
 }
 
 assert.ok(onboarding.includes("useEffect(() => window.scrollTo(0, 0), [step])"));
-assert.ok(app.includes("useEffect(() => window.scrollTo(0, 0), [tab])"));
+assert.ok(app.includes("useEffect(() => { window.scrollTo(0, 0); }, [tab])"));
 console.log("uiux tests passed");
