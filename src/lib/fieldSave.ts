@@ -658,17 +658,22 @@ export function previewSnapshot(snapshot: Snapshot, key: EditableKey, change: Ch
     field_key: key, state: change.state, choice_codes: [...(change.choice_codes ?? [])],
     own_words: change.own_words ?? null, origin: change.origin ?? null, confidence: change.confidence ?? null,
   });
-  for (const [name, value] of Object.entries(change.value ?? {})) {
-    if (!Object.hasOwn(map, name)) return null;
-    const path = map[name];
+  const leaves: Record<string, unknown> = change.value ?? {};
+  if (Object.keys(leaves).some(name => !Object.hasOwn(map, name))) return null;
+  pathsLoop: for (const [name, path] of Object.entries(map)) {
+    const supplied = Object.hasOwn(leaves, name);
+    const value = leaves[name];
     let parent: Record<string, unknown> = copy;
     for (const part of path.slice(0, -1)) {
-      if (part === "profile" && copy.profile === null) copy.profile = { ...EMPTY_PROFILE };
-      if (!Object.hasOwn(parent, part)) parent[part] = {};
+      if (!Object.hasOwn(parent, part) || (part === "profile" && copy.profile === null)) {
+        if (!supplied || value === null) continue pathsLoop;
+        parent[part] = part === "profile" ? { ...EMPTY_PROFILE } : {};
+      }
       const next = parent[part];
       if (!object(next)) return null;
       parent = next;
     }
+    if (!supplied) continue;
     const leaf = path[path.length - 1];
     if (value === null) delete parent[leaf];
     else parent[leaf] = value;

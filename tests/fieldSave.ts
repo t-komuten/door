@@ -938,3 +938,9 @@ import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
     assert.equal(previewSnapshot({ ...blank, assumptions: { wantDetails: broken as never } }, "wish_car",
       { state: "confirmed", value: wish }), null);
 }
+for (const housingRent of ["bad", [], null]) {
+  assert.equal(previewSnapshot({ ...blank, assumptions: { housingRent: housingRent as never } }, "housing",
+    { state: "undecided" }), null);
+}
+assert.deepEqual(previewSnapshot(blank, "wish_travel", { state: "confirmed", choice_codes: ["yearly_1"],
+  value: { budget_yen: null, timing_code: null } })?.assumptions, {});

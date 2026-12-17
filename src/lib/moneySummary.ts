@@ -55,6 +55,7 @@ function wishes(f: Fields, defs: Definitions) {
     const early = field.key === "housing" && field.timing === "within_1y" &&
       (field.rentUntilPurchaseMonthlyYen ?? 0) > 0 && codes.some(c => ["buy","replace","second_home"].includes(c));
     const help = display.help.filter(v => v !== labels.negative && v !== labels.later);
+    if (field.state === "unknown") help.push(labels.zeroUnknown);
     if (early) help.push(defs.housing.monthly!.rentUntilPurchaseMonthlyYen!.note!(field.timing)!);
     if (field.state === "undecided") help.push(labels.zeroUndecided);
     const zero = field.key === "housing" && codes.includes("stay_current") ? field.currentHomeMonthlyYen === 0 :
@@ -62,7 +63,8 @@ function wishes(f: Fields, defs: Definitions) {
     const excluded = !isNegative(codes) && (pending(field) || missing || budget || pair || early ||
       field.state === "undecided" || field.state === "unknown" || zero);
     const label = names[key];
-    return { key, label, positive, budget, excluded, help, badge: display.badge,
+    return { key, label, budget, excluded, help, badge: display.badge,
+      answer: choices.join("、"),
       chip: positive && choices.length ? label + "・" + choices.join("、") + (budget || missing &&
         (codes.includes("rent") || codes.includes("stay_current")) ? "（金額はまだ）" : "") : "",
       words: [field.ownWords, field.legacyNote].filter((v): v is string => !!v),
@@ -190,7 +192,7 @@ function assumptions(input: LifePlanInput, plan: Plan, f: Fields, defs: Definiti
     const label = defs[key].shortName ?? defs[key].heading;
     const spouse = key === "spouse_income", pension = key === "pension_monthly";
     if ((spouse && retired || pension && age >= 85) && field.value === null) continue;
-    const alone = spouse && n === null && f.family.codes.includes("alone") && !pending(f.family);
+    const alone = spouse && n === null && !hasAnswer(field) && f.family.codes.includes("alone") && !pending(f.family);
     let note = "";
     if (spouse && retired) note = "働く年数のあいだだけ足すので、この計算には入っていません。";
     else if (pension && age >= 85) note = pensionEnded;
@@ -243,7 +245,12 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   const banner = revisit(f);
   const answered = !!banner.answered || Object.keys(defs).some(k => hasAnswer(f[k as MoneyKey])) || !!plan.legacyDecideFirst;
   const values = f.values.items;
-  return { f, defs, assets, income, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
+  const chart = income?.chart;
+  const grid = chart?.grid.map(point => ({
+    year: point.year, text: point.year === chart.grid.at(-1)!.year ? income!.goal! :
+      minimumText(point.actualYen, chart.points[0].actualYen),
+  }));
+  return { f, defs, assets, income, grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
     hello: answered ? "チャットで答えた、あなたの計画です。" : "あなたの計画です。",
     intro: livingMonthlyYen !== null ? "選んだ暮らしを、ここに置いています。" : "答えたことが、ここに並びます。",
     step: step(plan, month), wishes: wishesView, excluded: total ? wishesView.filter(w => w.excluded) : [],
@@ -263,7 +270,7 @@ function compare(label: string, before: string | null, after: string): Preview {
 }
 function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
   if (b.retired) {
-    if (b.livingMonthlyYen === null) return "none";
+    if (!b.total) return "none";
     if (!b.shortfall) return a.shortfall ? "保存すると、足りなくなる計算ではなくなります。" : "none";
     return a.shortfall === b.shortfall ? `保存しても、最大で${b.shortfall}足りなくなる計算のままです。` :
       `保存すると、最大で${b.shortfall}足りなくなる計算になります。`;
@@ -272,7 +279,8 @@ function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
     const why = b.reason.split("。")[0];
     return `保存しても、必要な年収はまだ出ません。${why ? why + "。" : ""}`;
   }
-  if (b.income.covered) return `保存すると、${b.income.covered}`;
+  if (b.income.covered) return b.income.covered === a.income?.covered ?
+    `保存しても、${b.income.covered}` : `保存すると、${b.income.covered}`;
   return compare("必要な年収", a.income?.required ?? null, b.income.required!);
 }
 export function moneyImpact(key: MoneyKey, month: string): Impact | undefined {

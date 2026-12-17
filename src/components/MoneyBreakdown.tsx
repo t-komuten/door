@@ -38,7 +38,7 @@ function Lifetime({ view }: { view: MoneyView }) {
       <h3>合計に入れていないもの</h3>
       <p>するか決めていないものと、金額を置いていない希望は、合計に入れていません。希望はそのまま残しています。</p>
       {m.excluded.map(w => <div key={w.key}>
-        {edit(w.key, <><span>{w.label}<Tag text={w.badge} /></span><span>{w.chip || (!w.help.length ? fieldDisplay(f[w.key], defs[w.key]).value : "")}</span></>)}
+        {edit(w.key, <><span>{w.label}<Tag text={w.badge} /></span><span>{w.answer}</span></>)}
         {w.help.map(line => <p key={line}>{line}</p>)}
         {w.words.map((line,i) => <p key={i} className="mp-words">「{line}」</p>)}
       </div>)}
@@ -101,7 +101,7 @@ export function MoneyBreakdown(props: MoneyProps) {
   return <MoneyPage props={props}>{view => <>
     {props.onSummary && <button className="mp-link" onClick={() => props.onSummary!(view.snapshot)}>‹ まとめ</button>}
     <h1>お金の内訳</h1>
-    {view.m.total && <p>{view.m.retired ? "生涯に必要なお金と、資産の見込みが、どこから出てきたかを見られます。" :
+    {view.m.total !== null && <p>{view.m.retired ? "生涯に必要なお金と、資産の見込みが、どこから出てきたかを見られます。" :
       "必要な年収が、どこから出てきたかを見られます。"}</p>}
     <Lifetime view={view} />
     <Explanation view={view} />

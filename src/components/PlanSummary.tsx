@@ -3,7 +3,7 @@ import { copy } from "../lib/entrance";
 import type { Question } from "../lib/fieldDefinitions";
 import { fieldDisplay, labels, moneyText } from "../lib/fieldDisplay";
 import type { FieldClient } from "../lib/fieldSave";
-import { minimumText, pending } from "../lib/moneyAmounts";
+import { pending } from "../lib/moneyAmounts";
 import { localMonth, moneyImpact, moneySummary, offerSaving, tapNote, type MoneyKey, type MoneySummary } from "../lib/moneySummary";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
@@ -93,7 +93,7 @@ function Hero({ view }: { view: MoneyView }) {
       {wishes.map(w => w.chip && <span key={w.key}>{edit(w.key, <>{w.chip}<Tag text={w.badge} /></>, "mp-chip")}</span>)}
     </div>
     {wishes.map(w => <div key={w.key}>
-      {!w.chip && !w.words.length && <InputRow view={view} field={w.key} />}
+      {!w.chip && !w.words.length && edit(w.key, <><span>{w.label}　{w.answer}</span><Tag text={w.badge} /></>)}
       {w.words.map((line,i) => <div key={i}>{edit(w.key,
         <span className="mp-words">{defs[w.key].heading}　「{line}」</span>, "mp-quote")}</div>)}
     </div>)}
@@ -105,9 +105,10 @@ function NextStep({ view }: { view: MoneyView }) {
   const { current, other, legacy, partial } = m.step;
   return <section className="mp-next">
     <h2>今月の一歩</h2>
-    {current ? edit("next_step", <span className="mp-lead">「{current}」</span>, "mp-quote") :
+    {current ? edit("next_step", <span className="mp-lead">「{current}」
+      <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
       <p>今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。</p>}
-    {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」</span>, "mp-quote")}
+    {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
     {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
@@ -142,8 +143,8 @@ function IncomeChart({ m }: { m: MoneySummary }) {
     </svg>
     <div className="mp-legend"><span>必要なライン</span><span>今の年収のまま（参考）</span>
       <span>必要な年収{early && "（60歳前の基準）"}</span></div>
-    <div className="mp-grid">{grid.map(p => <div key={p.year}>{p.year}年後
-      <div>{(p.year === grid.at(-1)!.year ? income.goal! : minimumText(p.actualYen, points[0].actualYen)).replace(/万円$/, "万")}</div>
+    <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>{p.year}年後
+      <div>{p.text.replace(/万円$/, "万")}</div>
       <small>必要なライン</small></div>)}</div>
   </>;
 }
@@ -204,7 +205,7 @@ function Assets({ view }: { view: MoneyView }) {
     {!forecast && !pending(m.f.current_assets) && m.f.current_assets.state !== "unknown" ?
       edit("current_assets", "今の資産を入れる", "mp-chip") : <InputRow view={view} field="current_assets" />}
     <InputRow view={view} field="monthly_saving" />
-    {forecast && goal === null && <p>目標は、置きたくなったときで大丈夫です。</p>}
+    {forecast && goal === null && !pending(m.f.target_assets) && <p>目標は、置きたくなったときで大丈夫です。</p>}
     <AssetGoal view={view} />
   </section>;
 }
