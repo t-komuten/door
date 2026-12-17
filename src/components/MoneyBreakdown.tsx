@@ -11,9 +11,10 @@ function Lifetime({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { expenses, total, f, defs } = m;
   if (!total) return <section className="mp-card">
-    <h2>{m.retired ? "選んだ暮らしと、いま置いている分" : "必要な年収は、まだ出していません"}</h2>
+    <h2>{m.retired ? "選んだ暮らしと、いま置いている分" : m.emptyExpenses ? "必要な年収" : "必要な年収は、まだ出していません"}</h2>
     {m.detailReason && <p>{m.detailReason}</p>}
     <InputRow view={view} field="monthly_living" />
+    {m.retired && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {m.wishes.map(w => <div key={w.key}>
       <InputRow view={view} field={w.key} />
       {f[w.key].legacyNote && <p className="mp-words">「{f[w.key].legacyNote}」</p>}
@@ -68,8 +69,8 @@ function Explanation({ view }: { view: MoneyView }) {
     </div>}
     {m.timing.map(line => <p key={line}>{line}</p>)}
     <p>{assumptions.text}</p>
+    {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {i && <>
-      <InputRow view={view} field="current_income" />
       {i.goal && <div className="mp-result">{i.heading}　{i.goal}（今の年収 {moneyText(m.f.current_income.value)}から）
         <small>{i.targetSource}</small></div>}
       {i.shortNote && <p>{i.shortNote}</p>}

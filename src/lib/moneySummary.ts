@@ -103,7 +103,8 @@ function timing(plan: Plan, age: number) {
       (item.key !== "purchase" || item.year >= c.workingYears! &&
         !expenses!.oneTime.some(other => other.key === item.key && other.year! < n))));
     const when = n === 1 ? "今年" : n + "年目";
-    notes.push(when + "（" + (age + n - 1) + "歳の年）までの支出の積み重ねが、この数字を決めています。" +
+    notes.push(when + "（" + (age + n - 1) + "歳の年）" + (n === 1 ? "" : "まで") +
+      "の支出の積み重ねが、この数字を決めています。" +
       (items.length ? "その年には" + items.map(item => costNames[item.key as Cost]).join("・") + "が入っています。" : ""));
   }
   // 時期未定の購入は入口定義の補足で一度だけ伝える。
@@ -115,7 +116,9 @@ function timing(plan: Plan, age: number) {
   return notes;
 }
 
-function reasonForMissing(input: LifePlanInput, f: Fields, detail: boolean) {
+const noExpenses = "金額の入った支出がまだ無い";
+
+function reasonForMissing(input: LifePlanInput, f: Fields, detail: boolean, emptyExpenses: boolean) {
   const age = input.age === null;
   const living = input.livingMonthlyYen === null;
   const field = f.monthly_living;
@@ -125,6 +128,7 @@ function reasonForMissing(input: LifePlanInput, f: Fields, detail: boolean) {
   const first = retired ? "65歳まで働く前提の逆算なので、ここでは必要な年収を出していません。" :
     !age ? "" : detail ? "今の年齢が入ると、必要な年収が出ます。仮の年齢は置いていません。答えたことは、そのまま残っています。" :
     "今の年齢が入ると、必要な年収が出ます。答えていないものがあっても、計画はこのまま眺められます。";
+  if (emptyExpenses) return retired && !detail ? first : noExpenses + "ので、必要な年収は出していません。";
   if (!living) return first + (retired ? "選んだ暮らしと、資産の見通しを置いています。" : "");
   const reason = pending(field) ? "この項目を開いて決めるまで、" : field.state === "unknown" ? "分からないままなので、" : "";
   if (reason) return first + "続けたい暮らしは" + reason + "必要な年収はまだ出していません。答えた希望は、そのまま残っています。";
@@ -151,14 +155,15 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
     (age < 60 ? "60歳前の年収（額面）です。60歳から64歳までは「60歳以降の収入」の割合を当て、" :
       "今からの年収（額面）です。") + "65歳からは本人の収入なしで数えています。運用で育つ分は入れていません。";
   const covered = zero ? "入れている" + funds.join("・") + "で、選んだ暮らしの支出をまかなえる計算です。" : "";
+  const noGoal = target ? "" : current === null ? "今の年収が入ると、前半の不足も含めた" + heading + "が出ます。仮の年収は置いていません。" + after :
+    "今の年収が0円なので、" + heading + "は出していません。";
   let message = covered, pill = "";
   if (target?.enough) {
     pill = "今の年収で足りるので、無理に上げていません";
     if (!zero) message = "必要な年収（" + required + "）に、今の年収が届いています。" +
       (stepped ? "60歳からは" + rate + "で数えるので、" + destinationAge + "歳の年の目標はその額です。" : "");
   } else if (!zero && !target) {
-    message = current === null ? "今の年収が入ると、前半の不足も含めた" + heading + "が出ます。仮の年収は置いていません。" + after :
-      "今の年収が0円なので、" + heading + "は出していません。";
+    message = noGoal;
   } else if (target) {
     const start = "必要な年収は" + required + "です。";
     if (stepped) {
@@ -174,9 +179,9 @@ function incomeModel(input: LifePlanInput, a: ActualIncome, funds: string[], sou
       pill = "今 " + moneyText(current) + " から、毎年 約+" + stepText(target.actualAnnualStepYen!);
     }
   }
-  return { heading, required, goal, grid, note, message, pill, after, definition, covered,
+  return { heading, required, goal, noGoal, grid, note, message, pill, after, definition, covered,
     chart: target && !target.enough ? target : null,
-    shortNote: short ? "働くのは65歳になるまでなので、10年後ではなく、64歳の年の年収として置いています。資産の見込みは10年後のままです。" : "",
+    shortNote: short && goal ? "働くのは65歳になるまでなので、10年後ではなく、64歳の年の年収として置いています。資産の見込みは10年後のままです。" : "",
     source: sourceOf(sources), targetSource: target ? sourceOf([...sources, f.current_income]) : null };
 }
 
@@ -193,9 +198,9 @@ function assumptions(input: LifePlanInput, plan: Plan, f: Fields, defs: Definiti
     if ((spouse && retired || pension && age >= 85) && field.value === null) continue;
     const alone = spouse && n === null && !hasAnswer(field) && f.family.codes.includes("alone") && !pending(f.family);
     let note = "";
-    if (spouse && retired) note = "働く年数のあいだだけ足すので、この計算には入っていません。";
+    if (alone || n === 0) note = "";
+    else if (spouse && retired) note = "働く年数のあいだだけ足すので、この計算には入っていません。";
     else if (pension && age >= 85) note = pensionEnded;
-    else if (alone || n === 0) note = "";
     else if (n === null) note = label + "は" + (pending(field) ? "、" + labels.zeroPending :
       field.state === "unknown" ? labels.zeroUnknown : labels.zero);
     else if (pension) {
@@ -234,14 +239,24 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   const { cashflow: c, actual } = result;
   const retired = age !== null && age >= 65;
   const total = age !== null && livingMonthlyYen !== null && c.lifetimeYen ? c.lifetimeYen : null;
+  const emptyExpenses = livingMonthlyYen !== null && c.lifetimeYen === 0;
+  const showCurrentIncome = !retired || f.current_income.value !== null;
   const expenses = total ? expenseRows(result, f, defs) : [];
   const sources = [f.age, ...new Set(expenses.map(row => f[row.field]))];
   const funds = (["current_assets","pension_monthly","spouse_income"] as const)
     .filter(k => (usable(f[k]) ?? 0) > 0 && !(k === "spouse_income" && retired || k === "pension_monthly" && age! >= 85));
+  // 正の額があっても、他の年の制約で必要額が決まる場合がある。
+  // 材料だけを1つずつ除き、同じ計算で実額の必要年収が変わるかを見る。
+  const effective = total && actual ? funds.filter(key => {
+    const fields = { ...f, [key]: { ...f[key], value: null } };
+    const without = calculateLifePlan(lifePlanInputFrom({ ...plan, fields }));
+    return without.actual?.requiredYen !== actual.requiredYen;
+  }) : [];
   const income = total && actual ? incomeModel(input, actual, funds.map(k => defs[k].shortName ?? defs[k].heading),
-    [...sources, ...funds.map(k => f[k]), ...(age! < 60 && input.incomeAfter60 !== null ? [f.income_after_60] : [])], f) : null;
+    [...sources, ...effective.map(k => f[k]), ...(age! < 60 && input.incomeAfter60 !== null ? [f.income_after_60] : [])], f) : null;
   const shortfall = retired && total && c.uncoveredShortfallYen ? minimumText(c.uncoveredShortfallYen) : null;
-  const banner = revisit(f);
+  const status = revisit(f);
+  const banner = !showCurrentIncome && status.one === "current_income" ? { ...status, one: null } : status;
   const answered = !!banner.answered || Object.keys(defs).some(k => hasAnswer(f[k as MoneyKey])) || !!plan.legacyDecideFirst;
   const values = f.values.items;
   return { f, defs, assets, income, grid: income?.grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
@@ -251,7 +266,9 @@ export function moneySummary(snapshot: Snapshot, month: string) {
     lifetimeSource: total ? sourceOf(sources) : null,
     workingYears: c.workingYears, assumptions: total ? assumptions(input, result, f, defs) : null,
     timing: total ? timing(result, age!) : [],
-    reason: reasonForMissing(input, f, false), detailReason: reasonForMissing(input, f, true),
+    showCurrentIncome, emptyExpenses,
+    reason: reasonForMissing(input, f, false, emptyExpenses),
+    detailReason: reasonForMissing(input, f, true, emptyExpenses),
     shortage: shortfall ? "いま置いている分では、最大で" + shortfall + "足りなくなる計算です。差は消さずに置いています。" : "",
   };
 }
@@ -270,6 +287,7 @@ function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
       `保存すると、最大で${b.shortfall}足りなくなる計算になります。`;
   }
   if (!b.income) {
+    if (b.emptyExpenses) return `保存しても、必要な年収はまだ出ません。${noExpenses}ためです。`;
     const why = b.reason.split("。")[0];
     return `保存しても、必要な年収はまだ出ません。${why ? why + "。" : ""}`;
   }
@@ -288,8 +306,9 @@ export function moneyImpact(key: MoneyKey, month: string): Impact | undefined {
         (key === "spouse_income" && b.retired)) return "none";
     if (key === "current_income") {
       if (!b.income) return "none";
-      if (b.income.goal) return compare(b.income.heading, a.income?.goal ?? null, b.income.goal);
-      return a.income?.goal && !b.income.covered ? `保存すると、${b.income.message}` : "none";
+      const { heading, goal, covered, noGoal } = b.income;
+      if (goal) return compare(heading, covered ? null : a.income?.goal ?? null, goal);
+      return a.income?.goal || covered ? `保存すると、${noGoal}` : "none";
     }
     const projection = key === "monthly_saving" || key === "annual_return_rate";
     const first = projection ? "none" : incomePreview(a, b);

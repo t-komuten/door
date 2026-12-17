@@ -167,9 +167,9 @@ function IncomeCard({ view, onBreakdown }: { view: MoneyView; onBreakdown?: Mone
       {i.note && <p>{i.note}</p>}
       {i.chart && <IncomeChart m={m} />}
     </> : <><p>{m.reason || "必要な年収は、まだ出していません"}</p>{m.shortage && <p>{m.shortage}</p>}</>}
-    {!m.retired && <InputRow view={view} field="current_income" />}
+    {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
-    {m.excluded.some(w => w.other) && <p>ほかにも、合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {m.excluded.some(w => w.other) && <p>{budgets.length > 0 && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
   </section>;
 }
 

@@ -97,6 +97,10 @@ assert.equal(age26.grid!.find(p => p.year === 5)!.text, "約511万円");
 const age64 = view(sample(64,3000000)).income!;
 assert.equal(age64.required, "約6,780万円");
 assert.equal(age64.goal, age64.required);
+const oneYen = view(sample(64,46899999,5000001)).income!;
+assert.equal(oneYen.required, "約5,000,002円");
+assert.equal(oneYen.goal, oneYen.required);
+assert.ok(oneYen.pill.endsWith("毎年 約+1円"));
 for (const [age, current, assets] of [[51,1000000,44849944], [54,5000000,6000000],
   [55,5000000,18990906], [56,5000000,22041167], [59,5000000,28476915]]) {
   const income = (offset: number) => view(withRow(sample(age,assets + offset,current),
@@ -295,4 +299,71 @@ for (const key of ["target_assets","values","education_abroad","next_step"] as c
   assert.equal(moneyImpact(key,month),undefined);
 for (const kind of ["saving","uncertain","conflict","loading","loadFailed"] as const)
   assert.equal(controls(kind === "loading" || kind === "loadFailed" ? { kind, reason: "saved" } : { kind }, "年金", true).close,false);
+
+// X がゼロのときも、今の年収の編集では目標だけを説明する。
+for (const age of [40, 59, 64]) {
+  const covered = sample(age, 500000000);
+  const heading = age < 56 ? "10年後の目標" : "65歳までの目標";
+  assert.equal(preview(covered, "current_income", remove).text,
+    "保存すると、今の年収が入ると、前半の不足も含めた" + heading + "が出ます。仮の年収は置いていません。");
+  assert.equal(preview(covered, "current_income", number("0")).text,
+    "保存すると、今の年収が0円なので、" + heading + "は出していません。");
+  assert.equal(preview(covered, "current_income", number("6000000")).text,
+    "保存すると、" + heading + "は600万円になります。");
+}
+const coveredStep = withRow(sample(54, 500000000), row("income_after_60", ["seventy_percent"]));
+assert.equal(preview(coveredStep, "current_income", number("6000000")).text,
+  "保存すると、10年後の目標は420万円になります。");
+
+const noSpending = preview(sample(), "monthly_living", number("0"));
+assert.equal(noSpending.display!.detailReason, "金額の入った支出がまだ無いので、必要な年収は出していません。");
+assert.equal(noSpending.text, "保存しても、必要な年収はまだ出ません。金額の入った支出がまだ無いためです。");
+assert.equal(noSpending.display!.total, null);
+assert.equal(noSpending.display!.income, null);
+assert.equal(view({ ...sample(null), assumptions: { monthlyLivingYen: 0 } }).emptyExpenses, false);
+assert.equal(view({ ...sample(), assumptions: {} }).emptyExpenses, false);
+
+// 今年の支出だけで必要な年収が決まる。旧年金の有無で出どころは変わらない。
+const firstYear = withRow({ ...sample(), assumptions: { monthlyLivingYen: 0, pensionMonthlyYen: 100000,
+  wantDetails: { big: { budgetYen: 30000000 } }, wishTiming: { big: "within_1y" } } }, row("wish_big", ["learning"]));
+const firstYearView = view(firstYear);
+assert.equal(firstYearView.f.pension_monthly.state, "legacy");
+assert.equal(firstYearView.income!.source, "出どころ：回答");
+assert.equal(firstYearView.income!.targetSource, "出どころ：回答");
+assert.equal(firstYearView.timing[0], "今年（40歳の年）の支出の積み重ねが、この数字を決めています。その年には大きなことが入っています。");
+const thirdYear = view({ ...firstYear, assumptions: { ...firstYear.assumptions, wishTiming: { big: "within_3y" } } });
+assert.ok(thirdYear.timing[0].startsWith("3年目（42歳の年）までの支出の積み重ねが、この数字を決めています。"));
+for (const key of ["current_assets", "spouse_income", "pension_monthly"] as const) {
+  const amount = key === "pension_monthly" ? 100000 : 1000000;
+  const s = sample(40, key === "current_assets" ? amount : 0);
+  s.fieldStates = s.fieldStates.filter(r => r.field_key !== key);
+  if (key === "spouse_income") s.assumptions.spouseIncomeYen = amount;
+  if (key === "pension_monthly") s.assumptions.pensionMonthlyYen = amount;
+  assert.equal(view(s).income!.source, "出どころ：以前の入力を含む");
+  // 他の確定した材料だけで全額まかなえる場合、この旧入力は必要額を変えない。
+  const funded = key === "current_assets" ?
+    withRow({ ...s, assumptions: { ...s.assumptions, spouseIncomeYen: 10000000 } }, row("spouse_income")) :
+    { ...s, profile: { ...s.profile!, current_assets_yen: 500000000 } };
+  assert.equal(view(funded).income!.source, "出どころ：回答");
+  assert.equal(view(funded).income!.targetSource, "出どころ：回答");
+}
+for (const age of [56, 59, 60, 64]) {
+  for (const current of [null, 0]) {
+    assert.equal(view(sample(age, 0, current)).income!.shortNote, "");
+    assert.equal(view(sample(age, 500000000, current)).income!.shortNote, "");
+  }
+  assert.ok(view(sample(age)).income!.shortNote.includes("64歳の年の年収として置いています"));
+}
+for (const age of [65, 85]) {
+  const s = sample(age);
+  assert.equal(preview(s, "monthly_living", remove).text, "none");
+  assert.equal(preview(s, "monthly_living", number("0")).text, "none");
+  assert.equal(preview(s, "current_income", remove).text, "none");
+  const zeros = view({ ...s, assumptions: { monthlyLivingYen: 1, spouseIncomeYen: 0, pensionMonthlyYen: 0 } });
+  for (const key of ["pension_monthly","spouse_income"]) {
+    const r = zeros.assumptions!.rows.find(r => r.key === key)!;
+    assert.equal(r.value, "0円");
+    assert.equal(r.note, "");
+  }
+}
 console.log("moneySummary tests passed");

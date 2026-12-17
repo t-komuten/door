@@ -60,6 +60,48 @@ try {
       assert.match(paid.summary,/まかなえる計算/);
     }
   }
+  const ordinary = { ...empty, profile: { ...EMPTY_PROFILE, age: 40 }, assumptions: { monthlyLivingYen: 200000 } };
+  const noSpending = render({ ...ordinary, assumptions: { monthlyLivingYen: 0 } });
+  assert.match(noSpending.breakdown, /金額の入った支出がまだ無いので、必要な年収は出していません。/);
+  assert.doesNotMatch(noSpending.breakdown, /生涯に必要なお金|必要な年収は、まだ出していません/);
+  for (const current_income_yen of [null, 0]) {
+    const short = render({ ...ordinary, profile: { ...EMPTY_PROFILE, age: 64, current_income_yen } });
+    for (const screen of Object.values(short)) assert.doesNotMatch(screen, /64歳の年の年収として置いています/);
+  }
+
+  // 要確認だけ・家賃未反映だけ・予算なし希望もある場合を区別する。
+  for (const details of [{ car: { choice: "どれも違う" } }, { house: { choice: "賃貸でいく" } }]) {
+    for (const budgetLater of [true, false]) {
+      const wantDetails = budgetLater ? { ...details, travel: { choice: "年1回" } } : details;
+      const s = { ...ordinary, assumptions: { ...ordinary.assumptions, wantDetails } };
+      for (const linked of [true, false]) {
+        const { summary } = render(s, linked ? { onBreakdown: noop } : {});
+        const note = (budgetLater ? "ほかにも、" : "") + "合計に入れていないものがあります。" +
+          (linked ? "根拠を見ると分かります。" : "");
+        assert.ok(summary.includes("<p>" + note + "</p>"));
+        assert.equal(summary.includes("根拠を見ると分かります。"), linked);
+      }
+    }
+  }
+  for (const age of [65, 85]) {
+    for (const current_income_yen of [null, 0, 5000000]) {
+      for (const assumptions of [{}, { monthlyLivingYen: 0 }, { monthlyLivingYen: 200000 }]) {
+        const initial = { ...empty, profile: { ...EMPTY_PROFILE, age, current_income_yen }, assumptions };
+        const screens = render(initial, { onQuestion: noop });
+        for (const html of Object.values(screens)) {
+          const buttons = html.match(/<button\b[^>]*>.*?<\/button>/gs) ?? [];
+          const rows = buttons.filter(button => button.includes("今の年収"));
+          assert.equal(rows.length, current_income_yen === null ? 0 : 1);
+          if (rows.length) assert.ok(rows[0].includes(current_income_yen ? "500万円" : "0円"));
+        }
+        if (current_income_yen === null && assumptions.monthlyLivingYen !== undefined)
+          assert.doesNotMatch(screens.summary, /足りないものを1つだけ聞く/);
+      }
+    }
+    const zeros = render({ ...ordinary, profile: { ...EMPTY_PROFILE, age },
+      assumptions: { monthlyLivingYen: 200000, pensionMonthlyYen: 0, spouseIncomeYen: 0 } });
+    assert.doesNotMatch(zeros.breakdown, /この計算には入っていません/);
+  }
   console.log("moneyScreens tests passed");
 } finally {
   await server.close();
