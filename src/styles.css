@@ -473,8 +473,10 @@ nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%)
   background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
-.entrance header { top: 57px; }
-.entrance section { scroll-margin-top: 11rem; }
+/* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
+.shell:has(.entrance) { height: 100dvh; }
+.shell:has(.entrance) > header { flex: none; }
+.plan-main:has(> .entrance) { min-height: 0; overflow-y: auto; }
 .stage-key { display: flex; gap: 16px; flex-wrap: wrap; color: #5b6172; font-size: .8rem; }
 .stage-key span::before, .timeline section::before, .careers section::before {
   content: ""; border-radius: 50%; display: inline-block; width: 12px; height: 12px;
@@ -491,6 +493,15 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .timeline section::before, .careers section::before { position: absolute; left: 0; top: 12px;
   transform: translate(-50%,-50%); width: 22px; height: 22px; z-index: 1; box-shadow: inset 0 0 0 4px white; }
 .timeline section:last-child::before { width: 30px; height: 30px; }
+.timeline section[data-year="1"] { --stage-size: 9px; }
+.timeline section[data-year="3"] { --stage-size: 12px; }
+.timeline section[data-year="5"] { --stage-size: 15px; }
+.timeline section[data-year]::before {
+  width: var(--stage-size); height: var(--stage-size); box-shadow: none;
+}
+.stage-actions { display: flex; gap: 16px; align-items: center; }
+.mp-flow .stage-add { color: #34519e; font-size: .8125rem; text-decoration: underline; text-underline-offset: 3px; }
+.stage-add [aria-hidden] { display: none; }
 .timeline h2 { font-size: 1.0625rem; }
 .timeline section:last-child h2 { font-size: 1.25rem; }
 .stage-time { font-size: .8125rem; font-weight: 900; color: #34519e; }
@@ -512,6 +523,7 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .direction:last-child { border: none; padding-bottom: 0; }
 .direction p { margin: 0; }
 @media (max-width: 380px) {
+  .plan-main :is(.card, .mp-card, .mp-hero, .mp-next) { padding: 14px; }
   .tab-label { font-size: 10px; }
   .stat strong { font-size: 1.125rem; }
   .stats { gap: 4px; }

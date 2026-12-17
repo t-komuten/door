@@ -59,13 +59,19 @@ function Timeline({ view }: { view: MoneyView }) {
       </section>
       {futureYears.map(year => {
         const keys = [`milestone_${year}_income`, `milestone_${year}_assets`] as const;
-        const saved = keys.filter(key => f[key].manual === true && f[key].value !== null &&
-          !(funding && key.endsWith("_income")));
-        return <section key={year} data-set={!!saved.length}>
+        const visible = keys.filter(key => !funding || key.endsWith("_assets"));
+        const saved = visible.filter(key => f[key].manual === true && f[key].value !== null);
+        const empty = visible.filter(key => !saved.includes(key));
+        return <section key={year} data-year={year} data-set={!!saved.length}>
           {time(year)}<h2>{stages[year]}</h2>
           {year === 1 && <p>途中の数字は、置きたくなったときで大丈夫です。</p>}
           {saved.length > 0 && <div className="stage-rows">{saved.map(key =>
             <InputRow view={view} field={key} key={key} />)}</div>}
+          {empty.length > 0 && <div className="stage-actions" role="group" aria-label={year + "年後"}>
+            {empty.map(key => <span key={key}>
+              {view.edit(key, key.endsWith("_income") ? "年収を置く" : "資産を置く", "stage-add")}
+            </span>)}
+          </div>}
         </section>;
       })}
       <section data-set={!!tenYears.primary || (!funding && f.target_income.value !== null) || f.target_assets.value !== null}>
@@ -88,6 +94,15 @@ const livingLabels = {
   wish_oldage: "老後", wish_big: "大きなやりたいこと",
 };
 
+function LivingNote({ view }: { view: MoneyView }) {
+  // 4Eと同じ予算未設定の判定を、合計の有無にかかわらず使う。
+  const names = view.m.wishes.filter(w => w.budget).map(w => livingLabels[w.key]);
+  return <>
+    <p>チャットで答えたことが、そのままここに並びます。触るとその1つだけ直せます。決めていないものは、計算に入れていません。</p>
+    {names.length > 0 && <p>金額を置いていない希望（{names.join("・")}）は、希望として残しています。</p>}
+  </>;
+}
+
 export function Future(props: MoneyProps) {
   return <MoneyPage props={props} hideTapNote>{view => <>
     <div className="tab-heading"><h1>これから</h1>
@@ -100,6 +115,7 @@ export function Future(props: MoneyProps) {
         <InputRow view={view} field={key} label={livingLabels[key]} />
         {view.m.f[key].legacyNote && <p className="mp-words">「{view.m.f[key].legacyNote}」</p>}
       </div>)}
+      <LivingNote view={view} />
     </section>
   </>}</MoneyPage>;
 }

@@ -10,7 +10,7 @@ bundle = check_output(["node", "tests/planFlow.mjs", "--bundle"], text=True)
 css = Path("src/styles.css").read_text()
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN") or which("chromium"))
-    for width in (340, 390, 768):
+    for width in (340, 380, 390, 768):
         page = browser.new_page(viewport={"width": width, "height": 830})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))

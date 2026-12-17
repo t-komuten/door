@@ -70,14 +70,85 @@ function locked(sheet) {
     button("まとめへ").click();
   }
 }
+function checkPadding() {
+  const cards = [...document.querySelectorAll(".card, .mp-card, .mp-hero, .mp-next")];
+  check(cards.length && cards.every(card=>getComputedStyle(card).padding===(innerWidth<=380?"14px":"20px")),"card padding");
+}
+async function milestones(App,profile,tab) {
+  const key = "milestone_3_income";
+  const initial = {monthlyLivingYen:200000,targetIncomeYen:8770000,
+    milestones:{3:{incomeYen:9750000}},milestonesManual:{3:{income:false}}};
+  await start(App,profile,[row("age"),row("monthly_living"),row("current_income"),row(key,[],"auto")],initial);
+  await tab("これから");
+  const dots = [...document.querySelectorAll(".timeline > section")].map(el=>getComputedStyle(el,"::before"));
+  check([22,9,12,15,30].every((n,i)=>dots[i].width===n+"px" && dots[i].height===n+"px"),"dot sizes");
+  const incomeCard = () => $(".mp-card:has(.mp-chart)").innerHTML;
+  const before = incomeCard();
+  for (const year of [1,3,5]) {
+    const stage = '.timeline [data-year="'+year+'"]';
+    const buttons = document.querySelectorAll(stage+" .stage-add");
+    check(buttons.length===2 && buttons[0].offsetTop===buttons[1].offsetTop,"one row");
+    for (const item of ["年収","資産"]) {
+      await click(item+"を置く",stage+" .stage-add");
+      const dialog = $("dialog");
+      check(dialog.querySelector("h2").textContent===year+"年後の"+item && dialog.querySelectorAll("input").length===1,
+        "open only selected milestone");
+      check(!$(".tabs, .fe-impact") && !$("dialog input").value &&
+        !/975|外す|分からない|自動の目安|このままで決める/.test(dialog.innerText),"empty milestone sheet");
+      const save = button("変更を保存","dialog button");
+      check(save.disabled,"no silent confirmation");
+      save.click();
+      await click("キャンセル");
+      check(!sent.length && !text().includes("975万円"),"no auto commit");
+    }
+  }
+  await click("年収を置く",'.timeline [data-year="3"] .stage-add');
+  type($("dialog input"),"0");
+  await tick();
+  await click("変更を保存");
+  await wait(()=>sent.length,"milestone save");
+  const [request] = sent;
+  check(sent.length===1 && request.name==="apply_field_change" && request.p_field_key===key &&
+    request.p_expected_field_version===1 && request.p_expected_plan_version===1 &&
+    request.p_change.state==="confirmed" && JSON.stringify(request.p_change.value)==='{"yen":0}',"single milestone RPC");
+  locked(true);
+  data.plans={...data.plans,version:2,assumptions:{...initial,milestones:{3:{incomeYen:0}},milestonesManual:{3:{income:true}}}};
+  data.field_states=data.field_states.map(r=>r.field_key===key?{...row(key),version:2}:r);
+  reply(ok({field_version:2,plan_version:2,profile_version:null}));
+  await wait(()=>!$("dialog"),"saved milestone");
+  const three = $('.timeline [data-year="3"]');
+  check(three.querySelector(".stage-rows").innerText.includes("0円") &&
+    three.querySelectorAll(".stage-add").length===1 && three.querySelector(".stage-add").innerText==="資産を置く","zero saved");
+  check(incomeCard()===before && text().includes("877万円"),"calculation and personal goal unchanged");
+  await click("3年後の年収",".stage-rows .mp-row");
+  check($("dialog input").value==="0円","reopen saved zero");
+  await click("キャンセル");
+  await click("自分で置いた10年後の年収");
+  check($("dialog input").value==="877万円","other field intact");
+  await click("キャンセル");
+}
 async function exercise(App) {
   await start(App,null,[],{onboarded:true});
   check(!$(".tabs") && text().includes("今の年齢は？"),"empty");
+  checkPadding();
+  const shellHeader = $(".shell > header");
+  const scroller = $(".plan-main");
+  const entranceHeader = $(".entrance header");
+  for (const height of [94,131]) {
+    shellHeader.style.height=height+"px";
+    scroller.style.height="270px";
+    scroller.style.flex="none";
+    scroller.scrollTop=50;
+    check(scroller.scrollTop>0 && entranceHeader.getBoundingClientRect().top===shellHeader.getBoundingClientRect().bottom,
+      "sticky entrance below resized header");
+  }
+  shellHeader.style.height=scroller.style.height=scroller.style.flex="";
   await click("まとめへ");
   check(document.querySelectorAll(".tabs button").length===5 && button("チャットを見直す"),"empty summary");
   const tab = label=>click(label,".tabs button");
   for(const name of ["これから","いまの私","やること","お金の内訳","まとめ"]) {
     await tab(name);
+    checkPadding();
     check(!/精度|入力に戻る|プロフィールを保存|試す|準備中/.test(text()),"legacy");
     check(document.documentElement.scrollWidth<=innerWidth,"overflow "+name);
     check(!document.querySelector('img:not([src="./logo-points-road.png"])'),"logo");
@@ -124,6 +195,7 @@ async function exercise(App) {
   const codes=["","alone","greater_tokyo","employee","","","","not_buy","maintain","no_travel","public","current_level","nothing"];
   const all=order.map((key,i)=>row(key,codes[i]?[codes[i]]:[]));
   const profile={age:40,current_income_yen:5000000,current_assets_yen:1000000};
+  await milestones(App,profile,tab);
   await start(App,profile,all,{monthlyLivingYen:200000});
   check($(".tabs") && !button("チャットのつづき") && button("チャットを見直す"),"all answered");
   await tab("これから");

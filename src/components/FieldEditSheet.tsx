@@ -72,7 +72,11 @@ export function FieldEditSheet(props: Props) {
 
 function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
   const [opened] = useState(() => snapshot);
-  const [f] = useState(() => readPlan(opened).fields[def.key]);
+  // 旧自動値は初期入力にも無操作の確定にも使わない。版の照合には元のsnapshotを渡す。
+  const [f] = useState(() => {
+    const field = readPlan(opened).fields[def.key];
+    return "manual" in field && field.manual !== true ? { ...field, displayable: false } : field;
+  });
   const [initial] = useState(() => startDraft(f, def));
   const [d, setDraft] = useState(initial);
   const [phase, setPhase] = useState<Phase>({ kind: "clean" });
@@ -168,7 +172,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
         <div className="fe-handle" />
         <h2 id={title} tabIndex={-1}>{def.heading}</h2>
         <p>{def.description}</p>
-        <FieldStatus field={current} definition={def} sheet />
+        {(!("manual" in current) || current.manual === true) &&
+          <FieldStatus field={current} definition={def} sheet />}
         {ui.compare && <h3>直した内容</h3>}
         <fieldset disabled={!ui.editable} onBlur={e => {
           if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "month"))

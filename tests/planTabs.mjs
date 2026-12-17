@@ -77,14 +77,72 @@ try {
     fieldStates:[...ordinary.fieldStates,row("income_after_60",["keep"]),row("wish_car",["maintain"])]};
   const manual = { milestones:{1:{incomeYen:6120000,assetsYen:7520000},3:{incomeYen:9750000}},
     milestonesManual:{1:{income:true,assets:true},3:{income:false}} };
+  const stages = html => [...html.matchAll(/<section data-year="([135])"[^>]*>(.*?)<\/section>/gs)]
+    .map(([,year,body]) => ({year,body}));
+  const stageActions = html => [...html.matchAll(/class="stage-add"[^>]*>(年収を置く|資産を置く)/g)].map(m => m[1]);
+  const blank = stages(render(Future,empty));
+  assert.deepEqual(blank.map(s=>s.year),["1","3","5"]);
+  for (const {body} of blank) {
+    assert.equal(body.match(/class="stage-actions"/g)?.length,1);
+    assert.deepEqual(stageActions(body),["年収を置く","資産を置く"]);
+    assert.doesNotMatch(body,/まだ決めていない|まだ答えていない|残り|未確認|[!！円]|stage-rows|<input|<textarea/);
+  }
+  const withStages = { ...ordinary, assumptions:{...ordinary.assumptions,...manual,targetIncomeYen:9870000,
+    milestones:{...manual.milestones,5:{assetsYen:0}},
+    milestonesManual:{...manual.milestonesManual,5:{assets:true}}} };
+  const stageRows = stages(render(Future,withStages));
+  assert.deepEqual(stageRows.map(s=>stageActions(s.body)),[[],["年収を置く","資産を置く"],["年収を置く"]]);
+  assert.doesNotMatch(stageRows[0].body,/stage-actions/);
+  assert.match(stageRows[0].body,/612万円.*752万円/);
+  assert.doesNotMatch(stageRows[1].body,/975万円|stage-rows/);
+  assert.match(stageRows[2].body,/5年後の資産.*>0円</);
+  const before = model({...ordinary,assumptions:{...ordinary.assumptions,targetIncomeYen:9870000}});
+  const after = model(withStages);
+  assert.ok(before.income.required && before.income.goal && before.income.chart && before.grid.length);
+  assert.deepEqual(after.income,before.income);
+  assert.deepEqual(after.grid,before.grid);
+  assert.equal(after.f.target_income.value,before.f.target_income.value);
+  const edit = (s,key) => render(FieldEditSheet,s,{snapshot:s,definition:futureDefinitions[key] ?? model(s).defs[key]});
+  assert.ok(after.f.milestone_3_income.displayable); // 現在額と目標のある旧自動値
+  for (const s of [withStages,{...withStages,fieldStates:[row("milestone_3_income",[],"auto")]}]) {
+    const html = edit(s,"milestone_3_income");
+    assert.match(html,/この数字は、必要な年収の計算には入れていません。/);
+    assert.match(html,/<input [^>]*value=""/);
+    assert.match(html,/<button [^>]*disabled="">変更を保存/);
+    assert.doesNotMatch(html,/975|外す|分からない|自動の目安|このままで決める|fe-impact/);
+  }
+  assert.match(edit(withStages,"milestone_1_income"),/<input [^>]*value="612万円"/);
+  assert.match(edit(withStages,"target_income"),/<input [^>]*value="987万円"/);
+  assert.match(edit(withStages,"current_income"),/<input [^>]*value="500万円"/);
   for (const data of [{},{targetIncomeYen:9870000},manual,{targetIncomeYen:0}]) {
     const s = {...car,assumptions:{...car.assumptions,...data}};
     const html = render(Future,s);
     assert.ok(html.includes(model(s).income.funding.question));
+    assert.deepEqual(stageActions(html),Array(data===manual ? 2 : 3).fill("資産を置く"));
     assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
     assert.equal(html.includes("自分で置いた数字は、そのまま残しています。"),!!Object.keys(data).length);
     if (data===manual) assert.match(html,/752万円/);
   }
+  const tail = "チャットで答えたことが、そのままここに並びます。触るとその1つだけ直せます。決めていないものは、計算に入れていません。";
+  const foot = (fieldStates,assumptions,expected) => {
+    const html = render(Future,{...empty,fieldStates,assumptions});
+    assert.equal(html.split(tail).length,2);
+    assert.doesNotMatch(html,/合計は、金額が決まったものだけです。|答えた数字や前提は、触ると/);
+    assert.deepEqual(html.match(/金額を置いていない希望（.*?）は、希望として残しています。/g) ?? [],
+      expected ? ["金額を置いていない希望（"+expected+"）は、希望として残しています。"] : []);
+    assert.ok(html.includes(tail+"</p>"+(expected ? "<p>金額を置いていない希望（"+expected+"）は、希望として残しています。</p>" : "")+"</section>"));
+  };
+  foot([],{},null);
+  foot([row("housing",[],"undecided"),row("wish_big",["nothing"]),row("wish_car",["no_car"]),
+    row("wish_travel",["no_travel"]),row("wish_education",["not_applicable"]),row("wish_oldage",[],"unset")],{},null);
+  foot([row("wish_oldage",["current_level"]),row("wish_car",["maintain"])],
+    {wantDetails:{oldage:{budgetYen:0},car:{budgetYen:1000000}}},null);
+  foot([row("wish_travel",["yearly_1"]),row("wish_big",["nothing"]),row("housing",["rent"])],
+    {housingRent:{monthlyRentYen:50000}},"旅行");
+  foot([row("wish_big",["learning"]),row("wish_oldage",["hobbies_travel"]),row("wish_education",["public"]),
+    row("wish_travel",["yearly_1"]),row("wish_car",["maintain"]),row("housing",["buy"])],{},
+    "家・車・旅行・子どもの教育・老後・大きなやりたいこと");
+  foot([{...row("housing"),own_words:"合成の希望"},row("wish_car",[],"unconfirmed")],{},"家");
   const sheet = render(FieldEditSheet,car,{definition:model(car).defs.wish_car,snapshot:car});
   for (const title of ["現金","3年ローン","5年ローン","7年ローン"]) assert.ok(sheet.includes(">"+title+"</button>"));
   const long = "空".repeat(500)+"末";
