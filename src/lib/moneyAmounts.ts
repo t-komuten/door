@@ -1,0 +1,89 @@
+import { projectAssetsBreakdown } from "./calc";
+import { labels, moneyText } from "./fieldDisplay";
+import { provisionalRate } from "./fieldDefinitions";
+import { originCategory, weakestOrigin } from "./fieldStates";
+import { percentLabel } from "./format";
+import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
+
+export type Fields = ReadPlan["fields"];
+
+export function usable(field: ReadField & { value: number | null }) {
+  return (field.state === "legacy" || field.state === "auto" || field.state === "confirmed")
+    && !field.marks.includes("needs_confirmation") ? field.value : null;
+}
+
+export function sourceOf(fields: ReadField[]) {
+  const categories = fields.map(field => originCategory(displaySource(field)!));
+  return "出どころ：" + weakestOrigin(categories) + (new Set(categories).size > 1 ? "を含む" : "");
+}
+
+export function pending(field: ReadField) {
+  return field.state === "unconfirmed" || field.marks.includes("needs_confirmation");
+}
+
+// 比較相手をまたぐ・同額に見える・差より単位が大きい場合は精度を上げる。
+const units = [100000, 10000, 1];
+const ceil = (n: number, unit: number) => Math.ceil(n / unit) * unit;
+function consistent(raw: number, shown: number, other: number, unit: number) {
+  const delta = raw - other;
+  return Math.sign(shown - other) === Math.sign(delta) && (!delta || Math.abs(delta) >= unit);
+}
+
+export function minimumText(n: number, ...compare: (number | null)[]) {
+  const unit = units.find(u => n >= u && compare.every(v =>
+    v === null || consistent(n, ceil(n, u), v, u))) ?? 1;
+  return moneyText(ceil(n, unit), true);
+}
+
+export function stepText(n: number) {
+  return moneyText(ceil(n, n < 10000 ? 1 : 10000));
+}
+
+export function assetModel(f: Fields) {
+  const current = usable(f.current_assets);
+  const saving = usable(f.monthly_saving);
+  const enteredRate = usable(f.annual_return_rate);
+  const goal = usable(f.target_assets);
+  const rate = enteredRate ?? provisionalRate;
+  const rateText = "年" + percentLabel(rate) + (enteredRate === null ? "（仮案）" : "");
+  const input = { current, saving, goal, rate, rateText };
+  if (current === null) {
+    const reason = pending(f.current_assets) ? "今の資産は、この項目を開いて決めるまで、見込みを出していません。" :
+      f.current_assets.state === "unknown" ? "今の資産は分からない間は、見込みを出していません。" :
+      "今の資産はまだ入れていないので、見込みは出していません。入れたくなったときで大丈夫です。";
+    return { ...input, reason, forecast: null };
+  }
+  const raw = projectAssetsBreakdown({ currentAssetsYen: current, monthlySavingYen: saving ?? 0,
+    years: 10, annualReturnRate: rate, currentIncomeYen: 0, targetAssetsYen: goal ?? 0 });
+  const { totalYen, grownCurrentAssetsYen, contributedYen, contributionGainYen } = raw;
+  const diff = goal === null ? 0 : Math.max(0, goal - totalYen);
+  const round = (unit: number) => {
+    const total = Math.round(totalYen / unit) * unit;
+    const grown = Math.round(grownCurrentAssetsYen / unit) * unit;
+    const gain = total - grown - contributedYen;
+    return { total, grown, gain, unit };
+  };
+  const shown = units.map(round).find(({ total, grown, gain, unit }) =>
+    (!totalYen || total > 0) && (!grownCurrentAssetsYen || grown > 0) &&
+    Math.sign(gain) === Math.sign(contributionGainYen) &&
+    (goal === null || consistent(totalYen, total, goal, unit)))!;
+  const reason = (saving === null ? (pending(f.monthly_saving) ? labels.pendingHelp :
+    "積立は入っていないので、") + "今の資産だけが" :
+    saving === 0 ? "毎月の積立は0円なので、今の資産だけが" : "今の資産と、毎月の積立が、") +
+    (rate === 0 ? "増えも減りもしないものとして置いています。" : rate < 0 ?
+      "年" + percentLabel(-rate) + "ずつ減るものとして置いています。" : rateText + "で育つものとして置いています。");
+  const comparison = goal === null ? "" : diff > 0 ?
+    "オレンジが差です。いまのペースの見込みとの差は" + moneyText(ceil(diff, shown.unit), true) + "です。" :
+    "いまのペースの見込みが、自分で決めた資産目標に届いています。";
+  return { ...input, reason, forecast: {
+    raw, shown, diff, comparison, scale: Math.max(totalYen, goal ?? 0),
+    source: sourceOf([f.current_assets, ...((saving ?? 0) > 0 ? [f.monthly_saving] : []),
+      ...(enteredRate !== null ? [f.annual_return_rate] : [])]),
+    text: moneyText(shown.total, true),
+    rows: [
+      ["今の資産が育った額", moneyText(shown.grown, true)],
+      ["積立の元本", moneyText(contributedYen)],
+      [shown.gain < 0 ? "積立が運用で減った分" : "積立が運用で増えた分", moneyText(Math.abs(shown.gain), true)],
+    ],
+  } };
+}

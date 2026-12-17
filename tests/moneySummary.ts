@@ -1,0 +1,247 @@
+import assert from "node:assert";
+import { projectAssetsBreakdown } from "../src/lib/calc";
+import { answer, controls, enter, inspectDraft, previewSnapshot, startDraft, type Draft } from "../src/lib/fieldSave";
+import type { FieldStateRow } from "../src/lib/fieldStates";
+import { calculateLifePlan } from "../src/lib/lifePlanMapping";
+import { minimumText, usable } from "../src/lib/moneyAmounts";
+import { localMonth, moneyImpact, moneySummary, offerSaving, type MoneyKey } from "../src/lib/moneySummary";
+import { lifePlanInputFrom, readPlan } from "../src/lib/readAdapter";
+import { EMPTY_PROFILE, type Snapshot } from "../src/lib/userData";
+
+const month = "2026-01";
+const view = (s: Snapshot) => moneySummary(s, month);
+const row = (field_key: FieldStateRow["field_key"], choice_codes: string[] = [],
+  state: FieldStateRow["state"] = "confirmed", own_words: string | null = null): FieldStateRow =>
+  ({ user_id: "s", field_key, state, choice_codes, own_words, version: 1, approved_at: null,
+    updated_at: "", confidence: null, origin: state === "auto" ? "standard" : state === "confirmed" ? "direct" : null });
+const empty: Snapshot = { profile: null, profileVersion: null, assumptions: {}, plan: null, fieldStates: [] };
+function sample(age: number | null = 40, assets: number | null = 0, current: number | null = 5000000): Snapshot {
+  return { ...empty, profile: { ...EMPTY_PROFILE, age, current_assets_yen: assets, current_income_yen: current },
+    assumptions: { monthlyLivingYen: 200000 }, fieldStates: [row("monthly_living"), row("age"), row("current_assets"),
+      row("current_income"), row("income_after_60", ["keep"])] };
+}
+function withRow(s: Snapshot, ...rows: FieldStateRow[]) {
+  return { ...s, fieldStates: [...s.fieldStates.filter(r => !rows.some(a => a.field_key === r.field_key)), ...rows] };
+}
+function preview(s: Snapshot, key: MoneyKey, edit: (d: Draft) => Draft) {
+  const original = structuredClone(s);
+  const m = view(s), field = m.f[key], def = m.defs[key];
+  const d = edit(startDraft(field, def));
+  const change = inspectDraft(field, def, d).change;
+  const text = moneyImpact(key, month)?.(d, change, s);
+  const after = change && previewSnapshot(s, key, change);
+  assert.deepEqual(s, original);
+  return { text, after, display: after && view(after) };
+}
+const remove = (d: Draft) => answer(d, "unset");
+const number = (v: string) => (d: Draft) => enter(d, "value", v);
+
+assert.equal(view(empty).hello, "あなたの計画です。");
+assert.equal(view(empty).income, null);
+assert.equal(view(sample(null)).assets.forecast?.text, "約0円");
+assert.equal(view(sample(null)).total, null);
+assert.equal(view({ ...sample(), assumptions: {} }).total, null);
+assert.equal(view({ ...empty, assumptions: { monthlyLivingYen: 123 } }).income, null);
+assert.equal(view({ ...sample(), assumptions: { monthlyLivingYen: 0 } }).total, null);
+const wishes = withRow({ ...sample(), assumptions: { wantDetails: { travel: { budgetYen: 300000 } } } },
+  row("wish_travel", ["yearly_1"], "confirmed", "  島へ  "));
+for (const s of [wishes, withRow(wishes, row("monthly_living", [], "unknown")),
+  withRow(sample(), row("monthly_living", [], "unconfirmed")), withRow(sample(), row("monthly_living", ["bad"]))]) {
+  const m = view({ ...s, assumptions: { ...s.assumptions, ...wishes.assumptions },
+    fieldStates: [...s.fieldStates.filter(r => r.field_key !== "wish_travel"), row("wish_travel", ["yearly_1"], "confirmed", "  島へ  ")] });
+  assert.equal(m.total, null);
+  assert.equal(m.income, null);
+  assert.deepEqual(m.excluded, []);
+  assert.deepEqual(m.wishes[0].words, ["  島へ  "]);
+}
+const legacy = view({ ...sample(), fieldStates: [] });
+assert.equal(legacy.lifetimeSource, "出どころ：以前の入力");
+assert.equal(legacy.income?.source, legacy.lifetimeSource);
+assert.equal(view(sample()).income?.source, "出どころ：回答");
+assert.equal(view({ ...sample(), fieldStates: [row("age")] }).income?.source, "出どころ：以前の入力を含む");
+assert.ok(legacy.f.monthly_living.marks.includes("living_housing_unconfirmed"));
+
+for (const [age, assets] of [[40,20499999], [63,45799999], [64,46899999]]) {
+  const i = view(sample(age, assets)).income!;
+  assert.equal(i.goal, i.required);
+  assert.equal(i.required, age === 64 ? "約5,000,002円" : "約5,000,001円");
+  assert.ok(i.message.endsWith("必要な年収と同じ額です。"));
+  assert.equal(i.message.includes("働く年は今年"), age === 64);
+  assert.equal(i.pill.includes("万円 から、毎年 約+1万円"), false);
+}
+assert.equal(minimumText(1), "約1円");
+assert.equal(minimumText(4999999,5000000), "約4,999,999円");
+assert.equal(minimumText(4970000,5000000), "約497万円");
+assert.equal(view(sample(65,47999999)).shortfall, "約1円");
+for (const age of [50,51,54,55,56,59,60,62,63,64]) {
+  for (const r of [row("income_after_60", ["keep"]), row("income_after_60", ["seventy_percent"]),
+    row("income_after_60", ["fifty_percent"]), row("income_after_60", ["keep"], "auto"),
+    row("income_after_60", [], "undecided"), row("income_after_60", [], "unset")]) {
+    const s = withRow(sample(age), r);
+    const m = view(s), i = m.income!;
+    const calc = calculateLifePlan(lifePlanInputFrom(readPlan(s)));
+    assert.deepEqual(i.chart, calc.actual!.target);
+    assert.equal(i.heading, age >= 56 ? "65歳までの目標" : "10年後の目標");
+    const stepped = age >= 51 && age < 60 && !(r.state === "confirmed" && r.choice_codes[0] === "keep");
+    assert.equal(i.message.includes("段になります"), stepped);
+    assert.equal(i.pill.includes("基準では"), stepped);
+    assert.equal(i.message.includes("より高く"), !stepped && age !== 64);
+    assert.equal(m.assumptions!.rows.some(x => x.key === "income_after_60"), age < 60);
+    const paid = view(withRow(sample(age,0,100000000), r)).income!;
+    assert.equal(paid.chart, null);
+    assert.equal(paid.goal, stepped ? r.choice_codes[0] === "fifty_percent" ? "5,000万円" : "7,000万円" : "1億円");
+    assert.ok(!paid.message.includes("上がり"));
+  }
+}
+for (const current of [null, 0, 5000000]) {
+  const m = view(sample(54,500000000,current));
+  assert.equal(m.income!.message, "入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。");
+  assert.equal(m.income!.required, null);
+  assert.equal(m.income!.chart, null);
+  assert.equal(m.income!.goal, current ? "500万円" : null);
+  const normal = view(sample(54,0,current)).income!;
+  assert.equal(!!normal.goal, !!current);
+}
+for (const age of [65,68,80,85,86]) {
+  const m = view(sample(age));
+  assert.equal(m.income, null);
+  assert.ok(m.shortfall);
+  assert.equal(m.assumptions!.rows.length, age >= 85 ? 1 : 2);
+  const filled = view({ ...sample(age), assumptions: { monthlyLivingYen: 1, pensionMonthlyYen: 120, spouseIncomeYen: 1 } });
+  const rows = filled.assumptions!.rows;
+  assert.ok(rows[1].note.includes(age >= 85 ? "入っていません" : (85-age) + "年分"));
+  assert.ok(rows[2].note.includes("入っていません"));
+  assert.equal(filled.total, Math.max(10,85-age) * 12);
+}
+for (const state of ["unknown","unconfirmed","confirmed","auto","unset"] as const) {
+  const m = view(withRow(sample(), row("current_assets", [], state)));
+  assert.equal(usable(m.f.current_assets), lifePlanInputFrom(readPlan(withRow(sample(), row("current_assets", [], state)))).currentAssetsYen);
+  assert.equal(!!m.assets.forecast, state === "confirmed" || state === "auto");
+}
+const goalOnly = { ...empty, assumptions: { targetAssetsYen: 123456 } };
+assert.equal(view(goalOnly).assets.goal, 123456);
+assert.equal(view(goalOnly).assets.forecast, null);
+assert.ok(offerSaving(empty, goalOnly));
+assert.equal(offerSaving(goalOnly,goalOnly), false);
+assert.equal(offerSaving(empty, { ...goalOnly, profile: { ...EMPTY_PROFILE, monthly_saving_yen: 0 } }), false);
+for (const annualReturnRate of [undefined,0,0.05,0.063,-0.1]) {
+  for (const monthly_saving_yen of [null,0,1,41234]) {
+    const s = { ...sample(), profile: { ...EMPTY_PROFILE, monthly_saving_yen, current_assets_yen: 999999 },
+      assumptions: { annualReturnRate } };
+    const a = view(s).assets;
+    const forecast = a.forecast!;
+    assert.deepEqual(forecast.raw, projectAssetsBreakdown({ years: 10, annualReturnRate: annualReturnRate ?? 0.05,
+      currentAssetsYen: 999999, monthlySavingYen: monthly_saving_yen ?? 0, targetAssetsYen: 0, currentIncomeYen: 0 }));
+    const { total, grown, gain } = forecast.shown;
+    assert.equal(total, grown + forecast.raw.contributedYen + gain);
+    assert.equal(Math.sign(gain), Math.sign(forecast.raw.contributionGainYen));
+    assert.equal(a.rateText.includes("仮案"), annualReturnRate === undefined);
+    assert.ok(forecast.text.startsWith("約"));
+  }
+}
+const near = view({ ...sample(40,4999999), assumptions: { annualReturnRate: 0, targetAssetsYen: 5000000 } }).assets.forecast!;
+assert.ok(near.comparison.includes("約1円"));
+assert.equal(near.text, "約4,999,999円");
+for (const date of [new Date(2026,0,1), new Date(2026,8,1), new Date(2026,11,31)])
+  assert.equal(localMonth(date), ["2026-01","2026-09","2026-12"][[0,8,11].indexOf(date.getMonth())]);
+for (const nextStep of [{month,text:"今"}, {month:"2025-12",text:"前"}, {month:"2026-02",text:"先"},
+  {month:"不正", text:"未"}, {text:"途中"}, {month}]) {
+  const { step } = view({ ...empty, assumptions: { nextStep, decideFirst: "旧" } });
+  assert.equal(step.legacy, null);
+  assert.equal(step.current, nextStep.text === "今" ? "今" : null);
+  assert.equal(step.other, nextStep.text === "前" ? "2025年12月の一歩" : nextStep.text === "先" ? "2月の一歩" : null);
+}
+assert.equal(view({ ...empty, assumptions: { decideFirst: "旧" } }).step.legacy, "旧");
+
+const home = withRow({ ...sample(), assumptions: { monthlyLivingYen: 200000,
+  wantDetails: { house: { budgetYen: 30000000 } },
+  housingRent: { timingCode: "within_3y" as const, rentUntilPurchaseYen: 12345 } } }, row("housing",["buy"]));
+for (const budgetYen of [30000000,"不正" as never]) {
+  const s = { ...home, assumptions: { ...home.assumptions, wantDetails: { house: { budgetYen } } } };
+  for (const edit of [(d: Draft) => ({ ...d, codes: ["not_buy"] }), (d: Draft) => answer(d,"undecided")]) {
+    const p = preview(s, "housing", edit);
+    assert.equal(p.after?.assumptions.wantDetails?.house?.budgetYen, budgetYen);
+    assert.equal(p.after?.assumptions.housingRent?.timingCode, "within_3y");
+    assert.equal(p.display?.total, view(sample()).total);
+    assert.ok(p.text?.includes(p.display!.income!.required!));
+  }
+}
+const stay = (d: Draft) => ({ ...d, codes: ["stay_current"] });
+for (const n of [null,0,12345]) {
+  const p = preview(home,"housing",d => n === null ? stay(d) : enter(stay(d),"currentHomeMonthlyYen",String(n)));
+  assert.equal(p.display?.total,108000000 + 540 * (n ?? 0));
+  assert.equal(p.display?.f.housing.marks.includes("amount_unreflected"), n === null);
+  assert.equal(p.after?.assumptions.wantDetails?.house?.budgetYen,30000000);
+  if (n) {
+    const cleared = preview(p.after!, "housing", d => enter(d,"currentHomeMonthlyYen",null));
+    assert.equal(cleared.display?.total,108000000);
+    assert.equal(cleared.after?.assumptions.housingRent?.currentHomeMonthlyYen,undefined);
+  }
+}
+for (const timingCode of ["timing_undecided","within_1y","within_3y","within_10y"] as const) {
+  const m = view({ ...home, profile: sample(62).profile, assumptions: { ...home.assumptions,
+    housingRent: { timingCode, rentUntilPurchaseYen: 12345 } } });
+  assert.equal(m.expenses.reduce((sum,r) => sum + r.yen,0),m.total);
+  assert.ok(m.expenses.find(r => r.key === "purchase")?.note?.includes(timingCode === "timing_undecided" ?
+    "決まっていなくても" : timingCode === "within_1y" ? "均等" : "まとめて"));
+  assert.equal(m.excluded.length, timingCode === "within_1y" || timingCode === "timing_undecided" ? 1 : 0);
+}
+const later = preview(home, "housing", d => enter({ ...d, timing: null }, "budgetYen", null));
+assert.ok(later.display?.f.housing.marks.includes("budget_later"));
+assert.equal(later.display?.f.housing.marks.includes("needs_confirmation"),false);
+assert.ok(preview(home,"housing", d => ({ ...d, codes: ["rent"] })).display?.f.housing.marks.includes("amount_unreflected"));
+for (const key of ["wish_travel","wish_car","housing"] as const) {
+  const p = preview(sample(), key, d => enter({ ...d, codes: ["other"], timing: "within_1y" }, "budgetYen","50000000"));
+  assert.equal(p.display?.total,158000000);
+  assert.ok(p.display?.timing[0].includes("今年（40歳の年）"));
+  assert.ok(p.display?.timing[0].includes("その年には"));
+  assert.ok(p.text?.includes(p.display!.income!.required!));
+  const removed = preview(p.after!, key, remove);
+  assert.equal(removed.display?.total,108000000);
+}
+const words = preview(sample(),"wish_travel",d => enter({ ...d, words: "  一周  " }, "budgetYen","50000"));
+assert.equal(words.display?.total,108000000 + 45 * 50000);
+assert.equal(words.display?.wishes[0].chip,"");
+assert.deepEqual(words.display?.wishes[0].words,["  一周  "]);
+const pair = { ...sample(), assumptions: { monthlyLivingYen: 200000,
+  wantDetails: { car: { choice: "2台持ち", budgetYen: 123456 } } } };
+assert.equal(view(pair).total,108000000);
+assert.equal(preview(pair, "wish_car", d => enter(d, "budgetYen", "1000000")).display?.total,113000000);
+for (const choice of [undefined,"どれも違う"]) {
+  const m = view({ ...pair, assumptions: { ...pair.assumptions, wantDetails: { car: { choice, budgetYen: 1 } } } });
+  assert.equal(m.total,108000000);
+  assert.ok(m.f.wish_car.marks.includes("needs_confirmation"));
+}
+const yearly = { ...sample(), assumptions: { monthlyLivingYen: 200000, pensionMonthlyYen: 300000 } };
+assert.equal(view(yearly).timing.length,1);
+assert.equal(view(yearly).timing[0].includes("その年には"),false);
+assert.deepEqual(view(sample()).timing,[]);
+for (const key of ["pension_monthly","spouse_income"] as const) {
+  const p = preview(sample(), key, number("200000"));
+  const unknown = preview(p.after!, key, d => answer(d,"unknown"));
+  assert.equal(unknown.display?.income?.required,view(sample()).income?.required);
+  assert.ok(unknown.text?.includes(unknown.display!.income!.required!));
+  assert.equal(preview(sample(85), key, number("1")).text,"none");
+  assert.equal(preview(sample(), key, number("0")).display?.assumptions?.rows.find(r => r.key === key)?.note,"");
+}
+assert.equal(preview(sample(),"monthly_living",remove).display?.income,null);
+assert.ok(preview(sample(),"monthly_living",remove).text?.startsWith("保存しても、必要な年収はまだ出ません。"));
+assert.equal(preview(sample(),"current_income",number("9000000")).text,"保存すると、10年後の目標は約650万円から900万円になります。");
+assert.equal(preview(sample(65),"current_income",number("1")).text,"none");
+assert.ok(preview(sample(65),"current_assets",number("50000000")).text?.startsWith("保存すると、足りなくなる計算ではなくなります。"));
+const both = preview(sample(),"current_assets",number("10000000"));
+assert.equal(both.text, "保存すると、必要な年収は約620万円から" + both.display!.income!.required +
+  "になります。保存すると、10年後の見込みは約0円から" + both.display!.assets.forecast!.text + "になります。");
+assert.ok(preview(both.after!, "current_assets", remove).text?.endsWith("保存すると、10年後の見込みは出なくなります。"));
+const rate = preview(both.after!,"annual_return_rate",number("0"));
+assert.equal(preview(rate.after!, "annual_return_rate", remove).display?.assets.rateText,"年5%（仮案）");
+for (const edit of [(d: Draft) => d, number(""), number("1."), number("31")])
+  assert.equal(preview(sample(),"annual_return_rate",edit).text,"none");
+assert.equal(preview(empty, "monthly_saving",number("123")).text,"none");
+assert.ok(preview(sample(), "monthly_living",number("200001")).text?.includes("のままです。"));
+assert.ok(preview(withRow(sample(),row("monthly_living",[],"unconfirmed")), "monthly_living",d=>({ ...d, living: "excludes" })).text?.includes("約620万円"));
+for (const key of ["target_assets","values","education_abroad","next_step"] as const)
+  assert.equal(moneyImpact(key,month),undefined);
+for (const kind of ["saving","uncertain","conflict","loading","loadFailed"] as const)
+  assert.equal(controls(kind === "loading" || kind === "loadFailed" ? { kind, reason: "saved" } : { kind }, "年金", true).close,false);
+console.log("moneySummary tests passed");
