@@ -179,3 +179,75 @@ assert.ok(plan({ currentAssetsYen: null }).cashflow.currentAssetsMissing);
   }
   assert.deepEqual(plan({ travel: { ...words, confirmedWords: false } }), standard);
 }
+
+// 実額面。境界年、直線と基準線、65歳までの短い期間を同じ入力で比較。
+for (const age of [40, 50, 51, 54, 55, 56, 59, 60, 61, 62, 63, 64, 65]) {
+  for (const incomeAfter60 of [1, 0.7, 0.5, null] as const) {
+    const f = incomeAfter60 ?? 0.7;
+    const h = Math.min(10, 65 - age);
+    const changes = { age, incomeAfter60 };
+    const result = plan(changes);
+    if (!h) {
+      assert.equal(result.actual, null);
+      continue;
+    }
+    const a = result.actual!;
+    const t = a.target!;
+    const stepped = age > 50 && age < 60 && f < 1;
+    assert.equal(a.destinationAge, age + h - 1);
+    assert.equal(a.stepped, stepped);
+    assert.equal(t.enough, false);
+    assert.equal(t.points[0].actualYen, base.currentIncomeYen);
+    assert.deepEqual(t.grid.map(p => p.year), [...new Set([1,3,5,h].filter(n => n <= h))]);
+    assert.deepEqual(t.grid, t.points.filter(p => t.grid.some(g => p.year === g.year)));
+    assert.equal(t.grid.at(-1)!.actualYen, t.actualYen);
+    assert.equal(t.actualAnnualStepYen, stepped ? null : (t.actualYen - 5000000) / h);
+    assert.equal(t.basisAnnualStepYen, age < 60 ? (result.calculatedTarget!.grossYen - 5000000) / h :
+      (t.actualYen - 5000000) * 10 / (f * 10) / h);
+    if (age >= 51 && age < 60) {
+      for (const year of [60 - age, 61 - age]) {
+        assert.ok(t.points.some(p => p.year === year));
+        assert.equal(t.baseline.find(p => p.year === year)?.actualYen,
+          year === 60 - age ? a.requiredYen : Math.ceil(a.requiredYen * (f * 10) / 10));
+      }
+      assert.equal(t.actualYen, Math.ceil(result.calculatedTarget!.grossYen * (f * 10) / 10));
+    }
+    for (const currentIncomeYen of [null, 0]) {
+      const missing = plan({ ...changes, currentIncomeYen }).actual!;
+      assert.equal(missing.target, null);
+      assert.equal(missing.requiredYen, a.requiredYen);
+    }
+    for (const currentAssetsYen of [0, 500000000]) {
+      const currentIncomeYen = 100000001;
+      const paid = plan({ ...changes, currentAssetsYen, currentIncomeYen }).actual!;
+      assert.equal(paid.requiredYen === 0, !!currentAssetsYen);
+      assert.equal(paid.target!.enough, true);
+      assert.equal(paid.target!.actualYen, stepped ? Math.round(f * currentIncomeYen) : currentIncomeYen);
+    }
+    if (age >= 60) {
+      const cost = (85 - age) * 2400000;
+      assert.equal(result.cashflow.requiredIncomeYen, Math.ceil(cost * 100 / (h * (f * 10) * 7)));
+      assert.equal(a.requiredYen, Math.ceil(cost * 100 / (h * 70)));
+      for (const currentIncomeYen of [5000000, a.requiredYen - 1, a.requiredYen, a.requiredYen + 1]) {
+        const r = plan({ ...changes, currentIncomeYen });
+        const keep = plan({ age, currentIncomeYen, incomeAfter60: 1 }).actual!;
+        // 基準尺度の幅だけは f で変わる。実額の幅と全ての点は変わらない。
+        const { basisAnnualStepYen, ...amounts } = r.actual!.target!;
+        const { basisAnnualStepYen: keepStep, ...expected } = keep.target!;
+        assert.equal(r.actual!.requiredYen, keep.requiredYen);
+        assert.deepEqual(amounts, expected);
+        assert.ok(Math.abs(basisAnnualStepYen * f - keepStep) < 1e-7);
+        assert.equal(r.actual!.target!.enough, currentIncomeYen >= a.requiredYen);
+        assert.equal(r.cashflow.requiredUpliftYen, currentIncomeYen >= a.requiredYen ? 0 :
+          Math.ceil(r.cashflow.requiredIncomeYen! - currentIncomeYen * 70 / (7 * (f * 10))));
+      }
+    }
+  }
+}
+
+for (const [age, currentAssetsYen] of [[40,20499999], [63,45799999], [64,46899999]]) {
+  const a = plan({ age, currentAssetsYen }).actual!;
+  assert.equal(a.requiredYen, age === 64 ? 5000002 : 5000001);
+  assert.equal(a.target!.actualYen, a.requiredYen);
+  assert.equal(a.target!.enough, false);
+}

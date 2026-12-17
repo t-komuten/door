@@ -125,17 +125,47 @@ function mapExpenses(input: LifePlanInput, age: number) {
   return { recurring, oneTime, flags };
 }
 
-function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], current: number | null) {
+type ActualPoint = { year: number; actualYen: number };
+export interface ActualIncome {
+  requiredYen: number;
+  requiredAfter60Yen: number;
+  destinationAge: number;
+  stepped: boolean;
+  target: null | {
+    actualYen: number;
+    enough: boolean;
+    basisAnnualStepYen: number;
+    actualAnnualStepYen: number | null;
+    points: ActualPoint[];
+    grid: ActualPoint[];
+    baseline: ActualPoint[];
+  };
+}
+
+function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], input: LifePlanInput) {
+  const { currentIncomeYen: current, age } = input;
+  const tenth = (input.incomeAfter60 ?? 0.7) * 10;
   const { workingYears, lifetimeYen } = cashflow;
+  const h = Math.min(10, workingYears ?? 0);
+  const destinationAge = (age ?? 0) + h - 1;
+  const after = age !== null && age >= 60;
+  const stepped = !after && destinationAge >= 60 && tenth < 10;
+  const actual: ActualIncome | null = cashflow.requiredActualYen === null ? null : {
+    requiredYen: cashflow.requiredActualYen,
+    requiredAfter60Yen: after ? cashflow.requiredActualYen : Math.ceil(cashflow.requiredActualYen * tenth / 10),
+    destinationAge, stepped, target: null,
+  };
   const unavailable = (reason: "ageMissing" | "retired" | "incomeMissing" | "incomeInvalid" | "noExpenses") =>
-    ({ calculatedTarget: null, reason });
-  if (workingYears == null) return unavailable("ageMissing");
+    ({ calculatedTarget: null, reason, actual });
+  if (workingYears == null || age === null) return unavailable("ageMissing");
   if (!workingYears) return unavailable("retired");
   if (current == null) return unavailable("incomeMissing");
   if (!positive(current)) return unavailable("incomeInvalid");
-  if (!lifetimeYen) return unavailable("noExpenses");
+  if (!lifetimeYen || !actual) return unavailable("noExpenses");
 
-  const h = Math.min(10, workingYears);
+  // 60歳以降は C/f と Y/f を代入し、両方の重みから f を約分。
+  // 実額の下限を先に解き、基準額の整数化による1円のずれを避ける。
+  const toBasis = (n: number) => after ? n * 10 / tenth : n;
   let currentWeight = 0;
   let targetWeight = 0;
   let minimum = current;
@@ -144,18 +174,39 @@ function solveLine(cashflow: AnnualCashflow, constraints: AnnualConstraint[], cu
   // 年ごとに丸めず、最大の下限にだけ切り上げを適用する。
   for (const { year, gapYen, takeHomePercent } of constraints) {
     const step = Math.min(year, h);
-    currentWeight += takeHomePercent * (h - step);
-    targetWeight += takeHomePercent * step;
+    const weight = after && takeHomePercent ? 70 : takeHomePercent;
+    currentWeight += weight * (h - step);
+    targetWeight += weight * step;
     const lowerBound = (gapYen * 100 * h - current * currentWeight) / targetWeight;
     if (lowerBound > minimum) {
       minimum = lowerBound;
       bindingYear = year;
     }
   }
-  const grossYen = Math.ceil(minimum);
-  const line = [1, 3, 5, h].filter((year, index, all) => year <= h && all.indexOf(year) === index)
-    .map(year => ({ year, grossYen: current + (grossYen - current) * year / h }));
-  return { calculatedTarget: { grossYen, bindingYear, line, destination: cashflow.destination }, reason: null };
+  const enough = current >= actual.requiredYen;
+  const start = toBasis(current);
+  const grossYen = enough ? start : Math.ceil(toBasis(minimum));
+  const years = [1, 3, 5, h].filter((year, index, all) => year <= h && all.indexOf(year) === index);
+  const line = years.map(year => ({ year, grossYen: start + (grossYen - start) * year / h }));
+
+  const end = Math.ceil(minimum);
+  // 不足時は端数を切り上げ、足りる場合の f×C は最も近い円にする。
+  const point = (year: number): ActualPoint => {
+    const scale = stepped && age + year - 1 >= 60 ? tenth : 10;
+    const yen = (current * (h - year) + end * year) * scale / (10 * h);
+    return { year, actualYen: enough ? Math.round(yen) : Math.ceil(yen) };
+  };
+  const crosses = !after && destinationAge >= 60;
+  const plot = [...new Set([0, ...years, ...(crosses ? [60 - age, 61 - age] : [])])].sort((a,b) => a-b);
+  actual.target = {
+    actualYen: point(h).actualYen, enough,
+    basisAnnualStepYen: toBasis(end - current) / h,
+    actualAnnualStepYen: stepped ? null : (end - current) / h,
+    grid: years.map(point), points: plot.map(point),
+    baseline: plot.map(year => ({ year, actualYen: age + year - 1 >= 60 ?
+      actual.requiredAfter60Yen : actual.requiredYen })),
+  };
+  return { actual, calculatedTarget: { grossYen, bindingYear, line, destination: cashflow.destination }, reason: null };
 }
 
 export function calculateLifePlan(input: LifePlanInput) {
@@ -164,5 +215,5 @@ export function calculateLifePlan(input: LifePlanInput) {
   const { cashflow, constraints } = annualCashflowWithSeries({
     ...input, recurring: expenses?.recurring ?? [], oneTime: expenses?.oneTime ?? [],
   });
-  return { cashflow, expenses, targetAssetsYen, ...solveLine(cashflow, constraints, input.currentIncomeYen) };
+  return { cashflow, expenses, targetAssetsYen, ...solveLine(cashflow, constraints, input) };
 }
