@@ -251,5 +251,5 @@ export function calculateLifePlan(input: LifePlanInput) {
   const { cashflow, constraints } = annualCashflowWithSeries({
     ...input, recurring: expenses?.recurring ?? [], oneTime: expenses?.oneTime ?? [],
   });
-  return { cashflow, expenses, targetAssetsYen, ...solveLine(cashflow, constraints, input) };
+  return { cashflow, constraints, expenses, targetAssetsYen, ...solveLine(cashflow, constraints, input) };
 }

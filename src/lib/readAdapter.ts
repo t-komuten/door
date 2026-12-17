@@ -125,7 +125,7 @@ const labels = {
 } as const;
 
 export type UnreadableCode = {
-  slot: "choice" | "timing" | "car_payment" | "job_content" | "usable_time" | "exclusion" | "direction";
+  slot: "choice" | "timing" | "car_payment" | "job_content" | "usable_time" | "exclusion" | "direction" | "first_year";
   code: string;
 };
 export type AdapterMark = "needs_confirmation" | "living_housing_unconfirmed" |
@@ -349,6 +349,15 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
       ((current ?? 0) > 0 && (target ?? 0) > 0));
     return { ...common, value, manual, displayable };
   }
+  function growth() {
+    const r = start("income_growth");
+    const codes = r.choices("income_growth");
+    const value = r.number(a.incomeGrowthYenPerYear);
+    const row = byKey.get("income_growth");
+    if (codes.length && (value !== null || row?.state !== "confirmed" || row.origin !== "range")) r.invalid();
+    if (value !== null && (!Number.isSafeInteger(value) || Math.abs(value) > 1e10)) r.invalid();
+    return { ...r.common(value !== null || codes.length > 0), value, codes };
+  }
   function route() {
     const r = start("route");
     const plan = a.routePlan;
@@ -361,17 +370,23 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
     const exclusionCodes = r.list("exclusion_codes", plan?.exclusionCodes, "exclusion");
     const directionCodes = r.list("direction_codes", plan?.directionCodes, "direction");
     const directionWords = r.text(plan?.directionWords);
+    const firstYearCode = plan?.firstYearCode === undefined ? null :
+      r.code("first_year_code", plan.firstYearCode, "first_year");
+    const firstYearWords = r.text(plan?.firstYearWords);
+    if ((firstYearCode === "confirmed") !== !!firstYearWords || (firstYearCode && !codes.length)) r.invalid();
     const present = upliftYen !== null || !!(jobContentCode || usableTimeCode ||
       exclusionCodes.length || directionCodes.length || directionWords);
     return { ...r.common(present), codes, upliftYen, jobContentCode, usableTimeCode,
-      exclusionCodes, directionCodes, directionWords };
+      exclusionCodes, directionCodes, directionWords, firstYearCode, firstYearWords };
   }
   function nextStep() {
     const r = start("next_step");
     const month = r.text(a.nextStep?.month, true);
     if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) r.invalid();
     const text = r.text(a.nextStep?.text);
-    return { ...r.common(!!(month || text)), month, text };
+    const reason = r.text(a.nextStep?.reason);
+    if (reason && !(month && text)) r.invalid();
+    return { ...r.common(!!(month || text)), month, text, reason };
   }
   function values() {
     const r = start("values");
@@ -393,7 +408,7 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
   return {
     age: numeric("age", profile?.age), current_income, current_assets, target_income, target_assets,
     monthly_saving: numeric("monthly_saving", profile?.monthly_saving_yen),
-    income_growth: numeric("income_growth", a.incomeGrowthYenPerYear),
+    income_growth: growth(),
     monthly_living: numeric("monthly_living", a.monthlyLivingYen),
     pension_monthly: numeric("pension_monthly", a.pensionMonthlyYen),
     spouse_income: numeric("spouse_income", a.spouseIncomeYen),

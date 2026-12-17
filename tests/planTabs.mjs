@@ -100,7 +100,7 @@ try {
   assert.doesNotMatch(stageRows[0].body,/stage-actions/);
   assert.match(stageRows[0].body,/612万円.*752万円/);
   assert.doesNotMatch(stageRows[1].body,/975万円|stage-rows/);
-  assert.match(stageRows[2].body,/5年後の資産.*>0円</);
+  assert.match(stageRows[2].body,/45歳の年の資産.*>0円</);
   const before = model({...ordinary,assumptions:{...ordinary.assumptions,targetIncomeYen:9870000}});
   const after = model(withStages);
   assert.ok(before.income.required && before.income.goal && before.income.chart && before.grid.length);
@@ -124,7 +124,7 @@ try {
     const html = render(Future,s);
     assert.ok(html.includes(model(s).income.funding.question));
     assert.deepEqual(stageActions(html),Array(data===manual ? 2 : 3).fill("資産を置く"));
-    assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
+    assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|計算したラインの|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
     assert.equal(html.includes("自分で置いた数字は、そのまま残しています。"),!!Object.keys(data).length);
     if (data===manual) assert.match(html,/752万円/);
   }
@@ -168,7 +168,8 @@ try {
   assert.match(render(Actions,empty),/今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。.*自分で書く/s);
   const previous = render(Actions,{...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
     nextStep:{month:"2025-12",text:"前月の文"}}});
-  assert.match(previous,/まだ置いていません.*2025年12月の一歩.*前月の文.*合成の言葉.*考え方の方向.*合成の方向/s);
+  assert.match(previous,/まだ置いていません.*2025年12月の一歩.*前月の文.*合成の言葉/s);
+  assert.doesNotMatch(previous,/考え方の方向|合成の方向/);
   assert.doesNotMatch(previous,/決めたくなったとき/);
   assert.match(render(Actions,{...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
   console.log("planTabs tests passed");

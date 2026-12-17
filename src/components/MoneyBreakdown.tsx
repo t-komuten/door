@@ -78,7 +78,7 @@ function Explanation({ view }: { view: MoneyView }) {
     {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {i && <>
       {i.goal && <div className="mp-result">{i.heading}　{i.goal}（今の年収 {moneyText(m.f.current_income.value)}から）
-        <small>{i.targetSource}</small></div>}
+        <small>{i.targetSource}</small><p>{m.result.actual!.destinationAge}歳の年に到達後も、その水準を保つ前提です。</p></div>}
       {i.shortNote && <p>{i.shortNote}</p>}
     </>}
   </section>;
@@ -97,7 +97,7 @@ function Projection({ view }: { view: MoneyView }) {
     {pending(rate) && <p>{labels.pendingHelp}</p>}
     <p>{reason}</p>
     {forecast && <>
-      <div className="mp-result">10年後の見込み　{forecast.text}<small>{forecast.source}</small></div>
+      <div className="mp-result">10年後の見込み　{forecast.text}{m.age !== null && "（" + (m.age + 10) + "歳の年）"}<small>{forecast.source}</small></div>
       {forecast.rows.map(([name, value]) => <div className="mp-row" key={name}><span>{name}</span><span>{value}</span></div>)}
     </>}
     <AssetGoal view={view} />

@@ -43,10 +43,15 @@ for (const [i, weaker] of order.entries()) {
 }
 
 const migration = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
-const { car_payment_code, ...originalRules } = FIELD_CODE_RULES;
+const { income_growth, first_year_code, ...carRules } = FIELD_CODE_RULES;
+const { car_payment_code, ...originalRules } = carRules;
+assert.deepEqual(income_growth.codes, ["declining"]);
+assert.deepEqual(first_year_code.codes, ["confirmed","undecided"]);
+const planMigration = readFileSync("supabase/migrations/0012_provisional_plan.sql","utf8");
+assert.deepEqual(JSON.parse(planMigration.split("$rules$")[1]), FIELD_CODE_RULES);
 assert.deepEqual(JSON.parse(migration.split("$rules$")[1]), originalRules);
 const carMigration = readFileSync("supabase/migrations/0011_car_payment.sql", "utf8");
-assert.deepEqual(JSON.parse(carMigration.split("$rules$")[1]), FIELD_CODE_RULES);
+assert.deepEqual(JSON.parse(carMigration.split("$rules$")[1]), carRules);
 assert.deepEqual(car_payment_code.codes, ["cash", "loan_3y", "loan_5y", "loan_7y"]);
 for (const rule of Object.values(FIELD_CODE_RULES)) {
   assert.equal(new Set(rule.codes).size, rule.codes.length);

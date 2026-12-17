@@ -42,6 +42,40 @@ grep -F '0011: 既存の車の支払い方が不正です' <<<"$result"
 "${db[@]}" -f "$car" -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql \
   -f tests/postgres/stay_current.sql -f tests/postgres/car_payment.sql
 
+plan=supabase/migrations/0012_provisional_plan.sql
+if result=$("${db[@]}" -c "begin; insert into auth.users values ('00000000-0000-0000-0000-000000000001');
+  insert into plans(user_id,assumptions) values ('00000000-0000-0000-0000-000000000001',
+    jsonb_build_object('nextStep',jsonb_build_object('reason','理由だけ')))" -f "$plan" 2>&1); then
+  echo "0012 accepted a reason without a step" >&2
+  exit 1
+fi
+grep -F '一歩の年月または本文が不正です' <<<"$result"
+# 同じ利用者の道が必要。他の利用者の正しい選択では補えない。
+first_year="insert into auth.users values ('00000000-0000-0000-0000-000000000012'),('00000000-0000-0000-0000-000000000013');
+  insert into plans(user_id,assumptions) values
+    ('00000000-0000-0000-0000-000000000012','{\"routePlan\":{\"firstYearCode\":\"confirmed\",\"firstYearWords\":\"確認\"}}'),
+    ('00000000-0000-0000-0000-000000000013','{\"routePlan\":{\"firstYearCode\":\"undecided\"}}');
+  insert into field_states(user_id,field_key,state,origin,choice_codes) values
+    ('00000000-0000-0000-0000-000000000013','route','auto','draft','{transfer}');"
+route_row="insert into field_states(user_id,field_key,origin,approved_at,state,choice_codes) values
+  ('00000000-0000-0000-0000-000000000012','route','direct',now(),"
+for row in "" "$route_row 'confirmed','{}')" "$route_row 'unconfirmed','{internal}')" \
+  "$route_row 'confirmed','{internal,combo}')" "$route_row 'confirmed','{bad}')"; do
+  if result=$("${db[@]}" -c "begin; $first_year $row" -f "$plan" 2>&1); then
+    echo "0012 accepted a first year without one valid route" >&2
+    exit 1
+  fi
+  if [[ $row == *'{bad}'* ]]; then
+    grep -F '選択コードまたは組み合わせが不正です' <<<"$result"
+  else
+    grep -F '0012: 既存の1年確認に対応する道が不正です' <<<"$result"
+  fi
+done
+"${db[@]}" -c "$first_year $route_row 'confirmed','{internal}')" -f "$plan" -f tests/postgres/provisional_plan.sql
+# 0012で置き換えた実関数でも、旧4スイートを同じ順序で再実行。
+"${db[@]}" -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql \
+  -f tests/postgres/stay_current.sql -f tests/postgres/car_payment.sql
+
 "${db[@]}" -f tests/postgres/ai_limits.sql
 
 # Separate connections contend for a single user's slot across both kinds.

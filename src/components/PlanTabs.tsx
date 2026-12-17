@@ -43,7 +43,7 @@ function Timeline({ view }: { view: MoneyView }) {
   const remaining: StoryKey[] = ["story_origin", "story_now", "story_next"];
   if (tenYears.secondary) remaining.push(tenYears.secondary);
   function time(y: number) {
-    return <div className="stage-time">{y ? y + "年後" : "いま"}{age !== null && " ・ " + (age + y) + "歳"}</div>;
+    return <div className="stage-time">{age !== null ? (age + y) + "歳の年" : y ? y + "年後" : "いま"}</div>;
   }
   return <>
     {funding && (f.target_income.value !== null || manualIncome) &&
@@ -67,7 +67,7 @@ function Timeline({ view }: { view: MoneyView }) {
           {year === 1 && <p>途中の数字は、置きたくなったときで大丈夫です。</p>}
           {saved.length > 0 && <div className="stage-rows">{saved.map(key =>
             <InputRow view={view} field={key} key={key} />)}</div>}
-          {empty.length > 0 && <div className="stage-actions" role="group" aria-label={year + "年後"}>
+          {empty.length > 0 && <div className="stage-actions" role="group" aria-label={age === null ? year + "年後" : (age + year) + "歳の年"}>
             {empty.map(key => <span key={key}>
               {view.edit(key, key.endsWith("_income") ? "年収を置く" : "資産を置く", "stage-add")}
             </span>)}
@@ -163,21 +163,12 @@ export function Me({ careers, ...props }: MoneyProps & { careers: Career[] }) {
   }}</MoneyPage>;
 }
 
-const directions = { earn: "稼ぎ方", use: "使い方", time: "時間のかけ方", goal: "目標の置き方" } as const;
 export function Actions(props: MoneyProps) {
   return <MoneyPage props={props} hideTapNote>{view => {
-    const { legacyDecisions } = readPlan(view.snapshot);
     return <>
       <div className="tab-heading"><h1>やること</h1><p>道の先ではなく、足元の一歩から。</p></div>
       <NextStep view={view} />
       <Values view={view} />
-      {Object.values(legacyDecisions).some(Boolean) && <section className="mp-card">
-        <h2>考え方の方向</h2>
-        {(Object.keys(directions) as (keyof typeof directions)[]).map(key =>
-          <div key={key} className="direction"><strong>{directions[key]}</strong>
-            {legacyDecisions[key] ? <span className="mp-words">{legacyDecisions[key]}</span> : <p>まだ決めていない</p>}
-          </div>)}
-      </section>}
     </>;
   }}</MoneyPage>;
 }

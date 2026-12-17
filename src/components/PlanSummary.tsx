@@ -1,10 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { routeFigures, type Routes } from "../lib/planRoutes";
+import { conditions, growthAnswer, titles, verdict, flow, savedRoute } from "../lib/provisionalPlan";
 import { copy } from "../lib/entrance";
 import { futureDefinitions, type Question, type FutureKey } from "../lib/fieldDefinitions";
 import { fieldDisplay, labels, moneyText, type Definition } from "../lib/fieldDisplay";
 import type { FieldClient } from "../lib/fieldSave";
 import { pending } from "../lib/moneyAmounts";
-import { localMonth, moneyImpact, moneySummary, offerSaving, tapNote, type MoneyKey, type MoneySummary } from "../lib/moneySummary";
+import { incomeDisplay, localMonth, moneyImpact, moneySummary, offerSaving, tapNote, type MoneyKey, type MoneySummary } from "../lib/moneySummary";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
 import { FieldStatus } from "./FieldStatus";
@@ -15,6 +17,7 @@ export type MoneyProps = {
   client: FieldClient;
   now: Date;
   tabs?: ReactNode;
+  onPlan?: (snapshot: Snapshot) => void;
   onReview?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
   onQuestion?: (key: Question, snapshot: Snapshot) => void;
@@ -27,6 +30,7 @@ export type MoneyView = {
   defs: Record<PageKey, Definition>;
   edit: (key: PageKey, content: ReactNode, style?: string) => ReactNode;
   snapshot: Snapshot;
+  refresh: (snapshot: Snapshot) => void;
 };
 
 // 4Fでは利用者・世代ごとにマウント。シートが閉じるまで全導線をまとめて遮断する。
@@ -48,10 +52,19 @@ export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps;
     return <button type="button" className={style} onClick={() => start(key)}>{content}<span aria-hidden> ✎</span></button>;
   }
   const defs = { ...m.defs, ...futureDefinitions };
+  if (m.age !== null) {
+    for (const y of [1,3,5] as const) for (const kind of ["income","assets"] as const) {
+      const key = `milestone_${y}_${kind}` as const;
+      const d = defs[key];
+      const atAge = (s: string) => s.replace(y + "年後", (m.age! + y) + "歳の年");
+      defs[key] = { ...d, heading: atAge(d.heading), description: atAge(d.description),
+        amount: { ...d.amount!, heading: atAge(d.amount!.heading) } };
+    }
+  }
   const def = sheet && defs[sheet];
   return <div className="mp">
     <div className="mp-flow" inert={!!sheet}>
-      {children({ m, defs, edit, snapshot })}
+      {children({ m, defs, edit, snapshot, refresh: setSnapshot })}
       {props.later?.map(link => <button key={link.label} onClick={() => link.open(snapshot)}>{link.label}</button>)}
       {!hideTapNote && <p>{tapNote}</p>}
       {notice && <FieldNotice message={notice} />}
@@ -115,62 +128,76 @@ export function NextStep({ view }: { view: MoneyView }) {
       <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
       !partial && <p>今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。</p>}
     {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
+    {m.step.reason && <p>これで分かること：{m.step.reason}</p>}
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
     {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
   </section>;
 }
 
-function IncomeChart({ m }: { m: MoneySummary }) {
+export function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
   const income = m.income!;
-  const { points, grid, baseline } = income.chart!;
-  const max = Math.max(...points.concat(baseline).map(p => p.actualYen));
+  const { points, grid, baseline } = m.result.actual!.target!;
+  const comparison = routes && routeFigures(m.result,m.input,routes);
+  const lines = routes?.continued ? routes : null;
+  const max = comparison?.figures.max ?? Math.max(...points.concat(baseline).map(p => p.actualYen));
   const x = (year: number) => 56 + 272 * year / points.at(-1)!.year;
   const y = (yen: number) => 158 - 120 * yen / max;
-  const step = baseline.find((p,i) => i && p.actualYen !== baseline[i-1].actualYen)?.year;
+  const step = m.result.actual!.stepped ? 61 - m.age! : undefined;
   const path = (series: typeof points) => series.map(({ year, actualYen }, i) => year === step ?
     "H" + x(year) + "V" + y(actualYen) : (i ? "L" : "M") + x(year) + "," + y(actualYen)).join(" ");
-  const ticks = income.axis!.map(label => label.replace(/万円$/, "万"));
+  const ticks = (comparison?.figures.axis ?? income.axis)!.map(label => label.replace(/万円$/, "万"));
   const extra = Math.max(0, ...ticks.map(label => [...label].length * 9 - 48));
   return <>
-    <svg className="mp-chart" role="img" aria-label="必要なラインと、必要な年収の図" viewBox={`${-extra} 0 ${340 + extra} 190`}>
-      <text x="328" y="16" textAnchor="end">必要な年収 {income.required!.replace(/万円$/, "万")}</text>
+    <svg className="mp-chart" role="img" aria-label={["計算したライン", "必要な年収", lines && "今の仕事を続けた見込み", !!lines?.chosen.length && "選んだ道"].filter(Boolean).join("、") + "の図"} viewBox={`${-extra} 0 ${340 + extra} 190`}>
+      <text x="328" y="16" textAnchor="end">必要な年収 {(comparison?.figures.required ?? income.required ?? "0円").replace(/万円$/, "万")}</text>
       {[0, max/2, max].map((n,index) => <g key={n}>
         <line x1="56" x2="328" y1={y(n)} y2={y(n)} stroke="#c3cfe0" />
         <text x="50" y={y(n)+4} textAnchor="end">{ticks[index]}</text>
       </g>)}
       <path d={path(baseline)} fill="none" stroke="#e4572e" strokeDasharray="3 4" strokeWidth="2" />
-      <path d={"M56," + y(points[0].actualYen) + "H328"} stroke="#8a93a8" strokeDasharray="6 4" />
+      {lines && <path d={path(lines.continued)} stroke="#5b7bc7" fill="none" strokeDasharray="6 4" strokeWidth="2" />}
+      {!!lines?.chosen.length && <path d={path(lines.chosen)} stroke="#34519e" fill="none" strokeWidth="3" />}
+      {!lines && <path d={"M56," + y(points[0].actualYen) + "H328"} stroke="#8a93a8" strokeDasharray="6 4" />}
       {points.map((p,i) => p.actualYen < baseline[i].actualYen &&
         <line key={p.year} x1={x(p.year)} x2={x(p.year)} y1={y(p.actualYen)} y2={y(baseline[i].actualYen)} stroke="#e4572e" />)}
       <path d={path(points)} stroke="#1e2a5a" strokeWidth="3" fill="none" />
       {points.map(p => <circle key={p.year} cx={x(p.year)} cy={y(p.actualYen)} r="4" fill="white" stroke="#1e2a5a" strokeWidth="2" />)}
-      {[points[0], ...grid].map(p => <text key={p.year} x={x(p.year)} y="180" textAnchor="middle">{p.year ? p.year+"年" : "いま"}</text>)}
+      {[points[0], ...grid].map(p => <text key={p.year} x={x(p.year)} y="180" textAnchor="middle">{p.year ? p.year+"年目" : "いま"}</text>)}
     </svg>
-    <div className="mp-legend"><span>必要なライン</span><span>今の年収のまま（参考）</span>
-      <span>必要な年収</span></div>
-    <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>{p.year}年後
+    <div className="mp-legend" data-continued={!!lines}><span>計算したライン</span><span>{lines ? "今の仕事を続けた見込み" : "今の年収のまま（参考）"}</span>
+      <span>必要な年収</span>{!!lines?.chosen.length && <span>選んだ道</span>}</div>
+    {comparison ? <div className="mp-grid">{comparison.rows.map(p => <div key={p.year}>
+      {p.year}年目{p.year === 1 && "（今年）"}<small>{p.age}歳の年</small>
+      <small>計算したライン</small>{p.line}<small>今の仕事を続けた見込み</small>{p.continued}
+      {p.chosen && <><small>選んだ道</small>{p.chosen}</>}
+    </div>)}</div> : <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>{p.year}年目{p.year === 1 && "（今年）"}<small>{m.age!+p.year-1}歳の年</small>
       <div>{p.text.replace(/万円$/, "万")}</div>
-      <small>必要なライン</small></div>)}</div>
+      <small>計算したライン</small></div>)}</div>}
   </>;
 }
 
-export function IncomeCard({ view, onBreakdown, future }: { view: MoneyView; future?: boolean; onBreakdown?: MoneyProps["onBreakdown"] }) {
+export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures }: { view: MoneyView; figures?: ReturnType<typeof routeFigures>; compact?: boolean; onPlan?: MoneyProps["onPlan"]; future?: boolean; onBreakdown?: MoneyProps["onBreakdown"] }) {
   const { m, snapshot } = view;
-  const i = m.income;
+  const saved = m.f.route;
+  const { key, routes } = !compact && m.income?.goal && (saved.state === "confirmed" ||
+    m.f.income_growth.state === "confirmed" || m.f.income_growth.state === "unknown") ? savedRoute(m) : {};
+  const comparison = figures ?? (routes && routeFigures(m.result,m.input,routes));
+  const i = comparison && m.income ? { ...m.income,
+    ...incomeDisplay(m.input,m.result.actual!,comparison.figures,m.income) } : m.income;
   const budgets = m.excluded.filter(w => w.budget);
   if (future && !i) return <div><p>{m.reason}</p>{m.shortage && <p>{m.shortage}</p>}</div>;
   return <section className="mp-card">
-    <div className="mp-head"><h2>{future && i?.goal ? "年収のライン" : i?.goal ? i.heading + "年収" : m.retired && m.total ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
+    <div className="mp-head"><h2>{future && i?.goal ? "計算したライン" : i?.goal ? i.heading : m.retired && m.total ? "選んだ暮らしと、いま置いている分" : "必要な年収"}</h2>
       {onBreakdown && <button onClick={() => onBreakdown(snapshot)}>根拠を見る ›</button>}</div>
     {i ? <>
-      {future && i.goal && <strong>{i.heading}年収</strong>}
+      {future && i.goal && <strong>{i.heading}</strong>}
       {(i.goal || i.required) && <div className="mp-amount">{i.goal ?? i.required}</div>}
       <small>{i.targetSource ?? i.source}</small>
       {i.pill && <div className="mp-pill">{i.pill}</div>}
       <p>{i.message}</p>
       {i.covered && i.noGoal && <p>{i.noGoal}</p>}
-      {i.funding && <>
+      {!compact && i.funding && <>
         <p>{i.funding.premise}</p>
         <p>{i.funding.question}</p>
         <div className="mp-chips">{i.funding.edits.map(({ key, label }) =>
@@ -180,12 +207,16 @@ export function IncomeCard({ view, onBreakdown, future }: { view: MoneyView; fut
       {i.goal && i.required && <small>{i.source}</small>}
       {i.shortNote && <p>{i.shortNote}</p>}
       {i.note && <p>{i.note}</p>}
-      {i.chart && <IncomeChart m={m} />}
-      {future && i.goal && <p>必要なラインは、選んだ暮らしから出た計算です。自分で置く目標とは別です。</p>}
+      {!compact && (i.chart || routes?.continued) && <IncomeChart m={m} routes={routes} />}
+      {routes && key && <p>選んだ道：{titles(conditions(saved))[key]}</p>}
+      {routes && <p>{verdict(routes,key,conditions(saved),growthAnswer(m.f.income_growth))}</p>}
+      {i.goal && <p>必要な年収は、選んだ暮らしから出た計算です。計算したラインは、今の年収から毎年同じ幅で上げる置き方です。自分で置いた10年後の年収とは別です。</p>}
+      {i.goal && <small>{m.result.actual!.destinationAge}歳の年に到達後も、その水準を保つ前提です。</small>}
     </> : <><p>{m.reason || "必要な年収は、まだ出していません"}</p>{m.shortage && <p>{m.shortage}</p>}</>}
-    {!future && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
-    {!future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
-    {!future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {onPlan && i?.goal && !m.f.route.codes.length && <button className="mp-link" onClick={() => onPlan(snapshot)}>届き方を考える</button>}
+    {!compact && !future && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
+    {!compact && !future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
+    {!compact && !future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
   </section>;
 }
 
@@ -206,7 +237,7 @@ function Assets({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { forecast, goal, reason } = m.assets;
   return <section className="mp-card">
-    <h2>10年後の資産</h2>
+    <h2>10年後の資産{m.age !== null && "（" + (m.age + 10) + "歳の年）"}</h2>
     {forecast && <>
       <p>いまのペースの見込み（10年後）</p><div className="mp-amount">{forecast.text}</div>
       <small>{forecast.source}</small>
@@ -229,6 +260,7 @@ function Assets({ view }: { view: MoneyView }) {
 export function PlanSummary(props: MoneyProps) {
   return <MoneyPage props={props}>{view => {
     const { banner } = view.m;
+    const [planTitle, planDetail] = flow(view.m).banner;
     const [title, detail] = banner.banner ?? copy.review;
     return <>
       {props.onEntrance && <button className="mp-card" onClick={() => props.onEntrance!(view.snapshot)}>
@@ -236,9 +268,11 @@ export function PlanSummary(props: MoneyProps) {
       {props.onReview && banner.answered > 0 && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
         {copy.review[0]}</button>}
       {props.onQuestion && banner.one && <button onClick={() => props.onQuestion!(banner.one!, view.snapshot)}>{copy.one[0]}</button>}
+      {props.onPlan && <button className="mp-card" onClick={() => props.onPlan!(view.snapshot)}>
+        {planTitle}{planDetail && <small>{planDetail}</small>}</button>}
       <Hero view={view} />
       <NextStep view={view} />
-      <IncomeCard view={view} onBreakdown={props.onBreakdown} />
+      <IncomeCard view={view} onPlan={props.onPlan} onBreakdown={props.onBreakdown} />
       <Assets view={view} />
     </>;
   }}</MoneyPage>;

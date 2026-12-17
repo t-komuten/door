@@ -166,11 +166,11 @@ for (const [age, current, assets] of [[51,1000000,44849944], [54,5000000,6000000
   const destination = Math.min(age + 9,64);
   assert.equal(equal.chart!.actualYen, equal.chart!.baseline[0].actualYen);
   assert.equal(equal.goal, equal.required);
-  assert.ok(equal.message.endsWith("図は60歳で段になります。目標は、" + destination +
+  assert.ok(equal.message.endsWith("図は60歳で段になります。計算したラインの到達点は、" + destination +
     "歳の年の実際の年収で、60歳前の基準の必要な年収と同じ額です。"));
   const different = income(1000);
   assert.ok(different.chart!.actualYen !== different.chart!.baseline[0].actualYen);
-  assert.ok(different.message.endsWith("図は60歳で段になります。目標は、" + destination + "歳の年の実際の年収です。"));
+  assert.ok(different.message.endsWith("図は60歳で段になります。計算したラインの到達点は、" + destination + "歳の年の実際の年収です。"));
 }
 
 for (const [age, assets] of [[40,20499999], [63,45799999], [64,46899999]]) {
@@ -196,7 +196,7 @@ for (const age of [50,51,54,55,56,59,60,62,63,64]) {
     const m = view(s), i = m.income!;
     const calc = calculateLifePlan(lifePlanInputFrom(readPlan(s)));
     assert.deepEqual(i.chart, calc.actual!.target);
-    assert.equal(i.heading, age >= 56 ? "65歳までの目標" : "10年後の目標");
+    assert.equal(i.heading, age >= 56 ? "計算したラインの64歳の年" : "計算したラインの10年目");
     const stepped = age >= 51 && age < 60 && !(r.state === "confirmed" && r.choice_codes[0] === "keep");
     assert.equal(i.message.includes("段になります"), stepped);
     assert.equal(i.pill.includes("基準では"), stepped);
@@ -341,7 +341,7 @@ for (const key of ["pension_monthly","spouse_income"] as const) {
 }
 assert.equal(preview(sample(),"monthly_living",remove).display?.income,null);
 assert.equal(preview(sample(),"monthly_living",remove).text,"保存すると、必要な年収は出なくなります。続けたい暮らしが入っていないためです。");
-assert.equal(preview(sample(),"current_income",number("9000000")).text,"保存すると、10年後の目標は約650万円から900万円になります。");
+assert.equal(preview(sample(),"current_income",number("9000000")).text,"保存すると、計算したラインの10年目は約650万円から900万円になります。");
 assert.equal(preview(sample(65),"current_income",number("1")).text,"none");
 assert.ok(preview(sample(65),"current_assets",number("50000000")).text?.startsWith("保存すると、足りなくなる計算ではなくなります。"));
 const both = preview(sample(),"current_assets",number("10000000"));
@@ -363,7 +363,7 @@ for (const kind of ["saving","uncertain","conflict","loading","loadFailed"] as c
 // X がゼロのときも、今の年収の編集では目標だけを説明する。
 for (const age of [40, 59, 64]) {
   const covered = sample(age, 500000000);
-  const heading = age < 56 ? "10年後の目標" : "65歳までの目標";
+  const heading = age < 56 ? "計算したラインの10年目" : "計算したラインの64歳の年";
   assert.equal(preview(covered, "current_income", remove).text,
     "保存すると、" + heading + "は出なくなります。今の年収を外すためです。");
   assert.equal(preview(covered, "current_income", number("0")).text,
@@ -373,7 +373,7 @@ for (const age of [40, 59, 64]) {
 }
 const coveredStep = withRow(sample(54, 500000000), row("income_after_60", ["seventy_percent"]));
 assert.equal(preview(coveredStep, "current_income", number("6000000")).text,
-  "保存すると、10年後の目標は420万円になります。");
+  "保存すると、計算したラインの10年目は420万円になります。");
 
 const noSpending = preview(sample(), "monthly_living", number("0"));
 assert.equal(noSpending.display!.detailReason, "金額の入った支出がまだ無いので、必要な年収は出していません。");
@@ -451,7 +451,7 @@ for (const s of [fundedByAssets, fundedBySpouse]) {
   assert.ok(before.covered && before.pill);
   assert.equal(before.goal,"200万円");
 }
-const switchToQuestion = "保存すると、10年後の目標は出なくなり、" + question + "が出ます。今年（40歳の年）の支出についての問いです。";
+const switchToQuestion = "保存すると、計算したラインの10年目は出なくなり、" + question + "が出ます。今年（40歳の年）の支出についての問いです。";
 const assetsToQuestion = "保存すると、必要な年収は約620万円になります。" + switchToQuestion;
 assert.equal(preview(fundedByAssets,"current_assets",number("0")).text,
   assetsToQuestion + "保存すると、10年後の見込みは約1億7,920万円から約0円になります。");
@@ -469,20 +469,20 @@ assert.equal(preview(fundedByAssets,"current_assets",number("120000000")).text,
 assert.equal(view(low).income!.message,
   "必要な年収は約620万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。まず、この時期のお金をどう用意するかを見ます。");
 assert.equal(preview(sample(),"current_income",number("2000000")).text,
-  "保存しても、必要な年収は約620万円のままです。保存すると、10年後の目標は出なくなり、" + question + "が出ます。今年（40歳の年）の支出についての問いです。");
+  "保存しても、必要な年収は約620万円のままです。保存すると、計算したラインの10年目は出なくなり、" + question + "が出ます。今年（40歳の年）の支出についての問いです。");
 assert.equal(preview(low,"current_income",number("5000000")).text,
-  "保存すると、" + question + "の代わりに、10年後の目標は約650万円になります。");
+  "保存すると、" + question + "の代わりに、計算したラインの10年目は約650万円になります。");
 assert.equal(preview(low,"current_income",number("1500000")).text,
-  "保存しても、必要な年収は約620万円のままです。保存すると、10年後の目標の代わりに、" + question + "が出ます。今年（40歳の年）の支出についての問いです。");
-for (const [s, label] of [[low,question],[sample(),"10年後の目標"]] as const) {
+  "保存しても、必要な年収は約620万円のままです。保存すると、計算したラインの10年目の代わりに、" + question + "が出ます。今年（40歳の年）の支出についての問いです。");
+for (const [s, label] of [[low,question],[sample(),"計算したラインの10年目"]] as const) {
   assert.equal(preview(s,"current_income",remove).text,"保存すると、" + label + "は出なくなります。今の年収を外すためです。");
   assert.equal(preview(s,"current_income",number("0")).text,"保存すると、" + label + "は出なくなります。今の年収が0円になるためです。");
 }
 const added = preview(sample(),"wish_car",d => enter({...d,codes:["maintain"],timing:"within_1y",carPaymentCode:"cash"},"budgetYen","3000000"));
-assert.equal(added.text,"保存すると、必要な年収は約620万円から約780万円になります。保存すると、10年後の目標は出なくなり、" +
+assert.equal(added.text,"保存すると、必要な年収は約620万円から約780万円になります。保存すると、計算したラインの10年目は出なくなり、" +
   question + "が出ます。今年（40歳の年）の支出についての問いです。");
 assert.equal(preview(added.after!,"wish_car",d => ({...d,carPaymentCode:null})).text,
-  "保存すると、必要な年収は約780万円から約710万円になります。保存すると、" + question + "の代わりに、10年後の目標は約750万円になります。");
+  "保存すると、必要な年収は約780万円から約710万円になります。保存すると、" + question + "の代わりに、計算したラインの10年目は約750万円になります。");
 assert.equal(preview(low,"monthly_living",number("201000")).text,"保存すると、必要な年収は約620万円から約630万円になります。");
 assert.equal(preview(low,"current_assets",number("500000000")).text,
   "保存すると、入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。保存すると、10年後の見込みは約0円から約8億1,440万円になります。");
@@ -491,14 +491,14 @@ assert.equal(preview(coveredStep,"monthly_living",remove).text,
 assert.equal(preview({...sample(),assumptions:{}},"monthly_living",number("0")).text,
   "保存しても、必要な年収はまだ出ません。金額の入った支出がまだ無いためです。");
 for (const age of [40,56,64]) {
-  const label = age === 40 ? "10年後の目標" : "65歳までの目標";
+  const label = age === 40 ? "計算したラインの10年目" : "計算したラインの64歳の年";
   assert.equal(view(sample(age,0,null)).income!.noGoal,"今の年収が入ると、" + label +
     "か、この時期のお金をどう用意するかの問いが出ます。仮の年収は置いていません。");
   assert.equal(view(sample(age,500000000,null)).income!.noGoal,"今の年収が入ると、" + label + "が出ます。仮の年収は置いていません。");
   assert.equal(view(sample(age,0,0)).income!.noGoal,"今の年収が0円なので、" + label + "は出していません。");
 }
 assert.equal(view(coveredStep).income!.message,
-  "入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。60歳からは7割で数えるので、63歳の年の目標はその額です。");
+  "入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。60歳からは7割で数えるので、63歳の年の計算したラインはその額です。");
 const steppedEarly = view(withRow({ ...sample(54), assumptions:firstYear.assumptions },
   row("income_after_60",["seventy_percent"]), row("wish_big",["learning"])));
 assert.ok(steppedEarly.income!.message.includes("今の年収から60歳前の基準で毎年同じ幅で上げる置き方では、今年（54歳の年）"));
@@ -537,16 +537,16 @@ assert.equal(view(fifth).income!.funding!.when,"5年目（44歳の年）まで")
 const earlier = preview(fifth,"wish_big",d => ({ ...d, timing:"within_3y" }));
 assert.equal(earlier.display!.income!.funding!.when,"3年目（42歳の年）まで");
 assert.equal(earlier.text,"保存すると、必要な年収は約750万円から約1,010万円になります。" +
-  "保存すると、10年後の目標の代わりに、" + question + "が出ます。3年目（42歳の年）までの支出についての問いです。");
+  "保存すると、計算したラインの10年目の代わりに、" + question + "が出ます。3年目（42歳の年）までの支出についての問いです。");
 assert.equal(preview(fifth,"wish_big",d => enter(d,"budgetYen","15000000")).text,
   "保存すると、必要な年収は約750万円から約780万円になります。");
 const newYear = preview(fifth,"current_income",number("500000"));
 assert.equal(newYear.display!.income!.funding!.when,"今年（40歳の年）");
 assert.ok(newYear.text!.endsWith("今年（40歳の年）の支出についての問いです。"));
-assert.equal(preview(sample(40,0,null),"current_income",number("5000000")).text,"保存すると、10年後の目標は約650万円になります。");
+assert.equal(preview(sample(40,0,null),"current_income",number("5000000")).text,"保存すると、計算したラインの10年目は約650万円になります。");
 assert.ok(preview(sample(40,0,0),"current_income",number("2000000")).text!.includes(question));
 assert.equal(preview(sample(40,0,null),"current_income",number("0")).text,
-  "保存すると、今の年収が0円なので、10年後の目標は出していません。");
+  "保存すると、今の年収が0円なので、計算したラインの10年目は出していません。");
 const combined = withRow({...home,assumptions:{...home.assumptions,
   wantDetails:{house:{budgetYen:30000000},big:{budgetYen:100000000},education:{budgetYen:50000}},
   wishTiming:{big:"within_5y"}}},row("wish_big",["learning"]),row("wish_education",["public"]));
