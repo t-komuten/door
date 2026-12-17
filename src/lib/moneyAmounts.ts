@@ -47,6 +47,7 @@ export function incomeFigures(a: ActualIncome, current: number | null) {
     comparisons.set(right, [...(comparisons.get(right) ?? []), left]);
   }
   const chart = target && !target.enough ? target : null;
+  if (a.stepped) pair(requiredYen, requiredAfter60Yen);
   if (chart) {
     pair(requiredYen, chart.actualYen);
     for (const point of chart.grid) {
@@ -60,7 +61,7 @@ export function incomeFigures(a: ActualIncome, current: number | null) {
     required: requiredYen === 0 ? null : text(requiredYen),
     after60: requiredAfter60Yen === 0 ? null : text(requiredAfter60Yen),
     goal: !target ? null : target.enough ? moneyText(target.actualYen) : text(target.actualYen),
-    axis: chart ? [0, max/2, max].map(text) : null,
+    axis: chart ? [moneyText(0), text(max / 2), text(max)] : null,
     grid: chart?.grid.map(p => ({ year: p.year, text: text(p.actualYen) })),
   };
 }

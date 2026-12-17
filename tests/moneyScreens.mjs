@@ -162,6 +162,8 @@ try {
     assert.equal(occurrences(breakdown,"計算期間の最後を越える返済分は、最後の年にまとめて入れています。"),Number(carPaymentCode==="loan_7y"));
     assert.match(summary,/約750万円/);
     assert.match(summary,/<svg/);
+    const ticks = [...summary.matchAll(/<text x="50"[^>]*>([^<]+)<\/text>/g)].map(match => match[1]);
+    assert.deepEqual(ticks,["0円","約380万","約750万"]);
     assert.match(summary,/<span>必要な年収<\/span><\/div><div class="mp-grid">/);
     assert.equal(occurrences(summary,">約750万</"),2);
     assert.doesNotMatch(summary.replace(/<svg.*?<\/svg>/gs,""),/#e4572e|gap-amount|gap-legend/);

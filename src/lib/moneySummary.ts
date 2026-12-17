@@ -359,10 +359,11 @@ function incomePreview(a: MoneySummary, b: MoneySummary): Preview {
 const fundingLabel = "この時期のお金をどう用意するかの問い";
 function transition(a: MoneySummary, b: MoneySummary, editingIncome: boolean): Preview {
   const before = a.income, after = b.income;
-  if (!after || (!editingIncome && (after.covered || before?.covered))) return "none";
+  if (!after || (!editingIncome && after.covered)) return "none";
   if (after.funding) {
-    const removed = before?.goal && !before.covered ? before.heading + "は出なくなり、" : after.heading + "の代わりに、";
-    if (!editingIncome && !before?.goal) return "none";
+    const yearChanged = before?.funding && before.funding.when !== after.funding.when;
+    if (!editingIncome && !before?.goal && !yearChanged) return "none";
+    const removed = before?.goal ? before.heading + "は出なくなり、" : after.heading + "の代わりに、";
     return `保存すると、${removed}${fundingLabel}が出ます。${after.funding.when}の支出についての問いです。`;
   }
   if (after.goal) {

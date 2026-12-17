@@ -4,7 +4,7 @@ import { projectAssetsBreakdown } from "../src/lib/calc";
 import { answer, controls, enter, inspectDraft, previewSnapshot, startDraft, type Draft } from "../src/lib/fieldSave";
 import type { FieldStateRow } from "../src/lib/fieldStates";
 import { calculateLifePlan } from "../src/lib/lifePlanMapping";
-import { minimumText, usable } from "../src/lib/moneyAmounts";
+import { incomeFigures, minimumText, usable } from "../src/lib/moneyAmounts";
 import { localMonth, moneyImpact, moneySummary, offerSaving, type MoneyKey } from "../src/lib/moneySummary";
 import { lifePlanInputFrom, readPlan } from "../src/lib/readAdapter";
 import { EMPTY_PROFILE, type Snapshot } from "../src/lib/userData";
@@ -96,6 +96,36 @@ for (const age of [26,40,50,51,54,55,56,57,58,59,60,61,62,63,64]) {
 const age26 = view(sample(26));
 assert.equal(age26.income!.required, "約520万円");
 assert.equal(age26.grid!.find(p => p.year === 5)!.text, "約511万円");
+
+// 段の両側が10万円単位で同じ表示になる小額帯。図がないときも内訳に段の説明がある。
+const smallStep = withRow({ ...sample(52,5000000,1), assumptions: {
+  monthlyLivingYen: 8685, wantDetails: { education: { budgetYen: 3000000 } },
+} }, row("income_after_60",["seventy_percent"]), row("wish_education",["public"]));
+const smallInput = lifePlanInputFrom(readPlan(smallStep));
+const smallActual = calculateLifePlan(smallInput).actual!;
+assert.deepEqual([smallActual.requiredYen, smallActual.requiredAfter60Yen], [178791,125154]);
+for (const current_income_yen of [1,null,0,500000]) {
+  const i = view({ ...smallStep, profile: { ...smallStep.profile!, current_income_yen } }).income!;
+  assert.equal(i.required, "約20万円");
+  assert.equal(i.after, "60歳から64歳までは、その7割の約13万円で数えています。");
+  if (current_income_yen === 1) {
+    assert.ok(i.message.startsWith("必要な年収は約20万円です。" + i.after));
+    assert.deepEqual(i.axis, ["0円","約20万円","約30万円"]);
+  }
+}
+for (let age = 51; age <= 59; age++) {
+  for (const incomeAfter60 of [0.5,0.7] as const) {
+    for (let livingMonthlyYen = 7000; livingMonthlyYen < 37000; livingMonthlyYen += 30) {
+      const actual = calculateLifePlan({ ...smallInput, age, incomeAfter60, livingMonthlyYen }).actual!;
+      assert.ok(actual.stepped && actual.target && !actual.target.enough);
+      const figures = incomeFigures(actual, smallInput.currentIncomeYen);
+      const before = shown(figures.required!), after = shown(figures.after60!);
+      assert.ok(before >= actual.requiredYen && after >= actual.requiredAfter60Yen);
+      assert.ok(after < before);
+    }
+  }
+}
+
 const age64 = view(sample(64,3000000)).income!;
 assert.equal(age64.required, "約6,780万円");
 assert.equal(age64.goal, age64.required);
@@ -387,6 +417,30 @@ for (const s of [redundant,withRow(redundant,row("current_assets")),withRow(redu
 }
 const question = "この時期のお金をどう用意するかの問い";
 const low = sample(40,0,2000000);
+// まかなえる場合にも表示されていた目標が、年収以外の編集で問いに替わる。
+const fundedByAssets = sample(40,110000000,2000000);
+const fundedBySpouse = withRow({ ...low, assumptions: { ...low.assumptions, spouseIncomeYen: 10000000 } },
+  row("spouse_income"));
+for (const s of [fundedByAssets, fundedBySpouse]) {
+  const before = view(s).income!;
+  assert.ok(before.covered && before.pill);
+  assert.equal(before.goal,"200万円");
+}
+const switchToQuestion = "保存すると、10年後の目標は出なくなり、" + question + "が出ます。今年（40歳の年）の支出についての問いです。";
+const assetsToQuestion = "保存すると、必要な年収は約620万円になります。" + switchToQuestion;
+assert.equal(preview(fundedByAssets,"current_assets",number("0")).text,
+  assetsToQuestion + "保存すると、10年後の見込みは約1億7,920万円から約0円になります。");
+assert.equal(preview(fundedByAssets,"current_assets",remove).text,
+  assetsToQuestion + "保存すると、10年後の見込みは出なくなります。");
+assert.equal(preview(fundedBySpouse,"wish_big",d =>
+  enter({ ...d, codes:["learning"], timing:"within_1y" },"budgetYen","30000000")).text,
+  "保存すると、必要な年収は約3,200万円になります。" + switchToQuestion);
+for (const s of [low,sample()]) {
+  assert.equal(preview(s,"current_assets",number("110000000")).text,
+    "保存すると、入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。保存すると、10年後の見込みは約0円から約1億7,920万円になります。");
+}
+assert.equal(preview(fundedByAssets,"current_assets",number("120000000")).text,
+  "保存しても、入れている今の資産で、選んだ暮らしの支出をまかなえる計算です。保存すると、10年後の見込みは約1億7,920万円から約1億9,550万円になります。");
 assert.equal(view(low).income!.message,
   "必要な年収は約620万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。まず、この時期のお金をどう用意するかを見ます。");
 assert.equal(preview(sample(),"current_income",number("2000000")).text,
@@ -455,6 +509,12 @@ for (const annualReturnRate of [-0.1,0,0.05]) {
 const fifth = withRow({...sample(),assumptions:{ monthlyLivingYen:200000,
   wantDetails:{big:{budgetYen:14000000}},wishTiming:{big:"within_5y"} }},row("wish_big",["learning"]));
 assert.equal(view(fifth).income!.funding!.when,"5年目（44歳の年）まで");
+const earlier = preview(fifth,"wish_big",d => ({ ...d, timing:"within_3y" }));
+assert.equal(earlier.display!.income!.funding!.when,"3年目（42歳の年）まで");
+assert.equal(earlier.text,"保存すると、必要な年収は約750万円から約1,010万円になります。" +
+  "保存すると、10年後の目標の代わりに、" + question + "が出ます。3年目（42歳の年）までの支出についての問いです。");
+assert.equal(preview(fifth,"wish_big",d => enter(d,"budgetYen","15000000")).text,
+  "保存すると、必要な年収は約750万円から約780万円になります。");
 const newYear = preview(fifth,"current_income",number("500000"));
 assert.equal(newYear.display!.income!.funding!.when,"今年（40歳の年）");
 assert.ok(newYear.text!.endsWith("今年（40歳の年）の支出についての問いです。"));
