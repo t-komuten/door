@@ -46,7 +46,7 @@ const resume: ExtractDraft = {
     { company_name: "テスト 株式会社", title: "課長", start_ym: "2020-04", end_ym: null,
       summary: "同じ書類の再取り込み", achievements: ["実績A"], confidence: "high" },
     { company_name: "サンプル合同会社", title: "担当", start_ym: "2016-04", end_ym: "2020-03",
-      summary: "支援を担当", achievements: ["実績B", "実績C"], confidence: "medium" },
+      summary: "支援を担当", achievements: ["実績B", "実績C"], confidence: "low" },
   ],
   skills: [
     { category_code: "cs", note: "新しいメモ", confidence: "high" },
@@ -83,7 +83,7 @@ const resume: ExtractDraft = {
 }
 {
   // 空・連絡先入り・期間の逆転・長すぎは、理由つきで止まる
-  const edit = draftToEdit({ kind: "resume", careers: [], skills: [], current_job_title: null }, existing);
+  const edit = draftToEdit({ kind: "resume", careers: [], skills: [], current_job_title: null, unreadable_notes: [] }, existing);
   assert.ok(buildImport(edit, existing).errors.some((e) => e.includes("入れる項目がありません")));
   const dirty = draftToEdit(resume, existing);
   dirty.careers[1].summary = "連絡先 test@example.com";
@@ -98,7 +98,7 @@ const resume: ExtractDraft = {
 const payslip: ExtractDraft = {
   kind: "payslip", period_ym: null, gross_yen: 500_000,
   social_insurance_yen: 70_000, tax_yen: 30_000, take_home_yen: 400_000,
-  confidence: "low", unreadable_notes: [],
+  confidence: "low", unreadable_notes: [], annual_estimate: { gross_yen: 6_000_000, is_estimate: true },
 };
 {
   const edit = draftToEdit(payslip, existing);
@@ -124,8 +124,10 @@ const payslip: ExtractDraft = {
 }
 {
   const edit = draftToEdit({
-    kind: "withholding", year: null, gross_yen: 10_000_000_001,
-    social_insurance_yen: null, tax_yen: null, take_home_yen: null, confidence: "low",
+    kind: "withholding", unreadable_notes: [], years: [{
+      year: null, gross_yen: 10_000_000_001,
+      social_insurance_yen: null, tax_yen: null, take_home_yen: null, confidence: "low",
+    }],
   }, existing);
   const errors = buildImport(edit, existing).errors.join("\n");
   assert.ok(errors.includes("対象年が分かりません") && errors.includes("範囲外"), errors);
@@ -134,6 +136,15 @@ const payslip: ExtractDraft = {
   const ok = buildImport(edit, existing);
   assert.equal(ok.payload?.salary?.existing_expected, false);
   assert.equal(ok.payload?.salary?.gross_yen, 7_000_000);
+}
+
+{
+  const row = { gross_yen: 5_000_000, social_insurance_yen: null,
+    tax_yen: null, take_home_yen: null, confidence: "high" as const };
+  const edit = draftToEdit({ kind: "withholding", unreadable_notes: [],
+    years: [{ ...row, year: 2023 }, { ...row, year: 2025 }] }, existing);
+  assert.equal(edit.salary, null);
+  assert.equal(buildImport(edit, existing).payload, null);
 }
 
 // --- 静的回帰: 原子化・境界・上限一致・匿名版の範囲外 ---

@@ -159,34 +159,38 @@ export function duplicateCareerReason(
 
 /** AI下書き → 編集状態。重複候補と登録済みスキルは、最初は入れない側に倒す。 */
 export function draftToEdit(draft: ExtractDraft, existing: ExistingData): DraftEdit {
+  const resume = draft.kind === "resume" ? draft : null;
+  // 旧編集型は単年専用。複数年から任意の1行を選んで取り込ませない。
+  const salary = draft.kind === "payslip" ? draft
+    : draft.kind === "withholding" && draft.years.length === 1 ? draft.years[0] : null;
   const edit: DraftEdit = {
     kind: draft.kind,
-    careers: (draft.careers ?? []).map((c) => ({
+    careers: (resume?.careers ?? []).map((c) => ({
       include: true, duplicateConfirmed: false,
       company_name: c.company_name ?? "", title: c.title ?? "",
       start_ym: c.start_ym ?? "", end_ym: c.end_ym ?? "",
       summary: c.summary ?? "", achievements: (c.achievements ?? []).join("\n"),
       confidence: c.confidence ?? "low",
     })),
-    skills: (draft.skills ?? []).map((s) => ({
+    skills: (resume?.skills ?? []).map((s) => ({
       include: !existing.skills.some((k) => k.category_code === s.category_code),
       category_code: s.category_code, note: s.note ?? "", confidence: s.confidence ?? "low",
     })),
     jobTitle: {
       // 登録済みの役割と違う値を、無言で置き換えない。空のときだけ最初から入れる側。
-      include: !!draft.current_job_title && !existing.currentJobTitle,
-      value: draft.current_job_title ?? "",
+      include: !!resume?.current_job_title && !existing.currentJobTitle,
+      value: resume?.current_job_title ?? "",
     },
-    salary: draft.kind === "resume" ? null : {
-      period_ym: draft.period_ym ?? "",
-      year: draft.year != null ? String(draft.year) : "",
-      gross_yen: draft.gross_yen ?? null,
-      social_insurance_yen: draft.social_insurance_yen ?? null,
-      tax_yen: draft.tax_yen ?? null, take_home_yen: draft.take_home_yen ?? null,
+    salary: !salary ? null : {
+      period_ym: draft.kind === "payslip" ? draft.period_ym ?? "" : "",
+      year: "year" in salary && salary.year != null ? String(salary.year) : "",
+      gross_yen: salary.gross_yen ?? null,
+      social_insurance_yen: salary.social_insurance_yen ?? null,
+      tax_yen: salary.tax_yen ?? null, take_home_yen: salary.take_home_yen ?? null,
       overwriteConfirmed: false,
       // 年収が登録済みなら、推定での置き換えは本人が選んだときだけ。
       updateProfileIncome: draft.kind === "payslip" && existing.currentIncomeYen == null,
-      confidence: draft.confidence ?? "low",
+      confidence: salary.confidence ?? "low",
     },
     unreadableNotes: draft.unreadable_notes ?? [],
   };
