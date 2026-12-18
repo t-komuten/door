@@ -548,3 +548,23 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .proposal textarea { min-height: 6em; }
 .mp-legend[data-continued="true"] span:nth-child(2)::before { border-color: #5b7bc7; }
 .mp-legend span:nth-child(4)::before { border-color: #34519e; }
+
+/* 書類の確認。長い職歴・金額でも選択を同じ行の中に保つ。 */
+.doc-flow { color: #1e2a5a; overflow-wrap: anywhere; line-height: 1.65; }
+.doc-flow fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.doc-flow article, .doc-invite, .doc-preview {
+  padding: 14px; margin: 14px 0; border: 1px solid #d5deee; border-radius: 16px; background: #f6f8fd;
+}
+.doc-flow article p { white-space: pre-line; margin: 8px 0; }
+.doc-flow h3 { font-size: 16px; margin: 0 0 6px; }
+.doc-flow small, .doc-invite small { display: block; color: #48597a; line-height: 1.65; }
+.doc-path { display: block; width: 100%; font-weight: 700; color: inherit; background: white;
+  border: 1px solid #a9bada; padding: 16px; margin-top: 12px; text-align: left; border-radius: 14px; }
+.doc-path small { margin-top: 5px; font-weight: 400; }
+.doc-flow input:not([type=checkbox]), .doc-flow textarea { width: 100%; min-width: 0; margin: 5px 0 12px; }
+.doc-flow label { display: block; margin-top: 8px; }
+.doc-flow .fe-chips { margin-top: 12px; }
+.doc-preview summary { cursor: pointer; font-weight: 700; }
+.doc-preview img, .doc-preview iframe { width: 100%; border: 0; }
+.doc-preview iframe { height: 50vh; }
+.doc-flow [role=alert] { color: #a33420; }

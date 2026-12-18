@@ -149,7 +149,12 @@ const payslip: ExtractDraft = {
 
 // --- 静的回帰: 原子化・境界・上限一致・匿名版の範囲外 ---
 const app = readFileSync("src/App.tsx", "utf8");
-const approve = app.slice(app.indexOf("async function approveDraft"), app.indexOf("async function deleteRow"));
+// 6C: deleteRow を削除。確認シートへ移した実際の承認経路を検査する。
+const service = readFileSync("src/lib/documentService.ts","utf8");
+const approve = service.slice(service.indexOf("async function approveDraft"), service.indexOf("return {read, claim"));
+assert.equal(app.includes("deleteRow"),false);
+assert.ok(approve.includes("data.kind !== payload.kind") && approve.includes("submit(()=>supabase.rpc"));
+assert.ok(approve.split("check();").length===3);
 assert.ok(approve.includes('supabase.rpc("import_ai_draft"'));
 assert.equal(approve.includes(".from("), false); // 順番に書いて一部だけ入る形に戻らない
 assert.ok(approve.includes("何も保存されていません"));

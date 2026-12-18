@@ -22,6 +22,7 @@ window.synthetic = {
     }};
   },
   rpc(name,args) {
+    if (name==="claim_document_prompt") return Promise.resolve(ok(false));
     sent.push({name,...args});
     return new Promise(resolve=>{reply=resolve;});
   },
@@ -50,9 +51,9 @@ function type(el,value) {
 }
 const root = createRoot($("#root"));
 let id=0;
-async function start(App,profile=null,fields=[],assumptions={}) {
+async function start(App,profile=null,fields=[],assumptions={},salary_history=[]) {
   data={profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
-    careers:[],user_skills:[],salary_history:[]};
+    careers:[],user_skills:[],salary_history};
   reloadError=false;
   sent.length=0;
   root.render(<App key={++id} />);
@@ -180,6 +181,7 @@ const planLink="計画の仮案を見る";
 async function emptyEntrance() {
   for(let i=0;i<order.length;i++) {
     check(!button(planLink),"no plan mid-entrance");
+    if (i===3) await wait(()=>button("飛ばす",".entrance section button"),"resume after gate");
     await click(i?"飛ばす":"入れずに進む",".entrance section button");
   }
   check(button("まとめを見る"),"summary remains");
@@ -714,6 +716,216 @@ async function exercise(App) {
   await tick();
   check(!$(".tabs,dialog,.entrance") && !text().includes("42歳"),"logout");
 }
-import("../src/App").then(({default:App})=>exercise(App)).then(()=>{
+async function documentTests(App) {
+  const {moneySummary}=await import("../src/lib/moneySummary");
+  const {growthEvidence}=await import("../src/lib/documentCandidates");
+  const tab = label=>click(label,".tabs button");
+  let claims=new Set(),reads=[],saves=[],draft,failTable="",outcome="";
+  const queried = new Set();
+  const urls = new Set();
+  const create=URL.createObjectURL.bind(URL), revoke=URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL=file=>{const url=create(file); urls.add(url); return url;};
+  URL.revokeObjectURL=url=>{urls.delete(url);revoke(url);};
+  const amount=(year,gross_yen)=>({year,gross_yen,confidence:"low",social_insurance_yen:null,tax_yen:null,take_home_yen:null});
+  const year=amount(2023,4000000), duplicates=[amount(2024,5000000),amount(2024,5000000)];
+  const last=amount(2025,6000000);
+  for (const list of [[year],[year,...duplicates],[year,amount(2025,100)],[year,amount(null,100)],[year,amount(2026,null)]])
+    check(!growthEvidence(list),"ambiguous, missing or declining");
+  const flat=growthEvidence([year,{...year,year:2025,estimated:true}]);
+  check(flat.origin==="document_estimate" && flat.value.estimated_years[0]===2025 &&
+    flat.value.from_yen===flat.value.to_yen,"flat and weak evidence");
+  if (!crypto.randomUUID) crypto.randomUUID=()=>"synthetic-"+reads.length;
+  window.synthetic.functions={invoke:async(name,{body})=>{
+    check(name==="extract-document" && body.consent && body.kind===draft.kind,"consent");
+    reads.push(body.idempotencyKey);
+    if (draft.unreadable) return {data:null,error:{context:Response.json({error:"読み取れませんでした。"})}};
+    return ok({draft});
+  }};
+  const from=window.synthetic.from;
+  window.synthetic.from=table=>{
+    queried.add(table);
+    const q=from(table);
+    q.in=()=>q;
+    if (table===failTable) q.then=resolve=>resolve({data:null,error:{message:"failed"}});
+    return q;
+  };
+  const rpc=window.synthetic.rpc;
+  window.synthetic.rpc=async(name,args)=>{
+    if(name==="claim_document_prompt") {
+      const first=!claims.has(args.p_prompt);
+      claims.add(args.p_prompt);
+      return ok(first);
+    }
+    if(name==="register_document_candidates") {
+      check(args.p_key===reads.at(-1),"consent linked to read");
+      const items=args.p_items.map((item,i)=>({...owner,id:reads.length+"-"+i,field_key:item.key,document_year:item.year,status:"pending",
+        expires_at:"2099-01-01",candidate:{state:"confirmed",value:item.value},saved_snapshot:false,
+        origin:item.origin,confidence:item.confidence}));
+      data.field_candidates=[...items,...data.field_candidates??[]];
+      return ok(items);
+    }
+    if(name==="import_ai_draft") {
+      queried.clear();
+      const p=args.p_payload;
+      saves.push(p);
+      if(outcome==="conflict") return {data:null,error:{message:"項目の更新が競合しました"}};
+      if(outcome==="unknown") return ok({kind:"bad"});
+      for(const d of p.decisions) {
+        const c=data.field_candidates.find(c=>c.id===d.id);
+        if(d.decision==="not_chosen") { c.status="not_chosen"; continue; }
+        const v=d.edit??c.candidate.value;
+        data.field_candidates=data.field_candidates.filter(item=>item!==c);
+        data.field_states=[...data.field_states.filter(f=>f.field_key!==c.field_key),
+          {...row(c.field_key),version:(d.version??0)+1,origin:c.origin,confidence:c.confidence}];
+        if(c.field_key==="current_income") data.profiles={...owner,...data.profiles,
+          current_income_yen:v.yen,version:(data.profiles?.version??0)+1};
+      }
+      data.careers.push(...p.careers.map(c=>({...owner,...c})));
+      data.salary_history=p.salaries.map(s=>({...owner,...s}));
+      return ok({kind:p.kind,profile_version:data.profiles?.version??null,plan_version:data.plans.version});
+    }
+    return rpc(name,args);
+  };
+  function fingerprint(){
+    const s={profile:data.profiles,assumptions:data.plans.assumptions,fieldStates:data.field_states};
+    return JSON.stringify([s,data.careers,data.salary_history,moneySummary(s,"2026-01").result]);
+  }
+  async function selectFile() {
+    const previous=reads.length;
+    const input=$('input[type="file"]');
+    const dt=new DataTransfer();
+    dt.items.add(new File(["%PDF"],"synthetic.pdf",{type:"application/pdf"}));
+    input.files=dt.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    await wait(()=>button("同意して読み取る"),"consent screen");
+    check(reads.length===previous && text().includes("55日間") && !text().includes("学習には"),"no implicit send");
+  }
+  async function send(){
+    await selectFile();
+    await click("同意して読み取る");
+    await wait(()=>button("確定する"),"sheet");
+    check(document.documentElement.scrollWidth<=innerWidth,"document width");
+  }
+  async function gate(salary=[]){
+    await start(App,null,[],{},salary);
+    check(!button("書類で答える"),"first question");
+    await click("入れずに進む"); await click("飛ばす"); await click("飛ばす");
+    await wait(()=>button("書類で答える"),"after region");
+    await click("書類で答える");
+  }
+  const field='[data-field="current_income"]';
+  const allRead=()=>["profiles","field_states","plans","careers","user_skills","salary_history","field_candidates"].every(k=>queried.has(k));
+  await gate([{...owner,year:2024,gross_yen:3000000,source:"manual"}]);
+  draft={kind:"withholding",unreadable_notes:["表示しない原文"],exclusion_reason:"privacy",years:[year,...duplicates,last]};
+  const prior=fingerprint();
+  await selectFile(); await click("やめておく");
+  await send();
+  check(prior===fingerprint() && !saves.length && document.querySelectorAll(field).length===4 &&
+    text().includes("重複の可能性") && text().includes("保護上の理由") && !text().includes("表示しない原文"),"before decision");
+  check($('[data-field="income_growth"]').innerText.includes("2023年分と2025年分") &&
+    !JSON.stringify(data.field_candidates).includes("yen_per_year"),"unique endpoints");
+  await click("使う",field+" button");
+  document.querySelectorAll(field)[3].querySelector("button").click();
+  await tick();
+  await click("使う",'[data-year="2024"] button');
+  document.querySelectorAll('[data-year="2024"]')[1].querySelector("button").click();
+  await tick();
+  check(text().includes("3,000,000円") && text().includes("5,000,000円"),"salary conflict");
+  check(urls.size===1 && prior===fingerprint() && !saves.length && $('details.doc-preview'),"selected but unchanged");
+  await click("確定する");
+  await wait(()=>text().includes("今の働き方は？"),"S1 approval");
+  await wait(()=>!urls.size,"release preview");
+  check(saves[0].salaries[0].overwrite_confirmed && saves[0].salaries[0].before.gross_yen===3000000,"explicit replacement");
+  check(fingerprint()!==prior && allRead() && saves.length===1 && saves[0].salaries.length===1 &&
+    saves[0].decisions.filter(d=>d.decision==="accept").length===1 && data.profiles.current_income_yen===6000000,"S1 same-year");
+  await click("飛ばす",".entrance section button");
+  check($(".entrance section h2").textContent.includes("資産"),"S2 skip confirmed income");
+  await click("まとめへ");
+  await tab("いまの私");
+  await click("今の年収",".stat");
+  type($("dialog input"),"620万円"); await tick();
+  await click("変更を保存");
+  await wait(()=>sent.length===1,"S3 same field edit");
+  check(sent[0].p_expected_profile_version===1 && sent[0].p_expected_field_version===1,"S3 latest version");
+  data.profiles={...data.profiles,version:2,current_income_yen:6200000};
+  data.field_states=[{...row("current_income"),version:2}];
+  reply(success);
+  await wait(()=>$(".tabs"),"S3 save");
+  check(text().includes("620万円"),"S3 latest edit");
+  await click("残っている候補を見る");
+  await wait(()=>button("使う"),"restore");
+  check(text().includes("6,200,000円") && text().includes("4,000,000円") && !$(".doc-preview"),"both values, no file");
+  await click("使う",field+" button"); await click("確定する");
+  await wait(()=>$(".tabs"),"S1 local");
+  check(text().includes("400万円") && allRead(),"S1 local snapshot");
+  await start(App,{age:40,current_income_yen:3000000},[row("age"),row("monthly_living"),row("current_income")],{monthlyLivingYen:250000});
+  await tab("いまの私");
+  draft={kind:"payslip",gross_yen:450000,annual_estimate:{gross_yen:5400000,is_estimate:true},confidence:"high",unreadable_notes:[]};
+  await click("書類を選ぶ"); await click("給与明細"); await send();
+  check(!text().includes("保護上の理由") && text().includes("推定"),"estimate");
+  await click("使う"); await click("確定する"); await wait(()=>$(".tabs"),"S4 saved");
+  for(const t of ["まとめ","お金の内訳","これから","まとめ"]) {
+    await tab(t);
+    check(text().includes("540万円"),"S4 "+t);
+    if(button("今はしない")) await click("今はしない");
+  }
+  check(claims.has("invite") && !button("今はしない"),"one invite");
+  for(const rows of [false,true]) {
+    for(const failure of ["conflict","unknown","list",""]) {
+      await start(App,{age:40},[row("age")]);
+      data.field_candidates=[];
+      await tab("いまの私"); await click("書類を選ぶ");
+      if(rows) draft={kind:"resume",current_job_title:null,careers:[{title:"合成職種",summary:"合成経歴",confidence:"high"}],
+        skills:[],unreadable_notes:[]};
+      await click(rows ? "職務経歴書":"給与明細"); await send();
+      await click("使う");
+      outcome=failure;
+      failTable=failure==="list"?"user_skills":"";
+      await click("確定する");
+      if(failure) {
+        await wait(()=>button("最新の内容を読み込む"),"S5 reload");
+        check(!$(".tabs") && !text().includes("保存しました") && text().includes(failure==="conflict"?"先に保存":"確かめられません"),"S5 phase");
+        failTable="";
+        await click("最新の内容を読み込む");
+        await wait(()=>button("閉じる"),"S5 compare");
+        await click("閉じる");
+      } else {
+        await wait(()=>$(".tabs"),"S1 complete");
+        check(allRead() && text().includes(rows?"合成経歴":"540万円"),"S1 both paths");
+      }
+    }
+  }
+  await tab("いまの私");
+  await click("書類を選ぶ"); await click("職務経歴書");
+  draft={kind:"resume",current_job_title:"開発",careers:[{title:"合成の役割",confidence:"high"}],skills:[],unreadable_notes:[]};
+  await send();
+  await click("直して使う",'[data-field="current_job_title"] button');
+  type($('[data-field="current_job_title"] input'),"a@example.com");
+  await tick();
+  const before=saves.length;
+  await click("確定する");
+  check(saves.length===before && text().includes("連絡先を含む文章"),"identifier blocked");
+  await click("閉じる");
+  await click("残っている候補を見る"); await wait(()=>button("使う"),"pending");
+  check(!text().includes("合成の役割") && !text().includes("a@example.com"),"discard draft");
+  await click("閉じる");
+  claims.clear();
+  await gate();
+  draft={kind:"withholding",unreadable:true};
+  await selectFile(); await click("同意して読み取る");
+  await wait(()=>$('[role="alert"]'),"failed read");
+  await click("やめておく");
+  check(text().includes("今の働き方は？"),"question fallback");
+  await start(App); await emptyEntrance();
+  check(new Set(reads).size===reads.length,"fresh read keys");
+  claims.clear();
+  await gate();
+  draft={kind:"resume",current_job_title:null,careers:[{title:"合成の役割",confidence:"high"}],skills:[],unreadable_notes:[]};
+  await click("職務経歴書"); await send();
+  await click("閉じる"); await click("飛ばす",".entrance section button");
+  check($(".entrance section h2").textContent.includes("年収"),"S2 still ask");
+}
+
+import("../src/App").then(({default:App})=>window.testDocuments?documentTests(App):exercise(App)).then(()=>{
   document.body.dataset.result="passed";
 }).catch(error=>{document.body.textContent=error.message;document.body.dataset.result="failed";});

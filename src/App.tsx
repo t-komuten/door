@@ -1,8 +1,8 @@
-import { NETWORK_ERROR, SESSION_EXPIRED, publicMessage, sessionGuard, type Submit } from "./lib/submission";
+import { SESSION_EXPIRED, sessionGuard } from "./lib/submission";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DataHandling from "./components/DataHandling";
-import type { ImportPayload, ImportResult } from "./lib/draftImport";
+import { documentService, type Documents } from "./lib/documentService";
 import { unknownAmounts } from "./lib/coachCheck";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
@@ -18,7 +18,7 @@ import { FieldClient } from "./lib/fieldSave";
 import { readPlan } from "./lib/readAdapter";
 import { supabase } from "./lib/supabase";
 import type { Career, CoachResult } from "./lib/types";
-import { normalizeLoadedUserData, normalizeLists, reloadSnapshot, type Snapshot } from "./lib/userData";
+import { normalizeLoadedUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
 
 type DataState = "idle" | "loading" | "ready" | "error";
 // Lucide系の線アイコン（依存を増やさずインラインSVGで）
@@ -38,15 +38,15 @@ function TabIcon({ id }: { id: TabId }) {
   );
 }
 
-type Entrance = { mode: Mode; question?: Question };
-type Loaded = { snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Entrance = { first?: boolean; mode: Mode; question?: Question };
+type Loaded = { documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ snapshot, client, now, careers }: Loaded) {
+function Plan({ snapshot, client, now, careers, documents }: Loaded) {
   const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [tab, setTab] = useState<TabId>("summary");
   const [entrance, open] = useState<Entrance | null>(() => {
     const { fields } = readPlan(snapshot);
-    return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume" };
+    return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume", first:true };
   });
   useEffect(() => { window.scrollTo(0, 0); }, [tab]);
   function go(to: TabId) {
@@ -58,7 +58,7 @@ function Plan({ snapshot, client, now, careers }: Loaded) {
   if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
     start={planning === "start"} onSummary={() => go("summary")} />;
   if (entrance) return <EntranceQuestions initial={snapshot} client={client}
-    mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
+    documents={entrance.first ? documents : undefined} mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
     onPlan={() => plan("start")} onSummary={() => go("summary")} />;
 
   // タブもシートと同じ境界に置き、開いている間は遷移先を作らない。
@@ -67,7 +67,7 @@ function Plan({ snapshot, client, now, careers }: Loaded) {
       <TabIcon id={t.id} /><span className="tab-label">{t.label}</span>
     </button>)}
   </nav>;
-  const props: MoneyProps = { initial: snapshot, client, now, tabs };
+  const props: MoneyProps = { initial: snapshot, client, now, tabs, documents };
   switch (tab) {
     case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
@@ -80,101 +80,6 @@ function Plan({ snapshot, client, now, careers }: Loaded) {
     case "me": return <Me {...props} careers={careers} />;
     case "actions": return <Actions {...props} />;
   }
-}
-
-// 書類の承認・削除は既存の権限／原子性の境界を維持し、4Fの画面には接続しない。
-function documentOperations(
-  session: Session | null, dataReadyRef: { current: boolean }, generationRef: { current: number },
-  isCurrent: (id: string, generation: number) => boolean, guard: (id: string, generation: number) => Submit,
-  beginLoad: (id: string) => void, setBusy: (busy: boolean) => void,
-  setMsg: (message: {text: string; error?: boolean}) => void, setCareers: (careers: Career[]) => void,
-) {
-  const say = (text: string, error = false) => setMsg({ text, error });
-  async function saveRequest<T>(userId: string, generation: number, send: (client: NonNullable<typeof supabase>) => PromiseLike<T>) {
-    try { return await guard(userId, generation)(() => send(supabase!)); }
-    catch { return { data: null, error: { message: NETWORK_ERROR } }; }
-  }
-
-  async function reloadLists(userId: string, generation: number): Promise<boolean> {
-    if (!supabase) return false;
-    try {
-      const [careers, skills, salary] = await Promise.all([
-        supabase.from("careers").select("*").eq("user_id", userId).order("sort_order"),
-        supabase.from("user_skills").select("*").eq("user_id", userId),
-        supabase.from("salary_history").select("*").eq("user_id", userId).order("year"),
-      ]);
-      if (!isCurrent(userId, generation)) return false;
-      const checked = normalizeLists(userId, { careers, skills, salary });
-      if (!checked.ok) {
-        setMsg({ text: `保存後の内容を読み直せませんでした: ${checked.message}`, error: true });
-        return false;
-      }
-      setCareers(checked.data.careers);
-      return true;
-    } catch (e) {
-      if (isCurrent(userId, generation)) {
-        setMsg({
-          text: `保存後の内容を読み直せませんでした: ${e instanceof Error ? e.message : "通信で止まりました。"}`,
-          error: true,
-        });
-      }
-      return false;
-    }
-  }
-
-  // AI下書きの承認。検証済み payload を DB関数 import_ai_draft へ1回で渡し、
-  // 経歴・スキル・給与・プロフィールを1トランザクションで入れる（H-07）。
-  // 失敗は戻り値で返し、画面の下書きは消さない。
-  async function approveDraft(payload: ImportPayload): Promise<ImportResult> {
-    if (!supabase || !session || !dataReadyRef.current)
-      return { ok: false, message: "保存できる状態ではありません。下書きは残っています。" };
-    const uid = session.user.id;
-    const generation = generationRef.current;
-    if (!isCurrent(uid, generation))
-      return { ok: false, message: "利用者が切り替わったため、取り込みを止めました。" };
-    setBusy(true);
-    try {
-      const { data, error } = await guard(uid, generation)(() => {
-        if (!supabase) throw new Error(NETWORK_ERROR);
-        return supabase.rpc("import_ai_draft", { p_user_id: uid, p_payload: payload });
-      });
-      if (!isCurrent(uid, generation))
-        return { ok: false, message: "利用者が切り替わったため、結果を表示しません。" };
-      if (error) {
-        // DB関数の例外はトランザクション全体を戻す。一部だけ入ることはない。
-        return { ok: false,
-          message: `取り込めませんでした（何も保存されていません）: ${publicMessage(error.message, "保存できませんでした。")} 下書きは残っています。` };
-      }
-      if (!data || typeof data !== "object" || (data as { kind?: unknown }).kind !== payload.kind) {
-        return { ok: false,
-          message: "取り込み結果を確認できませんでした。画面を読み込み直して、入っているか確かめてから再試行してください。下書きは残っています。" };
-      }
-      if (payload.current_job_title != null || payload.profile_current_income_yen != null) beginLoad(uid);
-      else await reloadLists(uid, generation);
-      return { ok: true };
-    } catch {
-      if (!isCurrent(uid, generation))
-        return { ok: false, message: "利用者が切り替わったため、結果を表示しません。" };
-      return { ok: false,
-        message: "通信で止まり、保存されたか確認できませんでした。下書きは残っています。画面を読み込み直して、入っているか確かめてから再試行してください。" };
-    } finally { if (isCurrent(uid, generation)) setBusy(false); }
-  }
-
-  async function deleteRow(table: string, id?: string) {
-    if (!supabase || !session || !id || !dataReadyRef.current) return;
-    if (!window.confirm("この記録を消しますか？戻せません。")) return;
-    const userId = session.user.id;
-    const generation = generationRef.current;
-    // RLS に加えて所有者も条件に入れ、0行削除を成功表示にしない。
-    const { data, error } = await saveRequest(userId, generation, (supabase) =>
-      supabase.from(table).delete().eq("id", id).eq("user_id", userId).select("id"));
-    if (!isCurrent(userId, generation)) return;
-    if (error || data?.length !== 1) {
-      say(`消せませんでした: ${error?.message ?? "対象を確認できませんでした。"}`, true);
-    } else if (await reloadLists(userId, generation)) say("消しました。");
-  }
-
-  return { approveDraft, deleteRow };
 }
 
 // 既存の応答検査。4Fでは壁打ちへの導線を持たない。
@@ -263,7 +168,10 @@ export default function App() {
         if (current()) setLoaded(previous => previous?.client === client ? { ...previous, snapshot } : previous);
       },
     });
-    setLoaded({ snapshot: result.data.snapshot, careers: result.data.careers, client, now: new Date() });
+    const documents = documentService(db,userId,current,guard(userId,generation),client,result.data,lists => {
+      if (current()) setLoaded(previous => previous?.client === client ? {...previous,careers:lists.careers} : previous);
+    });
+    setLoaded({ snapshot: result.data.snapshot, documents, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }
@@ -387,7 +295,7 @@ export default function App() {
             {loadError && <p className="note">{loadError}</p>}
             <button className="primary" onClick={() => beginLoad(session.user.id)}>もう一度読み込む</button>
           </section>
-        ) : loaded && <Plan {...loaded} />}
+        ) : loaded && <Plan key={session.user.id} {...loaded} />}
         {msg && (
           <div className={`msg status-toast${msg.error ? " error" : ""}`}
             role={msg.error ? "alert" : "status"} aria-live={msg.error ? "assertive" : "polite"}>

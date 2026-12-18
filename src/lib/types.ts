@@ -6,6 +6,7 @@ export interface Profile {
   family_type: string | null;
   region: string | null;
   current_job_title: string | null;
+  legacy_work_style?: string;
   current_income_yen: number | null;
   current_assets_yen: number | null;
   monthly_saving_yen: number | null;

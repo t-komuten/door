@@ -6,20 +6,25 @@ import {
 } from "../src/lib/fieldStates";
 
 const sql = readFileSync("supabase/migrations/0006_field_states_candidates.sql", "utf8");
-function checkList(column: string, expected: readonly string[], count: number) {
+function checkList(column: string, expected: readonly string[], count: number, source=sql) {
   const pattern = new RegExp("check \\(" + column + " in \\(([^)]+)\\)\\)", "g");
-  const matches = [...sql.matchAll(pattern)];
+  const matches = [...source.matchAll(pattern)];
   assert.equal(matches.length, count, column);
   for (const match of matches) {
     assert.deepEqual(match[1].split(",").map(s => s.trim()), expected.map(s => "'" + s + "'"));
   }
 }
-checkList("field_key", FIELD_KEYS, 2);
+// 0006の38項目を維持し、0014で両テーブルに職種だけを追加。
+const original = FIELD_KEYS.filter(k => k !== "current_job_title");
+checkList("field_key", original, 2);
+assert.equal(original.length, 38);
+const added = readFileSync("supabase/migrations/0014_document_candidates.sql","utf8");
+checkList("field_key", FIELD_KEYS, 2, added);
 checkList("state", FIELD_STATES, 1);
 checkList("origin", FIELD_ORIGINS, 2);
 checkList("confidence", CONFIDENCES, 2);
 checkList("status", CANDIDATE_STATUSES, 1);
-assert.equal(FIELD_KEYS.length, 38);
+assert.equal(FIELD_KEYS.length, 39);
 assert.ok(!FIELD_ORIGINS.some(origin => String(origin) === "legacy"));
 
 for (const origin of FIELD_ORIGINS) {
