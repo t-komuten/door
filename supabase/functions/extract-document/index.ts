@@ -222,6 +222,36 @@ const BRACKET_VALUE = /^\s*[(\[【「]([^()\[\]【】「」]+)[)\]】」]/;
 const VALUE_SEPARATOR = /^(?:\s*(?:は\s*)?[:=]\s*|\s*は\s*|\s+)/;
 const DESCRIPTION = /^[をのにでとがや]/;
 
+const EMPLOYEE_NUMBER = /^(?:社員番号|従業員番号|社員ID)$/i;
+const NUMBER_PREFIX = /^[a-z0-9_-]+/i;
+const NAME_PREFIX = /^(?:\p{Script=Han}+(?: +\p{Script=Han}+)?|[ァ-ヶー]+(?:[ ・]+[ァ-ヶー]+)?)/u;
+
+function isEmployeeNumber(value: string): boolean {
+  return value.length > 1 && /\d/.test(value) && /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/i.test(value);
+}
+
+// 「の」の後は候補の範囲、項目別の手がかり、終端の順で判定する。
+// null は説明文として保持。提示が明確でも終端が不明なら欄だけ除外し、照合には使わない。
+function assessLinkedValue(label: string, rest: string): { value: string | null } | null {
+  const isNumber = EMPLOYEE_NUMBER.test(label);
+  const pattern = isNumber ? NUMBER_PREFIX : NAME_PREFIX;
+  const candidate = pattern.exec(rest)?.[0];
+  if (!candidate) return null;
+  const suffix = rest.slice(candidate.length);
+  const complete = !suffix || /^[\sをのにでとがやはへも)\]】」]/.test(suffix);
+  if (isNumber) {
+    if (!isEmployeeNumber(candidate)) return null;
+    // 桁数等の説明に付く数字だけでは番号の提示としない。
+    if (/^\d+$/.test(candidate) && !complete) return null;
+  } else {
+    // 姓名の区切り、または漢字・カナで人名を強く示す名の構成を要求する。
+    const separated = /[ ・]/.test(candidate);
+    const givenName = /(?:[太一二三四五六七八九次]郎|花子|タロウ|イチロウ|ジロウ|ハナコ)$/u.test(candidate);
+    if (!separated && !givenName) return null;
+  }
+  return { value: complete ? candidate : null };
+}
+
 // ラベル（値）とラベル（補足）：値を区別する。括弧や助詞だけでは値の提示としない。
 function followingValue(label: string, tail: string, wrapped: boolean): string | null {
   const bracket = BRACKET_VALUE.exec(tail);
@@ -239,7 +269,7 @@ function followingValue(label: string, tail: string, wrapped: boolean): string |
 }
 
 // 句読点と次のラベルで範囲を区切り、先行する業務説明とは独立に各組を読む。
-function* personalValues(field: string): Generator<string> {
+function* personalValues(field: string): Generator<string | null> {
   for (const part of field.split(/[、。,;\r\n!?]+/)) {
     const clause = part.trim().replace(/\.$/, "");
     const labels = [...clause.matchAll(PERSONAL_LABEL)];
@@ -251,6 +281,19 @@ function* personalValues(field: string): Generator<string> {
       const end = next && next.index + next[0].length < clause.length ? next.index : clause.length;
       const tail = clause.slice(start, end).trimEnd();
       const wrapped = !!(open && close);
+      // 括弧なしの前置は、節全体が「番号 + 空白／は + 番号ラベル」で完結する場合だけ。
+      if (!open && !close && start === clause.length && EMPLOYEE_NUMBER.test(label)) {
+        const before = clause.slice(0, match.index);
+        const id = /^([a-z0-9_-]+)(?:\s+|\s*は\s*)$/i.exec(before)?.[1];
+        if (id && isEmployeeNumber(id)) yield id;
+        continue;
+      }
+      const linked = /^\s*の\s*/.exec(tail);
+      if (linked && (EMPLOYEE_NUMBER.test(label) || label === "氏名")) {
+        const decision = assessLinkedValue(label, tail.slice(linked[0].length));
+        if (decision) yield decision.value;
+        continue;
+      }
       let value: string | null;
       if (wrapped && !tail) {
         // 値（ラベル）。先行する別の組を巻き込まない。
@@ -261,9 +304,16 @@ function* personalValues(field: string): Generator<string> {
         value = followingValue(label, tail, wrapped);
       }
       if (!value || !/[\p{L}\p{N}]/u.test(value)) continue;
-      // 番号の直後の括弧書きや空白以降の後続文を、別欄との照合値に含めない。
-      if (/^(?:社員番号|従業員番号|社員ID)$/i.test(label))
-        value = value.match(/^[a-z0-9_-]+(?=\s|[(\[【「])/i)?.[0] ?? value;
+      // ラベルと組になった番号だけを切り出し、密着する助詞・業務文は照合に含めない。
+      if (EMPLOYEE_NUMBER.test(label)) {
+        const id = NUMBER_PREFIX.exec(value)?.[0];
+        if (id) {
+          const suffix = value.slice(id.length);
+          if (/^[\s(\[【「]/.test(suffix) ||
+              (isEmployeeNumber(id) && /^[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(suffix)))
+            value = id;
+        }
+      }
       yield value;
     }
   }
@@ -277,7 +327,7 @@ function personalFields(raw: Record<string, unknown>) {
     const field = v.normalize("NFKC").trim();
     const matches = [...personalValues(field)];
     if (matches.length) fields.add(field);
-    for (const value of matches) values.add(value);
+    for (const value of matches) if (value !== null) values.add(value);
   };
   if (Array.isArray(raw.unreadable_notes)) raw.unreadable_notes.forEach(inspect);
   inspect(raw.current_job_title);

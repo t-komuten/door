@@ -259,6 +259,72 @@ for (const name of ["coach", "extract-document"]) {
     assert.ok(!("exclusion_reason" in unreadable.draft));
     await check(502, "failed", { output: { current_job_title: "TEST-001", unreadable_notes: ["社員番号=TEST-001"] } });
 
+    // B1〜B3: 1例ずつ、別欄の単独値の有無を変えて検証する。
+    const protectedCases = [
+      ["社員番号：TEST-001を管理", "TEST-001"],
+      ["社員番号：TEST-001の発行と給与計算を担当", "TEST-001"],
+      ["社員番号のTEST-001を確認した", "TEST-001"],
+      ["氏名の合成太郎を窓口で確認した", "合成太郎"],
+      ["TEST-001 社員番号", "TEST-001"],
+      ["TEST-001は社員番号", "TEST-001"],
+      ["従業員番号：ＳＹＮ－４２を照合", "SYN-42"],
+      ["社員ＩＤのA502を確認", "A502"],
+      ["氏名の架空花子を照合", "架空花子"],
+      ["氏名の合成　試作を照合", "合成 試作"],
+      ["氏名のカクウ・タロウを確認", "カクウ・タロウ"],
+      ["ＳＹＮ－４２　従業員番号", "SYN-42"],
+      ["A502は社員ＩＤ", "A502"],
+    ];
+    for (const [summary, value] of protectedCases) {
+      for (const repeat of [true, false]) {
+        const reply = await check(200, "completed", { output: {
+          current_job_title: "集計担当",
+          careers: [{ company_name: "合成株式会社", summary, achievements: ["月次集計"] }],
+          unreadable_notes: repeat ? [value, "期間が不明"] : ["期間が不明"],
+        } });
+        assert.equal(reply.draft.careers[0].summary, null, summary);
+        assert.equal(reply.draft.careers[0].company_name, "合成株式会社");
+        assert.deepEqual(reply.draft.careers[0].achievements, ["月次集計"]);
+        assert.equal(reply.draft.current_job_title, "集計担当");
+        assert.deepEqual(reply.draft.unreadable_notes, ["期間が不明"], summary);
+        assert.ok(!JSON.stringify(reply).normalize("NFKC").includes(value), summary);
+        assert.equal(reply.draft.exclusion_reason, "privacy");
+      }
+    }
+
+    // 番号の提示は明確でも、終端が不確かなときは先頭部分を別欄照合に使わない。
+    const uncertain = await check(200, "completed", { output: {
+      careers: [{ summary: "社員IDのSYN-42/03を確認", title: "SYN-42", company_name: "合成株式会社" }],
+    } });
+    assert.equal(uncertain.draft.careers[0].summary, null);
+    assert.equal(uncertain.draft.careers[0].title, "SYN-42");
+    assert.equal(uncertain.draft.exclusion_reason, "privacy");
+
+    // 業務説明を保持し、その一部や型番を別欄の除外根拠にしない。
+    const retainedCases = [
+      ["社員番号の再発行手続きを担当した", "再発行手続き"],
+      ["社員番号の入力フォームを設計した", "入力フォーム"],
+      ["社員番号の8桁化を担当した", "8桁化"],
+      ["氏名の表記統一を窓口で確認した", "表記統一"],
+      ["氏名の入力確認を担当した", "入力確認"],
+      ["氏名の入力・確認を担当した", "入力・確認"],
+      ["製品型番 TEST-001 社員番号の再発行手続きを担当した", "TEST-001"],
+      ["生年月日の入力チェックと修正対応を行った", "入力チェック"],
+      ["住所変更手続きの案内を担当した", "変更手続き"],
+      ["製品型番 TEST-001 社員番号", "TEST-001"],
+      ["TEST-001 社員番号の管理担当", "管理担当"],
+      ["TEST-001 氏名", "TEST-001"],
+    ];
+    for (const [summary, title] of retainedCases) {
+      const { draft } = await check(200, "completed", { output: {
+        careers: [{ summary, title, achievements: ["管理担当", "8"] }],
+      } });
+      assert.equal(draft.careers[0].summary, summary);
+      assert.equal(draft.careers[0].title, title);
+      assert.deepEqual(draft.careers[0].achievements, ["管理担当", "8"]);
+      assert.ok(!("exclusion_reason" in draft));
+    }
+
     // M-02: 職務の記載が残らなければ、予約後の確定は failed の1回だけ。
     for (const summary of ["fixture@example.invalid", "fixture@example.invalid、000-0000-0000",
       "メール：fixture@example.invalid", "（電話番号）は 000 0000 0000 ／ メール：fixture@example.invalid",
