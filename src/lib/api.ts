@@ -6,14 +6,14 @@ import type { CoachResult, DocKind, ExtractDraft } from "./types";
 async function invoke<T>(submit: Submit, fn: string, body: Record<string, unknown>): Promise<T> {
   if (!supabase) throw new Error("接続設定が入っていません。");
   const client = supabase;
-  body = { ...body, idempotencyKey: crypto.randomUUID() };
+  if (!body.idempotencyKey) body = { ...body, idempotencyKey: crypto.randomUUID() };
   return submit(() => aiResponse<T>(() => client.functions.invoke(fn, { body })));
 }
 
-export async function extractDocument(submit: Submit, kind: DocKind, file: File): Promise<ExtractDraft> {
+export async function extractDocument(submit: Submit, kind: DocKind, file: File, idempotencyKey = crypto.randomUUID()): Promise<ExtractDraft> {
   const prepared = await prepareDocument(file);
   const { draft } = await invoke<{ draft: ExtractDraft }>(submit, "extract-document", {
-    kind, ...prepared, consent: true,
+    kind, ...prepared, consent: true, idempotencyKey,
   });
   return draft;
 }

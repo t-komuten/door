@@ -16,7 +16,10 @@ const inputs = Object.keys(bundle.metafile.inputs);
 assert.ok(inputs.includes("src/App.tsx") && inputs.includes("src/components/EntranceQuestions.tsx"));
 assert.ok(inputs.includes("src/components/FieldEditSheet.tsx") && inputs.includes("src/lib/fieldSave.ts"));
 assert.deepEqual(inputs.filter(path => /Onboarding|onboardingDraft|DocImport|ExportDocs|milestones\.ts|supabase-js/.test(path)), []);
-assert.equal(js.match(/save_own_plan|import_ai_draft|points-(round|road)-v1|summary-stairs|月の生活費は？|この10年後で決める|VITE_SUPABASE/)?.[0], undefined);
+assert.equal(js.match(/save_own_plan|points-(round|road)-v1|summary-stairs|月の生活費は？|この10年後で決める|VITE_SUPABASE/)?.[0], undefined);
+// 6Cで確認シートからだけ到達可能にする。旧DocImportは引き続き不許可。
+assert.match(js, /import_ai_draft/);
+assert.match(js, /register_document_candidates/);
 assert.match(js, /apply_field_change/);
 assert.doesNotMatch(js, /\.upsert\(|\.insert\(/);
 if (process.argv.includes("--bundle")) process.stdout.write(js);

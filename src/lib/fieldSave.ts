@@ -32,7 +32,7 @@ export function validDefinition(def: Definition) {
   const expected = isWish(key) ? "wish" : ruleFor(key) ? "choice" :
     key === "scene" || key.startsWith("story_") ? "text" :
     key === "values" || key === "next_step" ? key : "number";
-  return FIELD_KEYS.includes(key) && !["route", "income_growth", "chat_sentence", "document_invite"].includes(key)
+  return FIELD_KEYS.includes(key) && !["route", "income_growth", "chat_sentence", "document_invite", "current_job_title"].includes(key)
     && (def.initialMonth === undefined || (key === "next_step" && typeof def.initialMonth === "string" &&
       /^\d{4}-(0[1-9]|1[0-2])$/.test(def.initialMonth)))
     && kind === expected && (!def.undecided || allowsUndecided(key))
@@ -315,7 +315,8 @@ export function requestFrom(snapshot: Snapshot, key: SavableKey, change: Change<
     p_expected_plan_version: shared.plan?.version ?? null, p_expected_profile_version: shared.profileVersion };
 }
 
-type ReloadReason = "conflict" | "uncertain" | "saved";
+export type DocumentReload = "conflict" | "uncertain";
+type ReloadReason = DocumentReload | "saved";
 type Failure = { kind: "expired" | "before" | "uncertain" | "conflict" | "stale" } |
   { kind: "rejected"; reason: string };
 type Result = Failure | { kind: "saved"; versions: Versions };
@@ -544,6 +545,35 @@ export class FieldClient {
     this.blocked = null;
   }
   constructor(private service: Services) {}
+
+  // 書類も通常保存と同じ列で実行。明細・候補・正本が揃うまでは publish しない。
+  document(snapshot: Snapshot, action: (() => Promise<Phase & {profileVersion?:number|null;planVersion?:number|null}>) | DocumentReload,
+    lists: () => Promise<() => void>): Promise<Phase> {
+    const job = this.tail.then(async (): Promise<Phase> => {
+      if (!this.service.current()) return { kind: "stale" };
+      if (this.blocked || this.reloading) return { kind: "before" };
+      const sending = typeof action === "function";
+      if (sending && (this.abandoned || this.latest && this.latest !== snapshot)) return { kind: "conflict" };
+      try {
+        const phase = sending ? await action() : null;
+        if (phase && phase.kind !== "success") return phase;
+        const [latest, publishLists] = await Promise.all([refresh(this.service), lists()]);
+        if (!this.service.current()) return { kind: "stale" };
+        if (!latest || (latest.snapshot.profileVersion ?? 0) < (phase?.profileVersion ?? 0) ||
+          (latest.snapshot.plan?.version ?? 0) < (phase?.planVersion ?? 0)) throw Error();
+        this.latest = latest.snapshot;
+        this.abandoned = null;
+        publishLists();
+        this.service.publish(latest.snapshot, latest.plan);
+        return { kind: sending ? "success" : "compare" };
+      } catch {
+        if (!this.service.current()) return { kind: "stale" };
+        return sending ? { kind: "uncertain" } : { kind: "loadFailed", reason: action };
+      }
+    });
+    this.tail = job.then(() => {}, () => {});
+    return job;
+  }
 
   save(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, loading?: (reason: ReloadReason) => void): Promise<Phase> {
     if (this.pending.has(key)) return Promise.resolve({ kind: "stale" });

@@ -89,3 +89,12 @@ results=$(reserve coach null & reserve extract "'resume'" & wait)
 [[ $(sort <<<"$results") == $'busy\nreserved' ]]
 [[ $("${db[@]}" -Atc "select count(*) from ai_usage where user_id='$user_id'") == 1 ]]
 echo "0009 concurrent reservations passed"
+
+# 前提確認5点裁定（bundle6c-codex-questions-adjudication.md）裁定②・③
+# 6C 契約変更（弱体化ではない）。旧版の検査も上でそのまま実行し、新版では候補登録前後の不変を検査する。
+"${db[@]}" -f supabase/migrations/0013_purge_expired_document_candidates.sql \
+  -f supabase/migrations/0014_document_candidates.sql \
+  -f supabase/migrations/0015_document_confirmation.sql \
+  -f supabase/migrations/0016_document_review.sql \
+  -f supabase/migrations/0017_document_decline_retry.sql \
+  -f tests/postgres/document_confirmation.sql

@@ -1,3 +1,7 @@
+-- 前提確認5点裁定（bundle6c-codex-questions-adjudication.md）裁定②・③
+-- 0012以前の履歴検査。6Cの契約変更は弱体化ではない。
+-- 0014以降は登録で unconfirmed を作らず、書類の不採用でも元の30日期限を保つ。
+-- 旧版の期待値はここに残し、新版は document_confirmation.sql で状態行全体を照合する。
 begin;
 set plpgsql.check_asserts=on;
 insert into auth.users values (:'a');

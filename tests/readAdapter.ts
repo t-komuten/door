@@ -403,7 +403,7 @@ for (const manual of [true, false, undefined]) {
   assert.equal(p.fields.milestone_1_income.value, 789);
   assert.equal(p.fields.milestone_1_income.displayable, manual === true);
   assert.equal(p.fields.milestone_3_income.source, "absent");
-  assert.equal(Object.keys(p.fields).length, 38);
+  assert.equal(Object.keys(p.fields).length, 39);
 }
 assert.ok(read({ milestones }, [row("milestone_1_income")]).fields.milestone_1_income.displayable);
 for (const pending of [true, false]) {
@@ -412,8 +412,13 @@ for (const pending of [true, false]) {
   assert.equal(p.fields.milestone_1_income.displayable, !pending);
 }
 
+// 職種に働き方と同じ文字が来ても、旧ラベルからの働き方だけを保持する。
+const withTitle = read({},[row("current_job_title")],{current_job_title:"経営者",legacy_work_style:"会社員"});
+assert.equal(withTitle.currentJobTitle,"経営者");
+assert.deepEqual(withTitle.fields.work_style.codes,["employee"]);
+assert.equal(read({},[row("current_job_title")],{current_job_title:"会社員"}).fields.work_style.state,null);
 const empty = readPlan({ profile: null, assumptions: null, fieldStates: [] });
-assert.equal(Object.keys(empty.fields).length, 38);
+assert.equal(Object.keys(empty.fields).length, 39);
 assert.ok(!("housing" in input(empty)));
 assert.equal(input(empty).age, null);
 assert.equal(input(empty).currentAssetsYen, null);
@@ -515,7 +520,7 @@ for (const state of ["unconfirmed", "undecided", "unset", "unknown"] as const) {
     assert.deepEqual(f.marks, removed ? [] : needs);
   }
 }
-console.log("readAdapter tests passed (88 labels, 38 fields)");
+console.log("readAdapter tests passed (88 labels, 39 fields)");
 
 // コードなしの確定は本人の言葉があるときだけ。空にした許可外コードでは代用できない。
 for (const key of Object.keys(names) as (keyof typeof names)[]) {

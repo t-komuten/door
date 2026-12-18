@@ -108,12 +108,11 @@ async function submissionTests() {
   assert.equal(await aiResponse(async () => ({ data, error: null })), data);
   assert.equal(publicMessage("permission denied for function", "保存できませんでした。"), "保存できませんでした。");
 
-  // 削除のクエリも、照合後に実行されるコールバックの中で作る。
-  const deletion = app.slice(app.indexOf("async function deleteRow"), app.indexOf("const calc = useMemo"));
-  assert.ok(/saveRequest\(userId, generation, \(supabase\) =>\s*supabase\.from\(table\)\.delete\(\)/.test(deletion));
+  // 6C: deleteRow 自体を削除。本人照合は新しい2つの送信でも必須。
+  assert.equal(app.includes("deleteRow"),false);
   let expiredCount = 0;
   const sent: string[] = [];
-  const actions = ["extract-document", "coach", "save_own_plan", "deleteRow"];
+  const actions = ["extract-document", "coach", "save_own_plan", "register_document_candidates", "import_ai_draft"];
   for (const action of actions) {
     const submit = sessionGuard("a", async () => null, () => true, () => expiredCount++);
     await expectMessage(submit(async () => sent.push(action)), expired);

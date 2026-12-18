@@ -3,7 +3,7 @@ import { displaySource, type ReadField, type ReadPlan } from "./readAdapter";
 import { parseNumberInput, percentLabel, type NumberInputSpec } from "./format";
 import { usesCarPayment } from "./lifePlanMapping";
 
-export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite">;
+export type EditableKey = Exclude<FieldKey, "route" | "income_growth" | "chat_sentence" | "document_invite" | "current_job_title">;
 export type Field = ReadPlan["fields"][EditableKey];
 export type CarPayment = FieldCode<"car_payment_code">;
 export const carPayments = {

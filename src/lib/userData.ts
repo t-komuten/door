@@ -88,6 +88,7 @@ export function normalizeSnapshot(userId: string, { profile, plan, fieldStates }
     profile: p ? {
       age: numberOrNull(p.age), family_type: stringOrNull(p.family_type),
       region: stringOrNull(p.region), current_job_title: stringOrNull(p.current_job_title),
+      ...(typeof p.legacy_work_style === "string" ? {legacy_work_style:p.legacy_work_style} : {}),
       current_income_yen: numberOrNull(p.current_income_yen),
       current_assets_yen: numberOrNull(p.current_assets_yen),
       monthly_saving_yen: numberOrNull(p.monthly_saving_yen),

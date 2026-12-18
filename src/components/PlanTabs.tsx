@@ -5,6 +5,7 @@ import { pending } from "../lib/moneyAmounts";
 import { wishKeys } from "../lib/moneySummary";
 import { readPlan } from "../lib/readAdapter";
 import type { Career } from "../lib/types";
+import { DocumentEntry } from "./DocumentFlow";
 import { IncomeCard, InputRow, MoneyPage, NextStep, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
 function Values({ view }: { view: MoneyView }) {
@@ -135,6 +136,7 @@ export function Me({ careers, ...props }: MoneyProps & { careers: Career[] }) {
         <div className="mp-lead">{currentJobTitle || "いまの現在地"}</div>
         <p>今のことが、ここに集まります。直したくなったら、触った1つだけ直せます。</p>
       </section>
+      {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
       <div className="stats">
         {(["current_income","current_assets","monthly_saving"] as const).map(key => {
           const field = m.f[key];
