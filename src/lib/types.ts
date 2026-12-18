@@ -97,21 +97,28 @@ export interface Assumptions {
   };
 }
 export type DocKind = "resume" | "payslip" | "withholding";
-export interface ExtractDraft {
-  kind: DocKind;
-  careers?: (Omit<Career, "id" | "sort_order"> & { confidence: string })[];
-  skills?: { category_code: string; note: string; confidence: string }[];
-  current_job_title?: string | null;
-  period_ym?: string | null;
-  year?: number | null;
-  gross_yen?: number | null;
-  social_insurance_yen?: number | null;
-  tax_yen?: number | null;
-  take_home_yen?: number | null;
-  annual_estimate?: { gross_yen: number; is_estimate: true } | null;
-  confidence?: string;
-  unreadable_notes?: string[];
+type Confidence = "high" | "low";
+interface ExtractAmounts {
+  gross_yen: number | null;
+  social_insurance_yen: number | null;
+  tax_yen: number | null;
+  take_home_yen: number | null;
+  confidence: Confidence;
 }
+export type ExtractDraft = { unreadable_notes: string[] } & (
+  | {
+    kind: "resume";
+    careers: (Omit<Career, "id" | "sort_order"> & { confidence: Confidence })[];
+    skills: { category_code: string; note: string | null; confidence: Confidence }[];
+    current_job_title: string | null;
+  }
+  | (ExtractAmounts & {
+    kind: "payslip";
+    period_ym: string | null;
+    annual_estimate: { gross_yen: number; is_estimate: true } | null;
+  })
+  | { kind: "withholding"; years: (ExtractAmounts & { year: number | null })[] }
+);
 export interface CoachResult {
   mirror: string;
   questions: string[];
