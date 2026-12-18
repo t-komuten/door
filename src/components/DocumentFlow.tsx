@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { controls, type DocumentReload, type FieldClient, type Phase } from "../lib/fieldSave";
 import { confirmation, names, newRows, type Candidate, type Selection } from "../lib/documentCandidates";
 import type { Documents } from "../lib/documentService";
@@ -20,20 +21,39 @@ const wording = {
 function usePrompt(documents:Documents, prompt:"gate"|"invite") {
   const [show,setShow] = useState<boolean>();
   useEffect(()=>{
-    let active = true;
-    documents.available(prompt).then(value=>{ if (active) setShow(value); });
-    return ()=>{active=false;};
-  },[documents,prompt]);
-  // 二択を描画した後にだけ記録する。照会中に離脱した場合は消費しない。
-  useEffect(()=>{
-    if (!show) return;
-    function record() {
-      if (document.visibilityState==="visible") void documents.markShown(prompt);
+    let generation = 0;
+    let settled = false;
+    async function check() {
+      const id = ++generation;
+      const active = ()=>id===generation && document.visibilityState==="visible";
+      if (settled || !active()) return;
+      const possible = await documents.available(prompt);
+      if (!active()) return;
+      if (!possible) { settled=true; setShow(false); return; }
+
+      // 最初の照会中に他のタブが表示済みになり得る。表示直前に再照会し、
+      // Web Locks 対応環境では、再照会から描画後の記録までをタブ間で直列化する。
+      async function present() {
+        if (!active()) return;
+        const available = await documents.available(prompt);
+        if (!active()) return;
+        settled = true;
+        if (!available) { setShow(false); return; }
+        flushSync(()=>setShow(true));
+        if (active()) await documents.markShown(prompt);
+      }
+      try {
+        if (navigator.locks) return await navigator.locks.request("door:document:"+prompt,present);
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name==="SecurityError")) throw e;
+      }
+      // ロックが使えない環境でも古い応答だけで表示しない。
+      await present();
     }
-    record();
-    document.addEventListener("visibilitychange",record);
-    return ()=>document.removeEventListener("visibilitychange",record);
-  },[documents,prompt,show]);
+    void check();
+    document.addEventListener("visibilitychange",check);
+    return ()=>{ generation++; document.removeEventListener("visibilitychange",check); };
+  },[documents,prompt]);
   return show;
 }
 
@@ -189,6 +209,15 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
       show(reload ? {kind:"loading",reason} : {kind:"saving"});
       const result = await documents.save(basis,payload ?? reason);
       if (result.kind==="stale") return;
+      if (result.kind==="uncertain" && payload) {
+        // 候補と正本の取得順からは保存の成否を判定できない。送信した編集ごとに
+        // 再選択を必要とし、遅延確定や後続の競合をまたいでも自動で再送しない。
+        const next = {...choices};
+        for (const d of payload.decisions) {
+          if (d.edit) next[d.id]={use:undefined,edit:d.edit};
+        }
+        choose(next);
+      }
       if (client.latest && result.kind==="success") {
         const items:string[] = selected.map(c=>names[c.field_key]);
         if (hasRows) items.push(draft?.kind==="resume" ? "経歴・スキル" : "給与履歴");
@@ -200,11 +229,11 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
         const refreshed = documents.candidates.filter(f=>fields.some(c=>c.id===f.id));
         setFields(refreshed);
         const uncertain = reason==="uncertain";
-        // 保存済みの編集元は not_chosen で残る。本人が再選択するまで次の決定に含めない。
+        // 決定済みの編集元には入力を引き継がない。既知の競合だけなら未保存の選択を維持。
         const next:Record<string,Selection> = {};
         for (const c of refreshed) {
           const choice = choices[c.id];
-          if (choice && !(uncertain && c.status==="not_chosen" && choice.edit)) next[c.id]=choice;
+          if (choice && !(choice.use===undefined && c.status==="not_chosen")) next[c.id]=choice;
         }
         choose(next);
         // 結果不明の追加を再送しない。再取得後に明細を見て選び直す。
@@ -265,7 +294,7 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
       {ui.message}
     </div>
     {ui.reload ? <button className="primary" onClick={()=>commit(true)}>{ui.reload}</button> :
-      <button className="primary" disabled={(!ui.editable && !ui.compare) || (!Object.keys(choices).length && !hasRows)}
+      <button className="primary" disabled={(!ui.editable && !ui.compare) || (!Object.values(choices).some(c=>c.use!==undefined) && !hasRows)}
         onClick={()=>commit()}>{ui.compare ? "直した内容で保存" : "確定する"}</button>}
     {ui.cancel && !ui.reload && <button className="fe-link" onClick={()=>close([])}>閉じる</button>}
   </section>;

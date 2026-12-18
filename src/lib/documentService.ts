@@ -34,7 +34,7 @@ export function documentService(supabase: SupabaseClient, uid: string, current: 
       const {data,error} = await submit(()=>supabase.rpc("my_ai_usage"));
       if (!current() || error || !Array.isArray(data)) return null;
       const n = data.find((r:AiUsageSummary)=>r?.kind==="extract")?.remaining;
-      return Number.isSafeInteger(n) && n>=0 ? n : null;
+      return Number.isSafeInteger(n) ? Math.max(0,Math.min(10,n)) : null;
     } catch { return null; }
   }
 

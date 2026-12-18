@@ -36,8 +36,10 @@ begin
   begin perform create_field_candidate('income_growth','document_actual',null,a,
     jsonb_set(g,'{value,to_yen}','99')); assert false;
   exception when raise_exception then null; end;
-  begin perform create_field_candidate('current_income','document_actual',null,'00000000-0000-0000-0000-000000000022',v); assert false;
-  exception when raise_exception then null; end;
+  -- 再レビュー裁定（bundle6c-rereview-adjudication.md）第5節 R4。検査の識別力を回復する是正であり、弱体化ではない。
+  -- 直後の成功例と同じ同意済み源泉徴収票・項目・出どころ・確度・値で、所有者だけが異なる。
+  begin perform create_field_candidate('current_income','document_actual','high','00000000-0000-0000-0000-000000000024',v); assert false;
+  exception when raise_exception then assert sqlerrm='本人の書類の同意記録が必要です'; end;
   c:=(create_field_candidate('current_income','document_actual','high',a,v)->>'candidate_id')::uuid;
   d:=(create_field_candidate('income_growth','document_actual','low',a,g)->>'candidate_id')::uuid;
   -- 前提確認5点裁定（bundle6c-codex-questions-adjudication.md）裁定②・③

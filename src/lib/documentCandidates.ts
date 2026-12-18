@@ -53,7 +53,8 @@ export function remaining(rows: Candidate[], now = Date.now()) {
       !!c.expires_at && Date.parse(c.expires_at)>now));
 }
 
-export type Selection = { use: boolean; edit?: Value };
+// 結果不明の編集は入力だけを残す。再選択まで「使わない」にも決定しない。
+export type Selection = { use: boolean; edit?: Value } | { use: undefined; edit: Value };
 export type SalaryDraft = { use: boolean; row: NonNullable<DraftEdit["salary"]> };
 export function newRows(draft: ExtractDraft | undefined, existing: ExistingData) {
   const resume = draft?.kind === "resume" ? draftToEdit(draft,existing) : undefined;
@@ -81,6 +82,7 @@ export function confirmation(snapshot: Snapshot, kind: Confirmation["kind"], fie
     profile_version:snapshot.profileVersion, plan_version:snapshot.plan?.version ?? null };
   for (const c of fields) {
     const selected = choices[c.id];
+    if (selected && selected.use===undefined) continue;
     if (!selected?.use && (c.status !== "pending" || kind === "restore" && !selected)) continue;
     if (selected?.edit && Object.values(selected.edit).some(v=>typeof v==="number" &&
       (!Number.isSafeInteger(v) || v<0 || v>10000000000))) throw Error("金額は0円から100億円までの整数で入れてください。");

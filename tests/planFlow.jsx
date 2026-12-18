@@ -722,6 +722,7 @@ async function documentTests(App) {
   const tab = label=>click(label,".tabs button");
   let claims=new Set(),reads=[],saves=[],draft,failTable="",outcome="";
   let delayPrompt=false,releasePrompt;
+  let delayedSave, splitRead;
   let usage=()=>ok([{kind:"coach",remaining:17},{kind:"extract",used:2,remaining:5}]);
   const presented=[];
   const queried = new Set();
@@ -741,6 +742,7 @@ async function documentTests(App) {
   window.synthetic.functions={invoke:async(name,{body})=>{
     check(name==="extract-document" && body.consent && body.kind===draft.kind,"consent");
     reads.push(body.idempotencyKey);
+    if (draft.limit) return {data:null,error:{context:Response.json({error:"今月の読み取り上限に達しました。"},{status:429})}};
     if (draft.unreadable) return {data:null,error:{context:Response.json({error:"読み取れませんでした。"})}};
     return ok({draft});
   }};
@@ -749,9 +751,43 @@ async function documentTests(App) {
     queried.add(table);
     const q=from(table);
     q.in=()=>q;
+    if(splitRead) {
+      // R1-B 候補の応答を固定してから確定し、正本の各応答を新しい版で返す。
+      if(table==="field_candidates") q.then=resolve=>{
+        resolve(ok(structuredClone(data.field_candidates)));
+        delayedSave();
+        splitRead.release();
+      };
+      if(["profiles","plans","field_states"].includes(table))
+        q.then=resolve=>splitRead.ready.then(()=>resolve(ok(data[table])));
+    }
     if (table===failTable) q.then=resolve=>resolve({data:null,error:{message:"failed"}});
     return q;
   };
+  function applyApproval(p) {
+    for(const d of p.decisions) {
+      const c=data.field_candidates.find(c=>c.id===d.id);
+      if(d.decision==="not_chosen") { c.status="not_chosen"; continue; }
+      const v=d.edit??c.candidate.value;
+      // M1 実DB同様、編集元を残し、編集後の別候補だけを承認する。
+      if(d.edit) {
+        c.status="not_chosen";
+        data.field_candidates.push({...c,id:"edited-"+saves.length+"-"+c.id,status:"accepted",
+          expires_at:null,candidate:{...c.candidate,value:v}});
+      } else {
+        c.status="accepted";
+        c.expires_at=null;
+      }
+      data.field_states=[...data.field_states.filter(f=>f.field_key!==c.field_key),
+        {...row(c.field_key),version:(d.version??0)+1,origin:c.origin,confidence:c.confidence}];
+      if(c.field_key==="current_income") data.profiles={...owner,...data.profiles,
+        current_income_yen:v.yen,version:(data.profiles?.version??0)+1};
+    }
+    data.careers.push(...p.careers.map(c=>({...owner,...c})));
+    data.user_skills.push(...p.skills.map(s=>({...owner,...s})));
+    for(const salary of p.salaries)
+      data.salary_history=[...data.salary_history.filter(s=>s.year!==salary.year),{...owner,...salary}];
+  }
   const rpc=window.synthetic.rpc;
   window.synthetic.rpc=async(name,args)=>{
     if(name==="my_ai_usage") return usage();
@@ -771,7 +807,7 @@ async function documentTests(App) {
         expires_at:"2099-01-01",candidate:{state:"confirmed",value:item.value},saved_snapshot:false,
         origin:item.origin,confidence:item.confidence}));
       data.field_candidates=[...items,...data.field_candidates??[]];
-      return ok(items);
+      return ok(structuredClone(items));
     }
     if(name==="import_ai_draft") {
       queried.clear();
@@ -779,28 +815,13 @@ async function documentTests(App) {
       saves.push(p);
       if(outcome==="conflict") return {data:null,error:{message:"項目の更新が競合しました"}};
       if(outcome==="unknown") return ok({kind:"bad"});
-      for(const d of p.decisions) {
-        const c=data.field_candidates.find(c=>c.id===d.id);
-        if(d.decision==="not_chosen") { c.status="not_chosen"; continue; }
-        const v=d.edit??c.candidate.value;
-        // M1 実DB同様、編集元を残し、編集後の別候補だけを承認する。
-        if(d.edit) {
-          c.status="not_chosen";
-          data.field_candidates.push({...c,id:"edited-"+saves.length+"-"+c.id,status:"accepted",
-            expires_at:null,candidate:{...c.candidate,value:v}});
-        } else {
-          c.status="accepted";
-          c.expires_at=null;
-        }
-        data.field_states=[...data.field_states.filter(f=>f.field_key!==c.field_key),
-          {...row(c.field_key),version:(d.version??0)+1,origin:c.origin,confidence:c.confidence}];
-        if(c.field_key==="current_income") data.profiles={...owner,...data.profiles,
-          current_income_yen:v.yen,version:(data.profiles?.version??0)+1};
+      if(outcome==="delayed") {
+        delayedSave=()=>applyApproval(p);
+        return ok({kind:"bad"});
       }
-      data.careers.push(...p.careers.map(c=>({...owner,...c})));
-      data.user_skills.push(...p.skills.map(s=>({...owner,...s})));
-      for(const salary of p.salaries)
-        data.salary_history=[...data.salary_history.filter(s=>s.year!==salary.year),{...owner,...salary}];
+      if(outcome==="checkVersion" && p.profile_version!==data.profiles.version)
+        return {data:null,error:{message:"プロフィールの更新が競合しました"}};
+      applyApproval(p);
       return ok({kind:p.kind,profile_version:data.profiles?.version??null,plan_version:data.plans.version});
     }
     return rpc(name,args);
@@ -920,6 +941,22 @@ async function documentTests(App) {
     plain(result.data?.length ? quota(0) : fallback);
     await click("やめておく");
   }
+  // R3 正常値は全数維持し、範囲外の整数だけを表示時に上下限に寄せる。
+  for(let n=-1;n<=11;n++) {
+    usage=()=>ok([{kind:"extract",remaining:n}]);
+    await click("書類を選ぶ");
+    const expected=quota(n<0 ? 0 : n>10 ? 10 : n);
+    await wait(()=>text().includes(expected),"remaining "+n);
+    plain(expected);
+    if(n===0) {
+      draft={kind:"withholding",limit:true};
+      await selectFile(); await click("同意して読み取る");
+      await wait(()=>$('[role="alert"]')?.textContent==="今月の読み取り上限に達しました。","limit reached");
+      await wait(()=>text().includes(quota(0)),"remaining after limit response");
+      plain(quota(0));
+    }
+    await click("やめておく");
+  }
   usage=normalUsage;
   await gate([{...owner,year:2024,gross_yen:3000000,source:"manual"}]);
   draft={kind:"withholding",unreadable_notes:["表示しない原文"],exclusion_reason:"privacy",years:[year,...duplicates,last]};
@@ -1021,6 +1058,70 @@ async function documentTests(App) {
       }
     }
   }
+  // R1 初回の応答は結果不明。確定時点だけを変え、給与だけの送信内容を検証する。
+  for(const timing of ["afterReload","betweenReads"]) {
+    await start(App,{age:40},[row("age")]);
+    await tab("いまの私"); await click("書類を選ぶ");
+    draft={kind:"withholding",unreadable_notes:[],years:[year]};
+    await send();
+    const id=data.field_candidates[0].id;
+    await click("直して使う",field+" button");
+    type($(field+" input"),"6780000"); await tick();
+    outcome="delayed";
+    await click("確定する");
+    await wait(()=>button("最新の内容を読み込む"),"R1 unknown");
+    check(saves.at(-1).decisions[0].edit.yen===6780000 && data.field_candidates[0].status==="pending","R1 pending");
+    const before=saves.length;
+    if(timing==="betweenReads") {
+      splitRead={};
+      splitRead.ready=new Promise(resolve=>{splitRead.release=resolve;});
+    }
+    outcome="checkVersion";
+    await click("最新の内容を読み込む");
+    await wait(()=>button("直した内容で保存"),"R1 first reload");
+    splitRead=undefined;
+    if(timing==="afterReload") {
+      // R1-A 古い版を読み終えた後に確定。給与だけの送信を実際の版差で競合させる。
+      check(data.profiles.version===1 && data.field_candidates[0].status==="pending","R1-A still pending");
+      delayedSave();
+    }
+    check(data.profiles.version===2 && data.profiles.current_income_yen===6780000 &&
+      data.field_candidates.some(c=>c.id===id && c.status==="not_chosen") &&
+      data.field_candidates.some(c=>c.id!==id && c.status==="accepted"),"R1 delayed commit");
+    check(button("直した内容で保存").disabled && $(field+" button").ariaPressed==="false","R1 requires reselection");
+    await click("使う",'[data-year="2023"] button');
+    await click("直した内容で保存");
+    if(timing==="afterReload") {
+      await wait(()=>button("最新の内容を読み込む"),"R1-A version conflict");
+      check(text().includes("先に保存") && saves.at(-1).profile_version===1,"R1-A stale profile");
+      await click("最新の内容を読み込む");
+      await wait(()=>button("直した内容で保存"),"R1-A conflict reload");
+      check($(field+" button").ariaPressed==="false" && $('[data-year] button').ariaPressed==="true","R1-A salary retained");
+      await click("直した内容で保存");
+    }
+    await wait(()=>$(".tabs"),"R1 salary saved "+timing);
+    const later=saves.slice(before);
+    check(later.length===(timing==="afterReload"?2:1) && later.at(-1).profile_version===2 &&
+      later.every(p=>p.decisions.length===0 && p.salaries.length===1 && p.salaries[0].year===2023) &&
+      data.profiles.version===2,"R1 zero decisions "+timing);
+    outcome="";
+    delayedSave=undefined;
+  }
+  // 結果不明でも、本人が明示的に選び直せば保留した編集を使える。
+  await start(App,{age:40},[row("age")]);
+  await tab("いまの私"); await click("書類を選ぶ"); await send();
+  await click("直して使う",field+" button");
+  type($(field+" input"),"6780000"); await tick();
+  outcome="unknown";
+  await click("確定する");
+  await wait(()=>button("最新の内容を読み込む"),"R1 reselect reload");
+  outcome="";
+  await click("最新の内容を読み込む");
+  await wait(()=>button("直した内容で保存"),"R1 reselect compare");
+  check(button("直した内容で保存").disabled && $(field+" input").value==="6780000","R1 retained input only");
+  await click("使う",field+" button"); await click("直した内容で保存");
+  await wait(()=>$(".tabs"),"R1 reselected");
+  check(saves.at(-1).decisions[0].edit.yen===6780000 && data.profiles.current_income_yen===6780000,"R1 explicit reselect");
   // M1 先にDBだけ成功し、その後の明細再取得が失敗するケース。既知の競合とも比較する。
   for(const failure of ["conflict","list"]) {
     await start(App,{age:40},[row("age")]);
@@ -1090,6 +1191,50 @@ async function documentTests(App) {
   check($(".entrance section h2").textContent.includes("年収"),"S2 still ask");
 }
 
-import("../src/App").then(({default:App})=>window.testDocuments?documentTests(App):exercise(App)).then(()=>{
+// R2 同一ブラウザの2タブで、合成の表示記録だけをRPCモック間で共有する。
+async function promptTab(App,{prompt,tab}) {
+  const gate=prompt==="gate";
+  const visible=()=>button(gate?"書類で答える":"今はしない");
+  const key="test-prompt-"+prompt;
+  let reads=0,claims=0;
+  window.synthetic.rpc=async(name,args)=>{
+    check(args.p_prompt===prompt,"prompt type");
+    if(name==="document_prompt_available") {
+      const available=!localStorage.getItem(key);
+      reads++;
+      if(tab==="B" && reads===1) {
+        check(available,"B initially eligible");
+        await new Promise(resolve=>{window.releaseOldResponse=resolve;});
+      }
+      return ok(available);
+    }
+    check(name==="claim_document_prompt" && visible(),"record after display");
+    claims++;
+    const first=!localStorage.getItem(key);
+    if(first) localStorage.setItem(key,tab);
+    return ok(first);
+  };
+  if(gate) {
+    await start(App);
+    await click("入れずに進む"); await click("飛ばす"); await click("飛ばす");
+  } else {
+    await start(App,{age:40,current_income_yen:3000000},
+      [row("age"),{...row("current_income"),origin:"document_estimate"}]);
+  }
+  if(tab==="A") {
+    await wait(()=>visible() && localStorage.getItem(key)==="A","A shown "+prompt);
+    check(claims===1,"A recorded once");
+  } else {
+    await wait(()=>reads>=2 || claims>0,"B rechecked "+prompt);
+    if(gate) await wait(()=>text().includes("今の働き方は？"),"B skipped gate");
+    await tick();
+    check(!visible() && claims===0 && localStorage.getItem(key)==="A","B skipped stale "+prompt);
+  }
+}
+
+import("../src/App").then(({default:App})=>{
+  if(window.testPrompt) return promptTab(App,window.testPrompt);
+  return window.testDocuments?documentTests(App):exercise(App);
+}).then(()=>{
   document.body.dataset.result="passed";
 }).catch(error=>{document.body.textContent=error.message;document.body.dataset.result="failed";});
