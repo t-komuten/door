@@ -28,8 +28,9 @@ function amount(label:string,value:number|null,update:(n:number|null)=>void) {
   return <label key={label}>{label}<input type="number" inputMode="numeric" min="0" step="1" autoComplete="off"
     value={value===null || !Number.isFinite(value) ? "" : value} onChange={e=>update(e.target.value==="" ? null : e.target.valueAsNumber)} /></label>;
 }
-export function CandidateRow({field:c,choice,choose,snapshot,year}:{
-  field:Candidate; choice?:Selection; choose:(v:Selection)=>void; snapshot:Snapshot; year?:number|null;
+const expiryDate = new Intl.DateTimeFormat("ja-JP",{dateStyle:"long",timeZone:"Asia/Tokyo"});
+export function CandidateRow({field:c,choice,choose,snapshot,year,restore}:{
+  field:Candidate; choice?:Selection; choose:(v:Selection)=>void; snapshot:Snapshot; year?:number|null; restore?:boolean;
 }) {
   const key = c.field_key;
   const old = readPlan(snapshot).fields[key];
@@ -47,6 +48,8 @@ export function CandidateRow({field:c,choice,choose,snapshot,year}:{
   const correct = (edit:Selection["edit"])=>choose({use:true,edit});
   return <article data-field={key}>
     <h3>{names[key]}{year && "　"+year+"年分"}</h3>
+    {restore && <small>{c.saved_snapshot ? "期限なし" :
+      c.expires_at && <time dateTime={c.expires_at}>期限：{expiryDate.format(new Date(c.expires_at))}</time>}</small>}
     {!c.saved_snapshot && <small>{status(c.confidence)}　{from}</small>}
     {conflict && <>
       <strong>答えた内容と、書類の内容が違います</strong>

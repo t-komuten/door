@@ -564,7 +564,8 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .doc-flow input:not([type=checkbox]), .doc-flow textarea { width: 100%; min-width: 0; margin: 5px 0 12px; }
 .doc-flow label { display: block; margin-top: 8px; }
 .doc-flow .fe-chips { margin-top: 12px; }
-.doc-preview summary { cursor: pointer; font-weight: 700; }
+.doc-preview summary { cursor: pointer; }
+.doc-entry h2, .doc-entry button, .doc-flow .doc-restore, .doc-preview summary { font-weight: 400; }
 .doc-preview img, .doc-preview iframe { width: 100%; border: 0; }
 .doc-preview iframe { height: 50vh; }
 .doc-flow [role=alert] { color: #a33420; }

@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { extractDocument } from "./api";
 import { fieldItems, remaining, type Candidate, type Confirmation } from "./documentCandidates";
-import { classify, type FieldClient, type Phase } from "./fieldSave";
+import { classify, type DocumentReload, type FieldClient, type Phase } from "./fieldSave";
 import { SESSION_EXPIRED, type Submit } from "./submission";
-import type { DocKind } from "./types";
+import type { AiUsageSummary, DocKind } from "./types";
 import { normalizeLists, type LoadedUserData, type Snapshot } from "./userData";
 
 type Lists = Pick<LoadedUserData,"careers"|"skills"|"salary">;
@@ -13,11 +13,29 @@ export function documentService(supabase: SupabaseClient, uid: string, current: 
   let lists: Lists = {careers:initial.careers,skills:initial.skills,salary:initial.salary};
   let candidates: Candidate[] = [];
   function check() { if (!current()) throw Error(SESSION_EXPIRED); }
-  async function claim(prompt: "gate"|"invite") {
+  type Prompt = "gate" | "invite";
+  const shown = new Set<Prompt>();
+  async function available(prompt: Prompt) {
+    if (shown.has(prompt)) return false;
     try {
-      const {data,error} = await submit(()=>supabase.rpc("claim_document_prompt",{p_prompt:prompt}));
-      return current() && !error && data === true;
+      const {data,error} = await submit(()=>supabase.rpc("document_prompt_available",{p_prompt:prompt}));
+      return current() && !shown.has(prompt) && !error && data === true;
     } catch { return false; }
+  }
+  async function markShown(prompt: Prompt) {
+    // 応答を待つ間に同じセッションで再入場しても再提示しない。
+    if (shown.has(prompt)) return;
+    shown.add(prompt);
+    try { await submit(()=>supabase.rpc("claim_document_prompt",{p_prompt:prompt})); }
+    catch { /* 通信に失敗しても、このセッションでは表示済み。 */ }
+  }
+  async function remainingReads(): Promise<number|null> {
+    try {
+      const {data,error} = await submit(()=>supabase.rpc("my_ai_usage"));
+      if (!current() || error || !Array.isArray(data)) return null;
+      const n = data.find((r:AiUsageSummary)=>r?.kind==="extract")?.remaining;
+      return Number.isSafeInteger(n) && n>=0 ? n : null;
+    } catch { return null; }
   }
 
   async function reloadLists() {
@@ -83,7 +101,7 @@ export function documentService(supabase: SupabaseClient, uid: string, current: 
     return {kind:"success",profileVersion:data.profile_version,planVersion:data.plan_version};
   }
 
-  return {read, claim, loadCandidates, get lists(){return lists;}, get candidates(){return candidates;},
-    save:(snapshot:Snapshot,payload:Confirmation|null) =>
-      client.document(snapshot,payload ? ()=>approveDraft(payload) : null,refresh) };
+  return {read, available, markShown, remainingReads, loadCandidates, get lists(){return lists;}, get candidates(){return candidates;},
+    save:(snapshot:Snapshot,action:Confirmation|DocumentReload) =>
+      client.document(snapshot,typeof action==="string" ? action : ()=>approveDraft(action),refresh) };
 }

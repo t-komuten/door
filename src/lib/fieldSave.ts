@@ -315,7 +315,8 @@ export function requestFrom(snapshot: Snapshot, key: SavableKey, change: Change<
     p_expected_plan_version: shared.plan?.version ?? null, p_expected_profile_version: shared.profileVersion };
 }
 
-type ReloadReason = "conflict" | "uncertain" | "saved";
+export type DocumentReload = "conflict" | "uncertain";
+type ReloadReason = DocumentReload | "saved";
 type Failure = { kind: "expired" | "before" | "uncertain" | "conflict" | "stale" } |
   { kind: "rejected"; reason: string };
 type Result = Failure | { kind: "saved"; versions: Versions };
@@ -546,14 +547,15 @@ export class FieldClient {
   constructor(private service: Services) {}
 
   // 書類も通常保存と同じ列で実行。明細・候補・正本が揃うまでは publish しない。
-  document(snapshot: Snapshot, send: (() => Promise<Phase & {profileVersion?:number|null;planVersion?:number|null}>) | null,
+  document(snapshot: Snapshot, action: (() => Promise<Phase & {profileVersion?:number|null;planVersion?:number|null}>) | DocumentReload,
     lists: () => Promise<() => void>): Promise<Phase> {
     const job = this.tail.then(async (): Promise<Phase> => {
       if (!this.service.current()) return { kind: "stale" };
       if (this.blocked || this.reloading) return { kind: "before" };
-      if (send && (this.abandoned || this.latest && this.latest !== snapshot)) return { kind: "conflict" };
+      const sending = typeof action === "function";
+      if (sending && (this.abandoned || this.latest && this.latest !== snapshot)) return { kind: "conflict" };
       try {
-        const phase = send && await send();
+        const phase = sending ? await action() : null;
         if (phase && phase.kind !== "success") return phase;
         const [latest, publishLists] = await Promise.all([refresh(this.service), lists()]);
         if (!this.service.current()) return { kind: "stale" };
@@ -563,10 +565,10 @@ export class FieldClient {
         this.abandoned = null;
         publishLists();
         this.service.publish(latest.snapshot, latest.plan);
-        return { kind: send ? "success" : "compare" };
+        return { kind: sending ? "success" : "compare" };
       } catch {
         if (!this.service.current()) return { kind: "stale" };
-        return send ? { kind: "uncertain" } : { kind: "loadFailed", reason: "uncertain" };
+        return sending ? { kind: "uncertain" } : { kind: "loadFailed", reason: action };
       }
     });
     this.tail = job.then(() => {}, () => {});

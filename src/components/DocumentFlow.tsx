@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { controls, type FieldClient, type Phase } from "../lib/fieldSave";
+import { controls, type DocumentReload, type FieldClient, type Phase } from "../lib/fieldSave";
 import { confirmation, names, newRows, type Candidate, type Selection } from "../lib/documentCandidates";
 import type { Documents } from "../lib/documentService";
 import { publicMessage } from "../lib/submission";
@@ -7,24 +7,33 @@ import type { DocKind, ExtractDraft } from "../lib/types";
 import type { Snapshot } from "../lib/userData";
 import { CandidateRow, HistoryRows } from "./DocumentRows";
 
-// 【Claude文言レビュー対象】5箇所の仮文言
-const provisional = {
-  privacy:"保護上の理由で、読み取りの対象から外した内容があります。",
-  multiple:"同じ年の源泉徴収票が複数あります。重複の可能性があるため、合算せずに表示しています。その年に使うものを1つ選んでください。",
-  entry:"書類から確かめる", read:"書類を選ぶ", restore:"残っている候補を見る",
-  remaining:"残っている候補", help:"使いたいものを選んでください。最後に確定すると、選んだ分だけ計画に入ります。",
-  compare:"選んだ書類を表示する", guidance:"開いて、書類の数字や言葉と見比べられます。",
+const wording = {
+  privacy:"書類の一部は、個人情報を守るため、読み取る項目から外しています。下の候補は、それ以外の部分から読み取ったものです。",
+  multiple:"同じ年の源泉徴収票が複数あります。同じ書類が重なっているかもしれないため、足し合わせずに並べています。その年に使うものを1つ選んでください。勤め先が変わった年で合計を使いたいときは、『直して使う』で合計の金額を入れてください。",
+  entry:"書類で確かめる", read:"書類を選ぶ", restore:"残っている候補・元の値を見る",
+  remaining:"残っている候補と元の値",
+  help:"使いたいものを選んで『確定する』を押すと、選んだ分だけ計画に入り、いまの値と入れ替わります。押すまで、計画は変わりません。",
+  compare:"書類そのものを表示する",
+  guidance:"表示しているのは、この端末で選んだファイルです。確認シートを閉じると、この表示は消えます。",
 };
 
 function usePrompt(documents:Documents, prompt:"gate"|"invite") {
-  const request = useRef<Promise<boolean>|null>(null);
   const [show,setShow] = useState<boolean>();
   useEffect(()=>{
     let active = true;
-    request.current ??= documents.claim(prompt);
-    request.current.then(value=>{ if (active) setShow(value); });
+    documents.available(prompt).then(value=>{ if (active) setShow(value); });
     return ()=>{active=false;};
   },[documents,prompt]);
+  // 二択を描画した後にだけ記録する。照会中に離脱した場合は消費しない。
+  useEffect(()=>{
+    if (!show) return;
+    function record() {
+      if (document.visibilityState==="visible") void documents.markShown(prompt);
+    }
+    record();
+    document.addEventListener("visibilitychange",record);
+    return ()=>document.removeEventListener("visibilitychange",record);
+  },[documents,prompt,show]);
   return show;
 }
 
@@ -51,10 +60,21 @@ export function DocumentInvite({documents,read}:{documents:Documents;read:()=>vo
   </aside>;
 }
 export function DocumentEntry({open}:{open:(restore:boolean)=>void}) {
-  return <section className="mp-card"><h2>{provisional.entry}</h2>
-    <button className="fe-chip" onClick={()=>open(false)}>{provisional.read}</button>
-    <button className="fe-link" onClick={()=>open(true)}>{provisional.restore}</button>
+  return <section className="mp-card doc-entry"><h2>{wording.entry}</h2>
+    <button className="fe-chip" onClick={()=>open(false)}>{wording.read}</button>
+    <button className="fe-link" onClick={()=>open(true)}>{wording.restore}</button>
   </section>;
+}
+
+function ReadLimit({documents}:{documents:Documents}) {
+  const [n,setRemaining] = useState<number|null>(null);
+  useEffect(()=>{
+    let active = true;
+    documents.remainingReads().then(value=>{ if (active) setRemaining(value); });
+    return ()=>{active=false;};
+  },[documents]);
+  return <small>{n===null ? "読み取りは月10回までです。同じ書類を読み直すときも、1回に数えます。" :
+    `読み取りは月10回までです（今月はあと${n}回）。同じ書類を読み直すときも、1回に数えます。`}</small>;
 }
 
 const kinds = { withholding:"源泉徴収票", payslip:"給与明細", resume:"職務経歴書" };
@@ -100,14 +120,14 @@ export function DocumentFlow(props:Props) {
       <p><strong>Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</strong></p>
       <p>D.O.O.R.のデータベースには、書類の原本は残しません。残るのは、読み取った候補と、同意した記録です。</p>
       <p>読み取った候補は、あなたが「使う」を選んだ分だけ計画に入ります。選ぶまでは計画は変わりません。</p>
-      <small>書類の読み取りは月10回までです。再読み取りも新しい読み取りです。</small>
       <button className="primary" disabled={busy} onClick={read}>{busy ? "読み取っています…" : "同意して読み取る"}</button>
       <button className="fe-link" disabled={busy} onClick={()=>select(undefined)}>やめておく</button>
     </> : <>
-      <h2>{restore ? provisional.remaining : "書類で答える"}</h2>
+      <h2 className={restore ? "doc-restore" : undefined}>{restore ? wording.remaining : "書類で答える"}</h2>
       {!restore && <>
         <div className="fe-chips">{(Object.keys(kinds) as DocKind[]).map(k=>
           <button className="fe-chip" key={k} aria-pressed={k===kind} onClick={()=>pick(k)}>{kinds[k]}</button>)}</div>
+        <ReadLimit documents={documents} />
         <label>{kinds[kind]}<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
           onChange={e=>{fail("");select(e.target.files?.[0]);}} /></label>
       </>}
@@ -125,7 +145,7 @@ function Comparison({file}:{file:File}) {
     return ()=>URL.revokeObjectURL(src);
   },[file]);
   return <details className="doc-preview">
-    <summary>{provisional.compare}</summary><p>{provisional.guidance}</p>
+    <summary>{wording.compare}</summary><p>{wording.guidance}</p>
     {url && (file.type==="application/pdf" ? <iframe title="選んだ書類" src={url} /> :
       <img src={url} alt="選んだ書類" />)}
   </details>;
@@ -142,7 +162,8 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
   const [phase,show] = useState<Phase>({kind:"clean"});
   const [error,fail] = useState("");
   const busy = useRef(false);
-  const uncertain = useRef(false);
+  const reason:DocumentReload = phase.kind==="conflict" ||
+    ((phase.kind==="loading" || phase.kind==="loadFailed") && phase.reason==="conflict") ? "conflict" : "uncertain";
   const ui = controls(phase,"書類",true);
   const years = draft?.kind==="withholding" ? draft.years : [];
   const knownYears = fields.flatMap(c=>c.document_year ? [c.document_year] : []);
@@ -165,10 +186,9 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
     try {
       const payload = reload ? null : confirmation(basis,draft?.kind ?? "restore",fields,choices,rows,existing);
       if (payload && !payload.decisions.length && !hasRows) { close([]); return; }
-      show(reload ? {kind:"loading",reason:"uncertain"} : {kind:"saving"});
-      const result = await documents.save(basis,payload);
+      show(reload ? {kind:"loading",reason} : {kind:"saving"});
+      const result = await documents.save(basis,payload ?? reason);
       if (result.kind==="stale") return;
-      if (!reload) uncertain.current = result.kind==="uncertain";
       if (client.latest && result.kind==="success") {
         const items:string[] = selected.map(c=>names[c.field_key]);
         if (hasRows) items.push(draft?.kind==="resume" ? "経歴・スキル" : "給与履歴");
@@ -179,20 +199,27 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
         setBasis(client.latest);
         const refreshed = documents.candidates.filter(f=>fields.some(c=>c.id===f.id));
         setFields(refreshed);
-        choose(Object.fromEntries(refreshed.flatMap(c=>choices[c.id] ? [[c.id,choices[c.id]]] : [])));
+        const uncertain = reason==="uncertain";
+        // 保存済みの編集元は not_chosen で残る。本人が再選択するまで次の決定に含めない。
+        const next:Record<string,Selection> = {};
+        for (const c of refreshed) {
+          const choice = choices[c.id];
+          if (choice && !(uncertain && c.status==="not_chosen" && choice.edit)) next[c.id]=choice;
+        }
+        choose(next);
         // 結果不明の追加を再送しない。再取得後に明細を見て選び直す。
         const latest = structuredClone(rows);
         for (const s of latest.salaries) {
-          if (uncertain.current || s.row.overwriteConfirmed) s.use=false;
+          if (uncertain || s.row.overwriteConfirmed) s.use=false;
           s.row.overwriteConfirmed=false;
         }
         if (latest.resume) {
           for (const c of latest.resume.careers) {
-            if (uncertain.current) c.include=false;
+            if (uncertain) c.include=false;
             c.duplicateConfirmed=false;
           }
           for (const s of latest.resume.skills)
-            if (uncertain.current || documents.lists.skills.some(old=>old.category_code===s.category_code)) s.include=false;
+            if (uncertain || documents.lists.skills.some(old=>old.category_code===s.category_code)) s.include=false;
         }
         change(latest);
       }
@@ -200,15 +227,21 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
     } catch (e) { fail(publicMessage(e instanceof Error && e.message)); }
     finally { busy.current=false; }
   }
+  function candidateRow(c:Candidate,i:number) {
+    const year = c.document_year ?? (c.field_key==="current_income" ? years.filter(r=>r.gross_yen!==null)[i]?.year : undefined);
+    return <CandidateRow key={c.id} field={c} snapshot={basis} choice={choices[c.id]} choose={v=>pick(c,v)}
+      year={year} restore={restore} />;
+  }
   const unread = draft?.kind==="resume" ? "current_job_title" : "current_income";
   return <section className="mp-card doc-flow">
-    <h2>{restore ? provisional.remaining : "読み取った内容を確かめてください"}</h2>
-    <p>{restore ? provisional.help : "『使う』を選んだものだけが計画に入ります。選ぶまでは計画は変わりません。"}</p>
-    {restore && !fields.length && <p>残っている候補はありません。</p>}
-    {draft?.exclusion_reason==="privacy" && <p role="status">{provisional.privacy}</p>}
+    <h2 className={restore ? "doc-restore" : undefined}>{restore ? wording.remaining : "読み取った内容を確かめてください"}</h2>
+    <p>{restore ? wording.help : "『使う』を選んだものだけが計画に入ります。選ぶまでは計画は変わりません。"}</p>
+    {restore && <p>経歴の候補は、確認シートを閉じると残らないため、ここには出てきません。</p>}
+    {restore && !fields.length && <p>いま選び直せるものはありません。</p>}
+    {draft?.exclusion_reason==="privacy" && <p role="status">{wording.privacy}</p>}
     {draft?.unreadable_notes.includes("メール・電話番号などの連絡先らしき文字列を削除しました。") &&
       <p>メール・電話番号などの連絡先らしき文字列を削除しました。</p>}
-    {repeated && <p>{provisional.multiple}</p>}
+    {repeated && <p>{wording.multiple}</p>}
     {low && file && <>
       <p>読み取りに自信がない項目です。書類と見比べて、使うかどうか選んでください。</p>
       <Comparison file={file} />
@@ -216,12 +249,21 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
     {draft && (!fields.some(c=>c.field_key===unread) || years.some(y=>y.gross_yen===null)) &&
       <p>{names[unread]}は読み取れませんでした。質問として残っています。</p>}
     <fieldset disabled={!ui.editable && !ui.compare}>
-      {fields.map((c,i)=><CandidateRow key={c.id} field={c} snapshot={basis} choice={choices[c.id]} choose={v=>pick(c,v)}
-        year={c.document_year ?? (c.field_key==="current_income" ? years.filter(r=>r.gross_yen!==null)[i]?.year : undefined)} />)}
+      {restore ? [false,true].map(saved=>{
+        const group = fields.filter(c=>c.saved_snapshot===saved);
+        return group.length>0 && <section key={String(saved)}>
+          <h3 className="doc-restore">{saved ? "書類の値を使う前の、元の値" : "使わなかった候補"}</h3>
+          {group.map(candidateRow)}
+        </section>;
+      }) : fields.map(candidateRow)}
       <HistoryRows rows={rows} change={change} existing={existing} />
     </fieldset>
     {error && <p role="alert">{error}</p>}
-    <div role="status">{ui.message}</div>
+    <div role="status">
+      {(phase.kind==="loading" || phase.kind==="loadFailed") && reason==="conflict" &&
+        <p>{controls({kind:"conflict"},"書類",true).message}</p>}
+      {ui.message}
+    </div>
     {ui.reload ? <button className="primary" onClick={()=>commit(true)}>{ui.reload}</button> :
       <button className="primary" disabled={(!ui.editable && !ui.compare) || (!Object.keys(choices).length && !hasRows)}
         onClick={()=>commit()}>{ui.compare ? "直した内容で保存" : "確定する"}</button>}
