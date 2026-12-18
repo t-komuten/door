@@ -4,25 +4,33 @@ begin;
 set plpgsql.check_asserts=on;
 insert into auth.users values (:'a'),(:'b');
 insert into documents(id,user_id,kind,consent_at) values (:'a',:'a','withholding',now()),(:'b',:'b','resume',now());
+insert into documents(id,user_id,kind,consent_at) values
+  ('00000000-0000-0000-0000-000000000023',:'a','resume',now()),
+  ('00000000-0000-0000-0000-000000000024',:'b','withholding',now());
 insert into profiles(user_id,current_income_yen,current_job_title) values (:'a',123,'営業');
 set local role authenticated;
 set local request.jwt.claim.sub=:'a';
 do $$
 declare
   a uuid:=auth.uid();
+  resume_id uuid:='00000000-0000-0000-0000-000000000023';
   c uuid; d uuid;
   v jsonb:='{"state":"confirmed","value":{"yen":456}}';
   g jsonb:='{"state":"confirmed","value":{"from_year":2020,"from_yen":101,"to_year":2022,"to_yen":106}}';
   t jsonb:='{"state":"confirmed","value":{"title":"開発"}}';
   k text;
 begin
+  assert document_prompt_available('gate') and document_prompt_available('invite');
+  assert document_prompt_available('gate') and document_prompt_available('invite');
+  assert not document_prompt_available('other');
   assert claim_document_prompt('gate') and claim_document_prompt('invite');
+  assert not document_prompt_available('gate') and not document_prompt_available('invite');
   assert not claim_document_prompt('gate') and not claim_document_prompt('invite');
   foreach k in array array['document_invite','work_style','current_assets'] loop
     begin perform create_field_candidate(k,'document_actual',null,a,v); assert false;
     exception when raise_exception then null; end;
   end loop;
-  begin perform create_field_candidate('current_job_title','document_actual',null,a,
+  begin perform create_field_candidate('current_job_title','document_actual',null,resume_id,
     jsonb_set(t,'{value,title}','"a@example.com"')); assert false;
   exception when raise_exception then assert sqlerrm like '%候補の形式%'; end;
   begin perform create_field_candidate('income_growth','document_actual',null,a,
@@ -32,6 +40,7 @@ begin
   exception when raise_exception then null; end;
   c:=(create_field_candidate('current_income','document_actual','high',a,v)->>'candidate_id')::uuid;
   d:=(create_field_candidate('income_growth','document_actual','low',a,g)->>'candidate_id')::uuid;
+  -- 前提確認5点裁定（bundle6c-codex-questions-adjudication.md）裁定②・③
   -- 6C 契約変更（弱体化ではない）。0008の unconfirmed 生成に代わり、DB状態行を一切作らない。
   assert not exists(select from field_states);
   assert not exists(select from plans);
@@ -51,7 +60,11 @@ begin
   perform decide_field_candidate(d,'accept',null,3,1);
   assert (select current_income_yen=456 from profiles);
   assert (select state='confirmed' and origin='document_actual' and confidence='high' from field_states where field_key='current_income');
-  c:=(create_field_candidate('current_job_title','document_actual',null,a,t)->>'candidate_id')::uuid;
+  -- 第二レビュー裁定（bundle6c-second-review-adjudication.md）第3節 M2。契約是正であり弱体化ではない。
+  -- withholding→職種の旧成功例は拒否し、resumeで承認・復元の成功を別に検証する。
+  begin perform create_field_candidate('current_job_title','document_actual',null,a,t); assert false;
+  exception when raise_exception then assert sqlerrm='書類候補の種類が不正です'; end;
+  c:=(create_field_candidate('current_job_title','document_actual',null,resume_id,t)->>'candidate_id')::uuid;
   perform decide_field_candidate(c,'accept',null,4,1);
   assert (select current_job_title='開発' and version=5 from profiles);
   select id into strict d from field_candidates where field_key='current_job_title' and saved_snapshot;
@@ -117,7 +130,13 @@ declare
     {"year":2022,"gross_yen":222,"source":"ai_withholding","existing_expected":false}]}';
   c uuid;
 begin
-  c:=(create_field_candidate('current_income','document_actual','high',auth.uid(),
+  assert document_prompt_available('gate') and document_prompt_available('invite');
+  -- 第二レビュー裁定（bundle6c-second-review-adjudication.md）第3節 M2。契約是正であり弱体化ではない。
+  -- resume→年収の旧成功例は拒否し、withholdingで複数年の一括承認を別に検証する。
+  begin perform create_field_candidate('current_income','document_actual','high',auth.uid(),
+    '{"state":"confirmed","value":{"yen":222}}'); assert false;
+  exception when raise_exception then assert sqlerrm='書類候補の種類が不正です'; end;
+  c:=(create_field_candidate('current_income','document_actual','high','00000000-0000-0000-0000-000000000024',
     '{"state":"confirmed","value":{"yen":222}}')->>'candidate_id')::uuid;
   p:=jsonb_set(p,'{decisions}',jsonb_build_array(jsonb_build_object('id',c,'decision','accept')));
   begin perform import_ai_draft(auth.uid(),jsonb_set(p,'{salaries,1,gross_yen}','-1')); assert false;
@@ -167,6 +186,11 @@ begin
   assert (select current_income_yen=678 and version=8 from profiles);
   assert (select count(*)=2 from field_candidates where id=any(ids) and status='not_chosen' and expires_at is not null);
   assert (select count(*)=1 from field_states where field_key='current_income' and version=3 and state='confirmed');
+  -- M1 明細取得が失敗しても、コミット済みの編集元と承認された別候補が同時に残る。
+  assert (select count(*)=1 from field_candidates src join field_candidates edited
+    on edited.document_id=src.document_id and edited.field_key=src.field_key and edited.id<>src.id
+    where src.id=ids[1] and src.status='not_chosen' and src.candidate#>>'{value,yen}'='555'
+      and edited.status='accepted' and edited.candidate#>>'{value,yen}'='678' and edited.expires_at is null);
   -- 承認直後の同じ項目を、読み直した版で再編集。
   perform apply_field_change('current_income',3,8,1,'{"state":"confirmed","origin":"direct","value":{"yen":789}}');
   assert (select current_income_yen=789 from profiles);
@@ -193,6 +217,99 @@ begin
   assert (select gross_yen=222 from salary_history where year=2022);
   perform import_ai_draft(auth.uid(),jsonb_set(s,'{salaries,0,overwrite_confirmed}','true'));
   assert (select gross_yen=777 from salary_history where year=2022);
+end $$;
+-- M2 第二レビュー裁定（bundle6c-second-review-adjudication.md）第3節。
+-- 同じ有効な値で種別・項目・出どころだけを変え、本人用・一括の両経路を照合する。
+reset role;
+do $$
+declare
+  u uuid := '00000000-0000-0000-0000-000000000025';
+  kind text;
+  r jsonb;
+begin
+  assert not has_function_privilege('anon','public.document_prompt_available(text)','execute');
+  insert into auth.users values(u);
+  insert into profiles(user_id,current_job_title) values(u,'会社員');
+  foreach kind in array array['resume','withholding','payslip'] loop
+    r:=reserve_ai_usage_v2(u,'extract',gen_random_uuid(),kind);
+    assert finalize_ai_usage((r->>'id')::uuid,'completed');
+  end loop;
+end $$;
+set local request.jwt.claim.sub='00000000-0000-0000-0000-000000000025';
+set local role authenticated;
+do $$
+declare
+  doc record;
+  k text;
+  o text;
+  v jsonb;
+  allowed boolean;
+  batch boolean;
+  n int := 0;
+begin
+  for doc in select d.id,d.kind,u.idempotency_key from documents d join ai_usage u on d.ai_usage_id=u.id loop
+    foreach k in array array['current_income','income_growth','current_job_title'] loop
+      foreach o in array array['document_actual','document_estimate'] loop
+        allowed := case doc.kind
+          when 'resume' then k='current_job_title' and o='document_actual'
+          when 'payslip' then k='current_income' and o='document_estimate'
+          when 'withholding' then k in ('current_income','income_growth') end;
+        v := case k
+          when 'current_income' then '{"yen":456}'::jsonb
+          when 'current_job_title' then '{"title":"開発"}'::jsonb
+          else '{"from_year":2020,"from_yen":101,"to_year":2022,"to_yen":106}'::jsonb end;
+        if k='income_growth' and o='document_estimate' then v:=v||'{"estimated_years":[2020]}'; end if;
+        foreach batch in array array[false,true] loop
+          begin
+            if batch then
+              perform register_document_candidates(doc.idempotency_key,
+                jsonb_build_array(jsonb_build_object('key',k,'origin',o,'value',v)));
+            else
+              perform create_field_candidate(k,o,null,doc.id,jsonb_build_object('state','confirmed','value',v));
+            end if;
+            assert allowed and (select count(*)=1 from field_candidates where document_id=doc.id
+              and field_key=k and origin=o and status='pending');
+            -- 成功分も巻き戻し、次の組合せが「登録済み」で弾かれないようにする。
+            raise sqlstate 'Z0001';
+          exception
+            when sqlstate 'Z0001' then null;
+            when raise_exception then assert not allowed and sqlerrm='書類候補の種類が不正です',sqlerrm;
+          end;
+          n:=n+1;
+        end loop;
+      end loop;
+    end loop;
+  end loop;
+  assert n=36;
+  perform create_field_candidate('housing','draft',null,null,
+    '{"state":"confirmed","choice_codes":["rent"],"value":{"monthly_rent_yen":78}}');
+  perform create_field_candidate('region','chat',null,null,
+    '{"state":"confirmed","choice_codes":["greater_tokyo"]}');
+  assert (select count(*)=2 from field_candidates where document_id is null and expires_at is null);
+end $$;
+
+-- m1 旧働き方だけの状態から職種を確定し、本物の職種を置き換えて復元する。
+do $$
+declare
+  doc uuid := (select id from documents where kind='resume');
+  c uuid;
+begin
+  assert not exists(select from field_states where field_key='current_job_title');
+  c:=(create_field_candidate('current_job_title','document_actual',null,doc,
+    '{"state":"confirmed","value":{"title":"開発"}}')->>'candidate_id')::uuid;
+  perform decide_field_candidate(c,'accept',null,1,null);
+  assert (select current_job_title='開発' and legacy_work_style='会社員' from profiles);
+  assert (select state='confirmed' from field_states where field_key='current_job_title');
+  assert not exists(select from field_candidates where field_key='current_job_title' and saved_snapshot);
+  c:=(create_field_candidate('current_job_title','document_actual',null,doc,
+    '{"state":"confirmed","value":{"title":"営業"}}')->>'candidate_id')::uuid;
+  perform decide_field_candidate(c,'accept',1,2,null);
+  select id into strict c from field_candidates where field_key='current_job_title' and saved_snapshot
+    and candidate#>>'{value,title}'='開発' and expires_at is null;
+  perform decide_field_candidate(c,'accept',2,3,null);
+  assert (select current_job_title='開発' and legacy_work_style='会社員' from profiles);
+  assert (select state='confirmed' and version=3 from field_states where field_key='current_job_title');
+  assert not exists(select from field_candidates where candidate#>>'{value,title}'='会社員');
 end $$;
 rollback;
 \echo 'document confirmation and purge passed'
