@@ -168,7 +168,7 @@ for (const name of ["coach", "extract-document"]) {
         { category_code: "unknown", note: "除外" }, { category_code: "cs", confidence: "low" }],
       unreadable_notes: ["〒000-0000", "社員番号：synthetic-id", "終了月が不明"],
     } });
-    assert.deepEqual(resume.draft, { kind: "resume", current_job_title: "集計",
+    assert.deepEqual(resume.draft, { kind: "resume", current_job_title: "集計", exclusion_reason: "privacy",
       careers: [{ company_name: "合成株式会社", title: "担当", start_ym: "2020-04", end_ym: null,
         summary: "分析 ［連絡先のため削除］", achievements: ["［連絡先のため削除］"], confidence: "low" }],
       skills: [{ category_code: "data", note: "表作成", confidence: "high" },
@@ -199,11 +199,65 @@ for (const name of ["coach", "extract-document"]) {
       const result = await check(200, "completed", { patch: { kind },
         output: { ...facts, unreadable_notes: ["SYN-005", "社員番号はSYN-005", "氏名(カナ):合成氏名"] } });
       assert.deepEqual(result.draft.unreadable_notes, []);
+      assert.equal(result.draft.exclusion_reason, "privacy");
     }
     const job = { company_name: "合成通信株式会社", title: "電話対応担当", summary: "メール配信と月次集計を担当",
       achievements: ["集計の自動化", "製品型番 SAMPLE-002 の導入"], start_ym: null, end_ym: null, confidence: "high" };
     const ordinary = await check(200, "completed", { output: { careers: [job] } });
     assert.deepEqual(ordinary.draft.careers, [job]);
+
+    // 業務説明だけでも有効。ラベル語から後ろの文を別欄の削除根拠にしない。
+    for (const summary of [
+      "顧客の氏名を確認し、配送手配を担当した",
+      "住所変更手続きの案内を担当した",
+      "マイナンバーの届出サポートを担当した",
+      "社員番号の再発行手続きを担当した",
+      "生年月日の入力チェックと修正対応を行った",
+      "顧客情報の確認と配送手配を担当した",
+      "氏名（カナ）を確認", "（社員番号）の管理", "住所変更で市役所への案内を担当",
+      "社員番号", "氏名（カナ）", "社員番号の照合（社員番号）",
+    ]) {
+      const { draft } = await check(200, "completed", { output: { careers: [{ summary }] } });
+      assert.equal(draft.careers[0].summary, summary);
+      assert.ok(!("exclusion_reason" in draft));
+    }
+    const management = await check(200, "completed", { output: {
+      careers: [{ title: "管理担当", summary: "社員番号管理担当" }],
+    } });
+    assert.equal(management.draft.careers[0].title, "管理担当");
+    assert.equal(management.draft.careers[0].summary, "社員番号管理担当");
+    assert.ok(!("exclusion_reason" in management.draft));
+
+    // R-01: 各表記を別リクエストにして、他のラベルからの収集で漏れが隠れないようにする。
+    for (const summary of [
+      "社員番号=TEST-001", "TEST-001（社員番号）", "社員番号：TEST-001。",
+      "社員番号：TEST-001、集計を担当", "社員番号：TEST-001、氏名（カナ）：テストサンプル",
+      "住所変更手続きの案内を担当した。社員番号はTEST-001",
+      "社員番号：TEST-001", "社員番号はTEST-001", "社員番号TEST-001",
+      "社員番号（TEST-001）", "【社員番号】＝ＴＥＳＴ－００１", "（社員番号：TEST-001）",
+      "社員番号:TEST-001 氏名(カナ):テストサンプル",
+      "社員番号（TEST-001）と対応", "社員番号:TEST-001(社内用)",
+      "社員番号：TEST-001　テストサンプル（氏名）",
+    ]) {
+      const names = summary.includes("氏名") ? ["テストサンプル"] : [];
+      const reply = await check(200, "completed", { output: {
+        current_job_title: "TEST-001", unreadable_notes: names,
+        careers: [{ title: "集計を担当", summary, achievements: ["TEST-001", ...names] }],
+      } });
+      assert.deepEqual(reply, { draft: {
+        kind: "resume", current_job_title: null, skills: [], unreadable_notes: [],
+        careers: [{ title: "集計を担当", company_name: null, start_ym: null, end_ym: null,
+          summary: null, achievements: [], confidence: "low" }],
+        exclusion_reason: "privacy",
+      } }, summary);
+    }
+    // 除外の印はサーバー側で決める。未読・部分削除・上流の自己申告だけでは付けない。
+    const unreadable = await check(200, "completed", { output: {
+      current_job_title: "集計", careers: [{ summary: null }],
+      unreadable_notes: ["期間が不明"], exclusion_reason: "privacy",
+    } });
+    assert.ok(!("exclusion_reason" in unreadable.draft));
+    await check(502, "failed", { output: { current_job_title: "TEST-001", unreadable_notes: ["社員番号=TEST-001"] } });
 
     // M-02: 職務の記載が残らなければ、予約後の確定は failed の1回だけ。
     for (const summary of ["fixture@example.invalid", "fixture@example.invalid、000-0000-0000",
@@ -219,6 +273,8 @@ for (const name of ["coach", "extract-document"]) {
       careers: [{ summary: "集計 fixture@example.invalid、000-0000-0000" }],
     } });
     assert.equal(mixed.draft.careers[0].summary, "集計 ［連絡先のため削除］、［連絡先のため削除］");
+    assert.ok(!("exclusion_reason" in mixed.draft));
+    assert.deepEqual(mixed.draft.unreadable_notes, ["メール・電話番号などの連絡先らしき文字列を削除しました。"]);
     assert.doesNotMatch(JSON.stringify(mixed), /fixture@|000-0000/);
 
     await check(400, null, { patch: { consent: false } });

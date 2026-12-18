@@ -105,7 +105,10 @@ interface ExtractAmounts {
   take_home_yen: number | null;
   confidence: Confidence;
 }
-export type ExtractDraft = { unreadable_notes: string[] } & (
+export type ExtractDraft = {
+  unreadable_notes: string[];
+  exclusion_reason?: "privacy";
+} & (
   | {
     kind: "resume";
     careers: (Omit<Career, "id" | "sort_order"> & { confidence: Confidence })[];

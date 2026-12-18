@@ -207,20 +207,77 @@ const validYm = (s: string) => {
   return !!m && validYear(Number(m[1])) && Number(m[2]) >= 1 && Number(m[2]) <= 12;
 };
 
-// 判定用のコピーだけ全半角をそろえる。括弧内の補足、閉じ括弧、「は」、区切りは省略可。
-const PERSONAL_LABEL = /(?:氏名|生年月日|住所|社員番号|従業員番号|社員ID|マイナンバー)(?:\s*\([^()\n]*\))?[)\]】」]*\s*(?:は\s*)?:?\s*/i;
+// 全半角をそろえた判定用の文字列だけに使う。前後の括弧は値との位置関係を示す。
+const PERSONAL_LABEL = /([(\[【「])?(氏名|生年月日|住所|社員番号|従業員番号|社員ID|マイナンバー)([)\]】」])?/gi;
 
-// ラベル付きの欄と、同じ応答内で単独でも出た値を伏せる。型番などを形式だけで消さない。
-function personalFields(raw: Record<string, unknown>): Set<string> {
-  const hidden = new Set<string>();
+// 区切りがないときは、業務名や助詞を値とみなさず、値自体に手がかりを要求する。
+function compactValue(label: string, value: string): boolean {
+  if (label === "氏名") return /^[ァ-ヶー・\s]+$|^\p{Script=Han}+\s+\p{Script=Han}+$/u.test(value);
+  if (label === "住所") return /^[\p{Script=Han}ヶ]+(?:[都道府県市区町村]|丁目|番地|住所$)/u.test(value);
+  if (label === "生年月日") return /^(?:明治|大正|昭和|平成|令和)?\d/.test(value);
+  return /^[a-z0-9_-]*\d/i.test(value);
+}
+
+const BRACKET_VALUE = /^\s*[(\[【「]([^()\[\]【】「」]+)[)\]】」]/;
+const VALUE_SEPARATOR = /^(?:\s*(?:は\s*)?[:=]\s*|\s*は\s*|\s+)/;
+const DESCRIPTION = /^[をのにでとがや]/;
+
+// ラベル（値）とラベル（補足）：値を区別する。括弧や助詞だけでは値の提示としない。
+function followingValue(label: string, tail: string, wrapped: boolean): string | null {
+  const bracket = BRACKET_VALUE.exec(tail);
+  if (bracket) {
+    const inner = bracket[1].trim();
+    tail = tail.slice(bracket[0].length);
+    if (!/^(カナ|かな|フリガナ|ふりがな)$/.test(inner)
+        && (!tail || compactValue(label, inner))) return inner;
+  }
+  const separator = VALUE_SEPARATOR.exec(tail);
+  const rest = tail.slice(separator?.[0].length ?? 0);
+  if (!separator && DESCRIPTION.test(rest)) return null;
+  if (!separator && !wrapped && !bracket && !compactValue(label, rest)) return null;
+  return BRACKET_VALUE.exec(rest)?.[1].trim() ?? rest.replace(/[)\]】」]$/, "").trim();
+}
+
+// 句読点と次のラベルで範囲を区切り、先行する業務説明とは独立に各組を読む。
+function* personalValues(field: string): Generator<string> {
+  for (const part of field.split(/[、。,;\r\n!?]+/)) {
+    const clause = part.trim().replace(/\.$/, "");
+    const labels = [...clause.matchAll(PERSONAL_LABEL)];
+    for (const [i, match] of labels.entries()) {
+      const [token, open, label, close] = match;
+      const start = match.index + token.length;
+      const next = labels[i + 1];
+      // 値自体が「住所」などで終わる場合は、末尾を次のラベルとして切らない。
+      const end = next && next.index + next[0].length < clause.length ? next.index : clause.length;
+      const tail = clause.slice(start, end).trimEnd();
+      const wrapped = !!(open && close);
+      let value: string | null;
+      if (wrapped && !tail) {
+        // 値（ラベル）。先行する別の組を巻き込まない。
+        const previous = labels[i - 1];
+        const before = clause.slice(previous ? previous.index + previous[0].length : 0, match.index).trimEnd();
+        value = previous ? before.match(/\s([^\s:=]+)$/)?.[1] ?? null : before;
+      } else {
+        value = followingValue(label, tail, wrapped);
+      }
+      if (!value || !/[\p{L}\p{N}]/u.test(value)) continue;
+      // 番号の直後の括弧書きや空白以降の後続文を、別欄との照合値に含めない。
+      if (/^(?:社員番号|従業員番号|社員ID)$/i.test(label))
+        value = value.match(/^[a-z0-9_-]+(?=\s|[(\[【「])/i)?.[0] ?? value;
+      yield value;
+    }
+  }
+}
+
+function personalFields(raw: Record<string, unknown>) {
+  const fields = new Set<string>();
+  const values = new Set<string>();
   const inspect = (v: unknown) => {
     if (typeof v !== "string") return;
     const field = v.normalize("NFKC").trim();
-    const label = PERSONAL_LABEL.exec(field);
-    if (!label) return;
-    hidden.add(field);
-    const value = field.slice(label.index + label[0].length).trim();
-    if (value) hidden.add(value);
+    const matches = [...personalValues(field)];
+    if (matches.length) fields.add(field);
+    for (const value of matches) values.add(value);
   };
   if (Array.isArray(raw.unreadable_notes)) raw.unreadable_notes.forEach(inspect);
   inspect(raw.current_job_title);
@@ -229,13 +286,13 @@ function personalFields(raw: Record<string, unknown>): Set<string> {
     if (Array.isArray(row.achievements)) row.achievements.forEach(inspect);
   }
   if (Array.isArray(raw.skills)) for (const row of raw.skills.filter(isObject)) inspect(row.note);
-  return hidden;
+  return { fields, values };
 }
 
 function sanitize(kind: string, raw: Record<string, unknown>) {
   const hidden = personalFields(raw);
   const problems: string[] = [];
-  let redacted = false, truncated = false;
+  let redacted = false, truncated = false, excluded = false;
   const text = (v: unknown, max: number): string | null => {
     if (typeof v !== "string" || v.trim() === "") return null;
     let out = v.trim();
@@ -245,7 +302,12 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
       if (next !== out) redacted = true;
       out = next;
     }
-    if (hidden.has(v.normalize("NFKC").trim())) return null;
+    // ラベル付きの欄か、収集した値が単独で再出現した欄だけを落とす。
+    const field = v.normalize("NFKC").trim();
+    if (hidden.fields.has(field) || hidden.values.has(field)) {
+      excluded = true;
+      return null;
+    }
     if (out.length > max) {
       truncated = true;
       // 置換文字列の途中で切ると、その断片が職務の記載に見えてしまう。
@@ -262,11 +324,14 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
   };
   const aiNotes = (Array.isArray(raw.unreadable_notes) ? raw.unreadable_notes : [])
     .map((n) => text(n, LIMITS.unreadableNote)).filter((n): n is string => n !== null);
-  const notes = () => [
-    ...(redacted ? ["メール・電話番号などの連絡先らしき文字列を削除しました。"] : []),
-    ...(truncated ? ["長すぎる文章を上限までに切りました。確認してください。"] : []),
-    ...problems, ...aiNotes,
-  ].slice(0, LIMITS.unreadableNotes);
+  const notices = () => ({
+    ...(excluded ? { exclusion_reason: "privacy" as const } : {}),
+    unreadable_notes: [
+      ...(redacted ? ["メール・電話番号などの連絡先らしき文字列を削除しました。"] : []),
+      ...(truncated ? ["長すぎる文章を上限までに切りました。確認してください。"] : []),
+      ...problems, ...aiNotes,
+    ].slice(0, LIMITS.unreadableNotes),
+  });
 
   if (kind === "resume") {
     const rawCareers = (Array.isArray(raw.careers) ? raw.careers : []).filter(isObject);
@@ -299,7 +364,7 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
       }));
     return { kind: "resume" as const, careers, skills,
       current_job_title: text(raw.current_job_title, LIMITS.jobTitle),
-      unreadable_notes: notes() };
+      ...notices() };
   }
 
   // 金額はDB制約（0004: 年額100億円まで）に入る整数だけを通す。範囲外は
@@ -325,7 +390,7 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
   if (payslip) {
     const monthly = amounts(raw);
     const period = ym(raw.period_ym, "対象年月");
-    return { kind: "payslip" as const, ...monthly, period_ym: period, unreadable_notes: notes(),
+    return { kind: "payslip" as const, ...monthly, period_ym: period, ...notices(),
       annual_estimate: monthly.gross_yen ? { gross_yen: monthly.gross_yen * 12, is_estimate: true } : null };
   }
   const years = (Array.isArray(raw.years) ? raw.years : []).filter(isObject).map(row => {
@@ -338,7 +403,7 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
   });
   // 年不明は末尾に残す。欠けた年の補完や同年行の合算はしない。
   years.sort((a, b) => (a.year ?? Infinity) - (b.year ?? Infinity));
-  return { kind: "withholding" as const, years, unreadable_notes: notes() };
+  return { kind: "withholding" as const, years, ...notices() };
 }
 
 // 表示用の文は変えず、削除印、記号、空白と連絡先ラベルを除いた実質だけを評価する。
