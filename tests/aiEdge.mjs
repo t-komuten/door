@@ -176,6 +176,51 @@ for (const name of ["coach", "extract-document"]) {
       unreadable_notes: ["メール・電話番号などの連絡先らしき文字列を削除しました。", "［連絡先のため削除］", "終了月が不明"],
     });
     await check(502, "failed", { output: { current_job_title: "fixture@example.invalid" } });
+
+    // M-01: 同じ応答でラベル付きの値が単独でも現れる。出現順や欄に依存しない。
+    const identifiers = await check(200, "completed", { output: {
+      current_job_title: "集計",
+      unreadable_notes: ["社員番号：TEST-001", "TEST-001", "社員番号はTEST-001",
+        "氏名（カナ）：テストサンプル", "電話：000 0000 0000", "期間が不明"],
+    } });
+    assert.doesNotMatch(JSON.stringify(identifiers), /社員番号|TEST-001|氏名|テストサンプル|000 0000 0000/);
+    assert.ok(identifiers.draft.unreadable_notes.includes("期間が不明"));
+
+    const variants = await check(200, "completed", { output: {
+      current_job_title: "SAMPLE-002",
+      careers: [{ company_name: "（氏名）合成氏名", title: "【社員ＩＤ】SAMPLE-002",
+        summary: "担当　０００　００００　００００", achievements: ["住所合成住所", "生年月日は合成日付"] }],
+      skills: [{ category_code: "data", note: "従業員番号(社内): SAMPLE-003" }],
+      unreadable_notes: ["SAMPLE-003", "社員番号 SAMPLE-004", "マイナンバーは合成番号"],
+    } });
+    assert.doesNotMatch(JSON.stringify(variants), /合成氏名|合成住所|合成日付|合成番号|SAMPLE-|０００/);
+    assert.equal(variants.draft.careers[0].summary, "担当　［連絡先のため削除］");
+    for (const [kind, facts] of [["payslip", { tax_yen: 0 }], ["withholding", { years: [{ year: 2025 }] }]]) {
+      const result = await check(200, "completed", { patch: { kind },
+        output: { ...facts, unreadable_notes: ["SYN-005", "社員番号はSYN-005", "氏名(カナ):合成氏名"] } });
+      assert.deepEqual(result.draft.unreadable_notes, []);
+    }
+    const job = { company_name: "合成通信株式会社", title: "電話対応担当", summary: "メール配信と月次集計を担当",
+      achievements: ["集計の自動化", "製品型番 SAMPLE-002 の導入"], start_ym: null, end_ym: null, confidence: "high" };
+    const ordinary = await check(200, "completed", { output: { careers: [job] } });
+    assert.deepEqual(ordinary.draft.careers, [job]);
+
+    // M-02: 職務の記載が残らなければ、予約後の確定は failed の1回だけ。
+    for (const summary of ["fixture@example.invalid", "fixture@example.invalid、000-0000-0000",
+      "メール：fixture@example.invalid", "（電話番号）は 000 0000 0000 ／ メール：fixture@example.invalid",
+      "　、。 ・ / — "]) {
+      await check(502, "failed", { output: { careers: [{ summary }] } });
+    }
+    await check(502, "failed", { output: { current_job_title: "連絡先：000 0000 0000",
+      careers: [{ achievements: ["メールアドレス: fixture@example.invalid"] }] } });
+    // 職種欄の上限で削除印が切れても、断片だけで成功にしない。
+    await check(502, "failed", { output: { current_job_title: "、".repeat(195) + "fixture@example.invalid" } });
+    const mixed = await check(200, "completed", { output: {
+      careers: [{ summary: "集計 fixture@example.invalid、000-0000-0000" }],
+    } });
+    assert.equal(mixed.draft.careers[0].summary, "集計 ［連絡先のため削除］、［連絡先のため削除］");
+    assert.doesNotMatch(JSON.stringify(mixed), /fixture@|000-0000/);
+
     await check(400, null, { patch: { consent: false } });
     const heic = btoa("\x00\x00\x00\x10ftypheic0000");
     for (const patch of [

@@ -187,10 +187,12 @@ const LIMITS = {
   yearMin: 1950, yearMax: 2100, annualYenMax: 10_000_000_000,
 };
 const D = "[0-9０-９]";
+const PHONE_SEPARATOR = "[-－(（)）]|[ \\t　]+";
+const REDACTED = "［連絡先のため削除］";
 const IDENTIFIER_RES = [
   /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
   new RegExp(`〒\\s?${D}{3}[-－]?${D}{4}`, "g"),
-  new RegExp(`(?<![0-9０-９])[0０]${D}{1,4}[-－(（)）]${D}{1,4}[-－(（)）]${D}{3,4}(?![0-9０-９])`, "g"),
+  new RegExp(`(?<![0-9０-９])[0０]${D}{1,4}(?:${PHONE_SEPARATOR})${D}{1,4}(?:${PHONE_SEPARATOR})${D}{3,4}(?![0-9０-９])`, "g"),
   new RegExp(`(?<![0-9０-９])[0０]${D}{9,10}(?![0-9０-９])`, "g"),
   new RegExp(`(?<![0-9０-９])${D}{4}[-－ ]${D}{4}[-－ ]${D}{4}(?![0-9０-９])`, "g"),
   new RegExp(`(?<![0-9０-９])${D}{12}(?![0-9０-９])`, "g"),
@@ -205,7 +207,33 @@ const validYm = (s: string) => {
   return !!m && validYear(Number(m[1])) && Number(m[2]) >= 1 && Number(m[2]) <= 12;
 };
 
+// 判定用のコピーだけ全半角をそろえる。括弧内の補足、閉じ括弧、「は」、区切りは省略可。
+const PERSONAL_LABEL = /(?:氏名|生年月日|住所|社員番号|従業員番号|社員ID|マイナンバー)(?:\s*\([^()\n]*\))?[)\]】」]*\s*(?:は\s*)?:?\s*/i;
+
+// ラベル付きの欄と、同じ応答内で単独でも出た値を伏せる。型番などを形式だけで消さない。
+function personalFields(raw: Record<string, unknown>): Set<string> {
+  const hidden = new Set<string>();
+  const inspect = (v: unknown) => {
+    if (typeof v !== "string") return;
+    const field = v.normalize("NFKC").trim();
+    const label = PERSONAL_LABEL.exec(field);
+    if (!label) return;
+    hidden.add(field);
+    const value = field.slice(label.index + label[0].length).trim();
+    if (value) hidden.add(value);
+  };
+  if (Array.isArray(raw.unreadable_notes)) raw.unreadable_notes.forEach(inspect);
+  inspect(raw.current_job_title);
+  if (Array.isArray(raw.careers)) for (const row of raw.careers.filter(isObject)) {
+    [row.company_name, row.title, row.summary].forEach(inspect);
+    if (Array.isArray(row.achievements)) row.achievements.forEach(inspect);
+  }
+  if (Array.isArray(raw.skills)) for (const row of raw.skills.filter(isObject)) inspect(row.note);
+  return hidden;
+}
+
 function sanitize(kind: string, raw: Record<string, unknown>) {
+  const hidden = personalFields(raw);
   const problems: string[] = [];
   let redacted = false, truncated = false;
   const text = (v: unknown, max: number): string | null => {
@@ -213,13 +241,17 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
     let out = v.trim();
     for (const re of IDENTIFIER_RES) {
       re.lastIndex = 0;
-      const next = out.replace(re, "［連絡先のため削除］");
+      const next = out.replace(re, REDACTED);
       if (next !== out) redacted = true;
       out = next;
     }
-    // ラベル付きの本人情報は値の終端が判別できないため、欄ごと返さない。
-    if (/(?:氏名|生年月日|住所|社員番号|従業員番号|社員ID|マイナンバー)(?:\s*[:：]|\s+\S)/i.test(out)) return null;
-    if (out.length > max) { truncated = true; out = out.slice(0, max); }
+    if (hidden.has(v.normalize("NFKC").trim())) return null;
+    if (out.length > max) {
+      truncated = true;
+      // 置換文字列の途中で切ると、その断片が職務の記載に見えてしまう。
+      const marker = out.lastIndexOf(REDACTED, max);
+      out = out.slice(0, marker >= 0 && marker + REDACTED.length > max ? marker : max);
+    }
     return out === "" ? null : out;
   };
   const ym = (v: unknown, label: string): string | null => {
@@ -309,9 +341,15 @@ function sanitize(kind: string, raw: Record<string, unknown>) {
   return { kind: "withholding" as const, years, unreadable_notes: notes() };
 }
 
+// 表示用の文は変えず、削除印、記号、空白と連絡先ラベルを除いた実質だけを評価する。
+function meaningful(s: string | null): boolean {
+  if (!s) return false;
+  const words = s.replaceAll(REDACTED, "").normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+  return words.replace(/(?:連絡先|電話(?:番号)?|(?:電子)?メール(?:アドレス)?|e?mail|tel)は?/gi, "") !== "";
+}
+
 // 本人の補足が必要でも有効な項目が一つあれば数える。注意書き・信頼度だけでは数えない。
 function usable(draft: ReturnType<typeof sanitize>): boolean {
-  const meaningful = (s: string | null) => !!s?.replaceAll("［連絡先のため削除］", "").trim();
   if (draft.kind === "resume") {
     return meaningful(draft.current_job_title) || draft.skills.length > 0 ||
       draft.careers.some(c => [c.company_name, c.title, c.start_ym, c.end_ym,
