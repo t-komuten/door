@@ -22,10 +22,28 @@ export function documentService(supabase: SupabaseClient, uid: string, current: 
       return current() && !shown.has(prompt) && !error && data === true;
     } catch { return false; }
   }
+  // 表示前のタブだけが購読する。利用者と入口を分け、書類や計画の内容は送らない。
+  function promptChannel(prompt: Prompt) {
+    try { return new BroadcastChannel("door:document:"+uid+":"+prompt); }
+    catch { return null; }
+  }
+  async function availableWithoutLock(prompt: Prompt) {
+    const channel = promptChannel(prompt);
+    if (channel) channel.onmessage = ()=>shown.add(prompt);
+    try {
+      // 照会中に他タブが表示したら、遅れて返る true を available 内で無効にする。
+      // 通知できない場合や通知が遅れる場合にも、表示時点の記録を確認する。
+      if (!await available(prompt)) return false;
+      return await available(prompt);
+    } finally { channel?.close(); }
+  }
   async function markShown(prompt: Prompt) {
     // 応答を待つ間に同じセッションで再入場しても再提示しない。
     if (shown.has(prompt)) return;
     shown.add(prompt);
+    const channel = promptChannel(prompt);
+    channel?.postMessage(true);
+    channel?.close();
     try { await submit(()=>supabase.rpc("claim_document_prompt",{p_prompt:prompt})); }
     catch { /* 通信に失敗しても、このセッションでは表示済み。 */ }
   }
@@ -101,7 +119,7 @@ export function documentService(supabase: SupabaseClient, uid: string, current: 
     return {kind:"success",profileVersion:data.profile_version,planVersion:data.plan_version};
   }
 
-  return {read, available, markShown, remainingReads, loadCandidates, get lists(){return lists;}, get candidates(){return candidates;},
+  return {read, available, availableWithoutLock, markShown, remainingReads, loadCandidates, get lists(){return lists;}, get candidates(){return candidates;},
     save:(snapshot:Snapshot,action:Confirmation|DocumentReload) =>
       client.document(snapshot,typeof action==="string" ? action : ()=>approveDraft(action),refresh) };
 }

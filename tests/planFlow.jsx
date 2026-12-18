@@ -1059,10 +1059,11 @@ async function documentTests(App) {
     }
   }
   // R1 初回の応答は結果不明。確定時点だけを変え、給与だけの送信内容を検証する。
-  for(const timing of ["afterReload","betweenReads"]) {
+  for(const timing of ["afterReload","betweenReads","betweenReadsSameYear"]) {
+    const sameYear=timing==="betweenReadsSameYear";
     await start(App,{age:40},[row("age")]);
     await tab("いまの私"); await click("書類を選ぶ");
-    draft={kind:"withholding",unreadable_notes:[],years:[year]};
+    draft={kind:"withholding",unreadable_notes:[],years:sameYear?[year,amount(2023,5100000)]:[year]};
     await send();
     const id=data.field_candidates[0].id;
     await click("直して使う",field+" button");
@@ -1072,7 +1073,11 @@ async function documentTests(App) {
     await wait(()=>button("最新の内容を読み込む"),"R1 unknown");
     check(saves.at(-1).decisions[0].edit.yen===6780000 && data.field_candidates[0].status==="pending","R1 pending");
     const before=saves.length;
-    if(timing==="betweenReads") {
+    // 再々レビュー minor 2。Xの編集と同年のYの不採用が一括で確定する。
+    const y=sameYear && data.field_candidates[1];
+    if(sameYear) check(y.status==="pending" && saves.at(-1).decisions.some(d=>
+      d.id===y.id && d.decision==="not_chosen"),"Y initially declined");
+    if(timing==="betweenReads" || sameYear) {
       splitRead={};
       splitRead.ready=new Promise(resolve=>{splitRead.release=resolve;});
     }
@@ -1089,6 +1094,8 @@ async function documentTests(App) {
       data.field_candidates.some(c=>c.id===id && c.status==="not_chosen") &&
       data.field_candidates.some(c=>c.id!==id && c.status==="accepted"),"R1 delayed commit");
     check(button("直した内容で保存").disabled && $(field+" button").ariaPressed==="false","R1 requires reselection");
+    if(sameYear) check(y.status==="not_chosen" && document.querySelectorAll(field).length===2 &&
+      data.salary_history.length===0,"Y committed between candidate and snapshot reads");
     await click("使う",'[data-year="2023"] button');
     await click("直した内容で保存");
     if(timing==="afterReload") {
@@ -1104,6 +1111,8 @@ async function documentTests(App) {
     check(later.length===(timing==="afterReload"?2:1) && later.at(-1).profile_version===2 &&
       later.every(p=>p.decisions.length===0 && p.salaries.length===1 && p.salaries[0].year===2023) &&
       data.profiles.version===2,"R1 zero decisions "+timing);
+    if(sameYear) check(data.salary_history.length===1 && data.salary_history[0].gross_yen===year.gross_yen &&
+      data.profiles.current_income_yen===6780000 && y.status==="not_chosen","same-year salary only");
     outcome="";
     delayedSave=undefined;
   }
@@ -1192,19 +1201,22 @@ async function documentTests(App) {
 }
 
 // R2 同一ブラウザの2タブで、合成の表示記録だけをRPCモック間で共有する。
-async function promptTab(App,{prompt,tab}) {
+async function promptTab(App,{prompt,tab,delayRead}) {
+  if(delayRead>=2) check(!navigator.locks,"Web Locks unavailable");
   const gate=prompt==="gate";
   const visible=()=>button(gate?"書類で答える":"今はしない");
   const key="test-prompt-"+prompt;
-  let reads=0,claims=0;
+  let reads=0,claims=0,release;
+  const released=new Promise(resolve=>{release=resolve;});
   window.synthetic.rpc=async(name,args)=>{
     check(args.p_prompt===prompt,"prompt type");
     if(name==="document_prompt_available") {
       const available=!localStorage.getItem(key);
       reads++;
-      if(tab==="B" && reads===1) {
+      if(tab==="B" && reads===delayRead) {
         check(available,"B initially eligible");
-        await new Promise(resolve=>{window.releaseOldResponse=resolve;});
+        window.releaseOldResponse=release;
+        await released;
       }
       return ok(available);
     }
@@ -1225,6 +1237,8 @@ async function promptTab(App,{prompt,tab}) {
     await wait(()=>visible() && localStorage.getItem(key)==="A","A shown "+prompt);
     check(claims===1,"A recorded once");
   } else {
+    // 2回目を保留中のまま、未表示と誤判定しない。
+    await released;
     await wait(()=>reads>=2 || claims>0,"B rechecked "+prompt);
     if(gate) await wait(()=>text().includes("今の働き方は？"),"B skipped gate");
     await tick();

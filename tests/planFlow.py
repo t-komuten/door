@@ -24,29 +24,36 @@ with sync_playwright() as playwright:
         page.close()
         print(f"planFlow browser tests passed at {width}px (documents={documents})")
     # R2 Bの照会結果を保留し、Aが表示・記録した後に古い応答を返す。
-    for prompt in ("gate", "invite"):
-        context = browser.new_context()
-        context.route("**/*", lambda route: route.fulfill(
-            content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
-        errors = []
+    # 再々レビュー minor 1。ロック不可の2タブでは、表示直前の2回目を保留する。
+    # 最終照会自体が遅れる場合と、タブ間通知も使えない場合を個別に検査。
+    for delay_read, notify in ((1, True), (2, True), (3, True), (2, False)):
+        for prompt in ("gate", "invite"):
+            context = browser.new_context()
+            if delay_read >= 2:
+                context.add_init_script("Object.defineProperty(navigator, 'locks', {value: undefined})")
+            if not notify:
+                context.add_init_script("Object.defineProperty(window, 'BroadcastChannel', {value: undefined})")
+            context.route("**/*", lambda route: route.fulfill(
+                content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
+            errors = []
 
-        def open_tab(tab):
-            page = context.new_page()
-            page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto("https://synthetic.invalid/")
-            page.evaluate("test => window.testPrompt = test", {"prompt": prompt, "tab": tab})
-            page.add_script_tag(content=bundle)
-            return page
+            def open_tab(tab):
+                page = context.new_page()
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto("https://synthetic.invalid/")
+                page.evaluate("test => window.testPrompt = test", {"prompt": prompt, "tab": tab, "delayRead": delay_read})
+                page.add_script_tag(content=bundle)
+                return page
 
-        b = open_tab("B")
-        b.wait_for_function("!!window.releaseOldResponse", timeout=10000)
-        a = open_tab("A")
-        a.wait_for_function("!!document.body.dataset.result", timeout=10000)
-        assert a.locator("body").get_attribute("data-result") == "passed", a.locator("body").inner_text()
-        b.evaluate("window.releaseOldResponse()")
-        b.wait_for_function("!!document.body.dataset.result", timeout=10000)
-        assert b.locator("body").get_attribute("data-result") == "passed", b.locator("body").inner_text()
-        assert not errors, errors
-        context.close()
-        print(f"planFlow parallel tabs passed ({prompt})")
+            b = open_tab("B")
+            b.wait_for_function("!!window.releaseOldResponse", timeout=10000)
+            a = open_tab("A")
+            a.wait_for_function("!!document.body.dataset.result", timeout=10000)
+            assert a.locator("body").get_attribute("data-result") == "passed", a.locator("body").inner_text()
+            b.evaluate("window.releaseOldResponse()")
+            b.wait_for_function("!!document.body.dataset.result", timeout=10000)
+            assert b.locator("body").get_attribute("data-result") == "passed", b.locator("body").inner_text()
+            assert not errors, errors
+            context.close()
+            print(f"planFlow parallel tabs passed ({prompt}, delayed read {delay_read}, notify={notify})")
     browser.close()

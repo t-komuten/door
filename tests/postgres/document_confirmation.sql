@@ -167,6 +167,10 @@ declare
   before jsonb;
   p jsonb;
   ids uuid[];
+  edited_id uuid;
+  y_before jsonb;
+  retry jsonb;
+  decision text;
   items jsonb:='[
    {"key":"current_income","value":{"yen":555},"year":2023,"confidence":"high","origin":"document_actual"},
    {"key":"current_income","value":{"yen":555},"year":2023,"confidence":"low","origin":"document_actual"}]';
@@ -193,9 +197,44 @@ begin
     on edited.document_id=src.document_id and edited.field_key=src.field_key and edited.id<>src.id
     where src.id=ids[1] and src.status='not_chosen' and src.candidate#>>'{value,yen}'='555'
       and edited.status='accepted' and edited.candidate#>>'{value,yen}'='678' and edited.expires_at is null);
+  -- 再々レビュー minor 2。ケースBの古い候補一覧から、同年のYの不採用だけが再送される。
+  select to_jsonb(y) into strict y_before from field_candidates y where id=ids[2];
+  select id into strict edited_id from field_candidates
+    where document_id=(select document_id from field_candidates where id=ids[1])
+      and field_key='current_income' and status='accepted' and candidate#>>'{value,yen}'='678';
+  retry:=jsonb_build_object('kind','withholding','profile_version',8,'plan_version',1,
+    'decisions',jsonb_build_array(jsonb_build_object('id',ids[2],'decision','not_chosen','version',3)),
+    'salaries','[{"year":2023,"gross_yen":555,"source":"ai_withholding","existing_expected":false}]'::jsonb);
+  assert not exists(select from salary_history where year=2023);
+  perform import_ai_draft(auth.uid(),retry);
+  assert (select gross_yen=555 and source='ai_withholding' from salary_history where year=2023);
+  assert (select to_jsonb(y)=y_before from field_candidates y where id=ids[2]);
+  assert (select current_income_yen=678 and version=8 from profiles);
+  assert (select status='accepted' and candidate#>>'{value,yen}'='678' from field_candidates where id=edited_id);
+  assert (select version=3 from field_states where field_key='current_income');
+
+  -- 承認済みへの再決定と、古い版での復元は引き続き拒否する。
+  retry:=retry-'salaries';
+  foreach decision in array array['accept','not_chosen'] loop
+    begin
+      perform import_ai_draft(auth.uid(),jsonb_set(jsonb_set(retry,'{decisions,0,id}',to_jsonb(edited_id)),
+        '{decisions,0,decision}',to_jsonb(decision)));
+      assert false;
+    exception when raise_exception then assert sqlerrm='項目の更新が競合しました'; end;
+  end loop;
+  retry:=jsonb_set(retry,'{decisions,0,decision}','"accept"');
+  begin
+    perform import_ai_draft(auth.uid(),jsonb_set(retry,'{decisions,0,version}','2'));
+    assert false;
+  exception when raise_exception then assert sqlerrm='項目の更新が競合しました'; end;
+  assert (select to_jsonb(y)=y_before from field_candidates y where id=ids[2]);
   -- 承認直後の同じ項目を、読み直した版で再編集。
   perform apply_field_change('current_income',3,8,1,'{"state":"confirmed","origin":"direct","value":{"yen":789}}');
   assert (select current_income_yen=789 from profiles);
+  -- 現在の版で明示的に選び直したYは復元できる。
+  perform import_ai_draft(auth.uid(),jsonb_set(jsonb_set(retry,'{profile_version}','9'),'{decisions,0,version}','4'));
+  assert (select current_income_yen=555 and version=10 from profiles);
+  assert (select status='accepted' from field_candidates where id=ids[2]);
 end $$;
 set local request.jwt.claim.sub=:'b';
 do $$

@@ -53,8 +53,8 @@ export function remaining(rows: Candidate[], now = Date.now()) {
       !!c.expires_at && Date.parse(c.expires_at)>now));
 }
 
-// 結果不明の編集は入力だけを残す。再選択まで「使わない」にも決定しない。
-export type Selection = { use: boolean; edit?: Value } | { use: undefined; edit: Value };
+// use が undefined なら結果不明の編集・不採用。再選択までどちらの決定も送らない。
+export type Selection = { use: boolean | undefined; edit?: Value };
 export type SalaryDraft = { use: boolean; row: NonNullable<DraftEdit["salary"]> };
 export function newRows(draft: ExtractDraft | undefined, existing: ExistingData) {
   const resume = draft?.kind === "resume" ? draftToEdit(draft,existing) : undefined;

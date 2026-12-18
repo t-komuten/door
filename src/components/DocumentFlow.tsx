@@ -33,9 +33,9 @@ function usePrompt(documents:Documents, prompt:"gate"|"invite") {
 
       // 最初の照会中に他のタブが表示済みになり得る。表示直前に再照会し、
       // Web Locks 対応環境では、再照会から描画後の記録までをタブ間で直列化する。
-      async function present() {
+      async function present(locked:boolean) {
         if (!active()) return;
-        const available = await documents.available(prompt);
+        const available = locked ? await documents.available(prompt) : await documents.availableWithoutLock(prompt);
         if (!active()) return;
         settled = true;
         if (!available) { setShow(false); return; }
@@ -43,12 +43,12 @@ function usePrompt(documents:Documents, prompt:"gate"|"invite") {
         if (active()) await documents.markShown(prompt);
       }
       try {
-        if (navigator.locks) return await navigator.locks.request("door:document:"+prompt,present);
+        if (navigator.locks) return await navigator.locks.request("door:document:"+prompt,()=>present(true));
       } catch (e) {
         if (!(e instanceof DOMException && e.name==="SecurityError")) throw e;
       }
       // ロックが使えない環境でも古い応答だけで表示しない。
-      await present();
+      await present(false);
     }
     void check();
     document.addEventListener("visibilitychange",check);
@@ -210,11 +210,11 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
       const result = await documents.save(basis,payload ?? reason);
       if (result.kind==="stale") return;
       if (result.kind==="uncertain" && payload) {
-        // 候補と正本の取得順からは保存の成否を判定できない。送信した編集ごとに
-        // 再選択を必要とし、遅延確定や後続の競合をまたいでも自動で再送しない。
+        // 再取得した一覧がまだ pending でも、送信済みの編集・不採用は
+        // 遅延確定や後続の競合をまたいで本人が選び直すまで保留する。
         const next = {...choices};
         for (const d of payload.decisions) {
-          if (d.edit) next[d.id]={use:undefined,edit:d.edit};
+          if (d.edit || d.decision==="not_chosen") next[d.id]={use:undefined,edit:d.edit};
         }
         choose(next);
       }
