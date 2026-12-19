@@ -10,6 +10,48 @@ with sync_playwright() as playwright:
     chromium = playwright.chromium.executable_path
     browser = playwright.chromium.launch(executable_path=chromium)
     print(f"Playwright Chromium {browser.version} ({chromium})")
+    for width in (340, 768):
+        page = browser.new_page(viewport={"width": width, "height": 830})
+        errors, logs, requests = [], [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda message: logs.append(message.text))
+        page.on("request", lambda request: requests.append(request.url))
+        page.route("**/*", lambda route: route.fulfill(
+            content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
+        page.goto("https://synthetic.invalid/")
+        for mode in ("output", "reload"):
+            if mode == "reload":
+                page.reload()
+            page.evaluate("mode => window.testOutput = mode", mode)
+            page.add_script_tag(content=bundle)
+            page.wait_for_function("!!document.body.dataset.result", timeout=20000)
+            assert page.locator("body").get_attribute("data-result") == "passed", page.locator("body").inner_text()
+            if mode == "reload":
+                break
+            for title in ("職務経歴書", "実績の1枚"):
+                if title == "実績の1枚":
+                    page.get_by_role("button", name=title, exact=True).click()
+                preview = page.frame_locator(".output iframe")
+                preview.get_by_role("heading", name=title, exact=True).wait_for()
+                with page.expect_download() as event:
+                    page.get_by_role("button", name="HTMLダウンロード").click()
+                assert event.value.suggested_filename == title + ".html"
+                html = event.value.path().read_text()
+                assert html == page.locator(".output iframe").get_attribute("srcdoc")
+                assert "正本外" not in html and "SYNTHETIC-OUTPUT-NAME" in html
+                assert ("新しい要約" in html) == (title == "職務経歴書")
+                paper = browser.new_page()
+                paper.route("**/*", lambda route: route.abort())
+                paper.set_content(html)
+                paper.emulate_media(media="print")
+                assert paper.locator("h3").count() == 5 and paper.locator("li").count() == 90
+                pdf = paper.pdf(prefer_css_page_size=True)
+                assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") > 1
+                paper.close()
+        assert not errors, errors
+        assert "SYNTHETIC-OUTPUT-NAME" not in str(logs + requests)
+        page.close()
+        print(f"output, download, print and reload passed at {width}px")
     for width, documents in [(340,True),(768,True),(340,False),(380,False),(390,False),(768,False)]:
         page = browser.new_page(viewport={"width": width, "height": 830})
         errors = []

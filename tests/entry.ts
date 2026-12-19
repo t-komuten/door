@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { assetSeries, lifePlan, precisionLevel, projectAssets, requiredTotalMonthlySavingYen } from "../src/lib/calc";
 import { unknownAmounts } from "../src/lib/coachCheck";
-import { buildCareerHtml, buildResumeHtml } from "../src/lib/exportDocs";
+import { buildCareerHtml, buildRecordHtml, exportText, outputFacts } from "../src/lib/exportDocs";
 
 // 資産見込み: 2,000万 + 月20万・年5%・10年 ≈ 6,345万円（表示年利どおり・月末積立。詳細は tests/numbers.ts）
 const input = { currentIncomeYen: 0, currentAssetsYen: 20_000_000, monthlySavingYen: 200_000,
@@ -17,20 +17,50 @@ assert.deepEqual(unknownAmounts("差は3,600万円です", [36_000_000]), []);
 assert.deepEqual(unknownAmounts("月50万円に上げましょう", [200_000]), [500_000]);
 assert.deepEqual(unknownAmounts("金額の話はしません", [200_000]), []);
 
-// 出力: 匿名版で氏名・会社名が伏せられる
-const exp = {
-  name: "山田太郎", anonymous: true, includeIncome: false,
-  careers: [{ company_name: "秘密株式会社", title: "部長", start_ym: "2020-04", end_ym: null,
-    summary: "事業を伸ばした", achievements: ["■実績", "・売上を伸ばした"], sort_order: 0 }],
-  skills: [{ category_code: "management", level: 4, note: "組織づくり", source: "manual" }],
-  salary: [], exportProfile: { education: "○○大学 卒業", selfPr: "粘り強い" },
-  dateLabel: "2026年12月13日",
-};
-const career = buildCareerHtml(exp);
-assert.ok(!career.includes("山田太郎") && !career.includes("秘密株式会社"));
-assert.ok(career.includes("A社") && career.includes("●●●●○") && career.includes("■実績"));
-const resume = buildResumeHtml({ ...exp, anonymous: false });
-assert.ok(resume.includes("山田太郎") && resume.includes("秘密株式会社"));
+// 6D A16・案B。履歴書・匿名版の削除に伴い、現行2出力の正本限定を検査する。
+const forbidden = ["99551122","88774433","77663311","道の合成名","合成の一歩","仮案専用",
+  "会話専用","未承認の会社","不採用の職種","明細の推定","素の識別子","document_actual"];
+const plan = {targetAssetsYen:99551122, requiredIncomeYen:88774433, route:forbidden[3],
+  nextStep:forbidden[4], draft:forbidden[5], chat:forbidden[6], salary:[{gross_yen:77663311}]};
+const pending = {state:"pending",company_name:forbidden[7]};
+const notChosen = {state:"not_chosen",title:forbidden[8]};
+const work = {company_name:"合成会社<&",title:"部長",start_ym:"2020-04",end_ym:"2022-03",
+  summary:"事業を伸ばした",achievements:["■実績","単価を123,456円に改善"], sort_order:0};
+const stored = {summary:"要約<script>",education:"合成校",qualifications:"合成資格",selfPr:"継続\n改善",
+  ...plan,pending,notChosen,name:forbidden[10]};
+const facts = outputFacts([{...work, ...plan}, {...work,company_name:"手入力会社",sort_order:1}],
+  [{category_code:"management",level:4,note:"組織づくり",source:"document_actual"}],
+  "現在の職種",exportText(stored));
+const record = buildRecordHtml(facts.record,"合成氏名");
+const career = buildCareerHtml(facts.career,"合成氏名");
+for (const doc of [record,career]) {
+  for (const token of forbidden) assert.ok(!doc.includes(token),token);
+  for (const token of ["合成氏名","合成会社&lt;&amp;","手入力会社","部長","2020-04 〜 2022-03",
+    "事業を伸ばした","<li>■実績</li>","単価を123,456円に改善","マネジメント","<td>4</td>","組織づくり"])
+    assert.ok(doc.includes(token),token);
+  assert.ok(!/<script|年収|給与|収入の推移/.test(doc));
+}
+assert.ok(record.includes("現在の職種") && !career.includes("現在の職種"));
+for (const token of ["要約&lt;script&gt;","合成校","合成資格","<ol><li>継続</li><li>改善</li></ol>"])
+  assert.ok(career.includes(token) && !record.includes(token));
+assert.deepEqual(exportText({summary:12,education:null}),{summary:"",education:"",qualifications:"",selfPr:""});
+const empty=outputFacts([],[],null,exportText(null));
+assert.ok(buildRecordHtml(empty.record,"").includes("まだありません"));
+assert.ok(buildCareerHtml(empty.career,"").includes("まだありません"));
+
+// コンパイル時の負例。候補・会話・計画をそのまま受け取れるようにすると失敗する。
+function invalidInputs() {
+  // @ts-expect-error 正本の経歴行に未承認候補は渡せない
+  outputFacts([pending],[],null,exportText(null));
+  // @ts-expect-error 不採用の候補は正本の職種ではない
+  outputFacts([],[],notChosen,exportText(null));
+  // @ts-expect-error 計画・会話のスナップショットは生成入力ではない
+  buildCareerHtml(plan,"");
+  // @ts-expect-error 未確定の行を束ねただけでは生成できない
+  buildRecordHtml({careers:[work],skills:[],currentJobTitle:null},"");
+  // @ts-expect-error 収入を渡すオプションはない
+  buildCareerHtml({...facts.career,salary:plan.salary},"");
+}
 
 // 生涯逆算: 生活費月30万×12×50年=1.8億、家4,000万 → 生涯2.2億、必要年収=2.2億÷35÷0.7
 const lp = lifePlan({ age: 35, monthlyLivingYen: 300_000,

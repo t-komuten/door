@@ -569,3 +569,20 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .doc-preview img, .doc-preview iframe { width: 100%; border: 0; }
 .doc-preview iframe { height: 50vh; }
 .doc-flow [role=alert] { color: #a33420; }
+
+/* いまの私 → 今の材料 */
+.output { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); color: #1e2a5a; }
+.output-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.output-head h1 { font-size: 1.35rem; outline: none; }
+.output-head button, .output summary { color: #1e2a5a; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.output summary { padding: 12px 0; border-top: 1px solid #e0e4ee; }
+.output label { display: block; font-size: .9rem; margin: 8px 0; font-weight: 700; }
+.output input, .output textarea { width: 100%; font: inherit; padding: 9px 12px; color: inherit; border: 1px solid #b5bdd4; border-radius: 10px; }
+.output-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.output-pair button, .output button.save-text { padding: 10px 3px; border-radius: 12px; background: white;
+  text-align: center; border: 1px solid #1e2a5a; color: inherit; font-size: clamp(.8rem,3.5vw,.95rem); }
+.output button[aria-pressed=true], .output button.save-text { background: #1e2a5a; color: white; }
+.output button.save-text { width: 100%; margin-top: 6px; }
+.output button:disabled { opacity: .6; cursor: default; }
+.output iframe { width: 100%; height: 78vh; border: 1px solid #dce1ec; background: white; }
+@media print { .output { display: none; } }

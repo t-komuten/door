@@ -1,74 +1,92 @@
+import { useEffect, useRef, useState } from "react";
+import { buildCareerHtml, buildRecordHtml, downloadHtml, textKeys, type OutputFacts } from "../lib/exportDocs";
+import type { ExportAction } from "../lib/exportSave";
+import { controls, type Phase } from "../lib/fieldSave";
 import { exportStatus } from "../lib/submission";
-import { useState } from "react";
-import { buildCareerHtml, buildResumeHtml, downloadHtml, printHtml } from "../lib/exportDocs";
-import type { Assumptions, Career, SalaryYear, UserSkill } from "../lib/types";
 
-// 入れた経歴が、そのまま提出できる書類になる。氏名は出力時だけ入力し、保存しない。
-export default function ExportDocs({ careers, skills, salary, exportProfile, confirmed, saving, onSaveProfile }: {
-  careers: Career[];
-  skills: UserSkill[];
-  salary: SalaryYear[];
-  exportProfile: NonNullable<Assumptions["exportProfile"]>;
-  confirmed: NonNullable<Assumptions["exportProfile"]>;
-  saving: boolean;
-  onSaveProfile: (p: NonNullable<Assumptions["exportProfile"]>) => Promise<void>;
+const titles = { record:"実績の1枚", career:"職務経歴書" };
+const labels = {
+  summary:"職務要約（職務経歴書の冒頭に出ます）", education:"学歴（1行に1つ）",
+  qualifications:"資格・免許（1行に1つ）", selfPr:"自己PR（1行が1項目になります）",
+};
+
+export default function ExportDocs({ facts, close, read, save }: {
+  facts: OutputFacts;
+  close: () => void;
+  read: () => void;
+  save: (action:ExportAction) => Promise<Phase>;
 }) {
+  const [kind, select] = useState<keyof OutputFacts>("record");
   const [name, setName] = useState("");
-  const [includeIncome, setIncludeIncome] = useState(false);
-  const [local, setLocal] = useState(exportProfile);
-  // 文章はボタン確定。印刷・ダウンロードは未保存の文章でもできるので、
-  // 未保存であることをボタンの近くに出す（氏名は常時無保存）。
-  const { dirty, disabled } = exportStatus(local, confirmed, saving);
-  const input = {
-    // 匿名版は招待テストの範囲外（H-11）。氏名・会社名の欄を伏せても、自由文・
-    // 学歴・製品名・収入から特定情報が残り得て、安全に確認できる形がまだない。
-    name, anonymous: false, includeIncome, careers, skills, salary,
-    exportProfile: local,
-    dateLabel: new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric" }),
-  };
-  const field = (key: keyof typeof local, label: string, rows = 3) => (
-    <>
-      <label htmlFor={`exp-${key}`}>{label}</label>
-      <textarea id={`exp-${key}`} rows={rows} value={local[key] ?? ""}
-        onChange={(e) => setLocal({ ...local, [key]: e.target.value })} />
-    </>
-  );
-  return (
-    <section className="card">
-      <p className="lead">入れた経歴から、そのまま出せます。氏名はここで入れるだけで、保存されません。</p>
+  const saved = facts.career.profile;
+  const [local, edit] = useState(saved);
+  const [phase, setPhase] = useState<Phase>({kind:"clean"});
+  const busy = phase.kind==="saving" || phase.kind==="loading";
+  const { dirty, disabled } = exportStatus(local, saved, busy);
+  const reload = phase.kind==="loadFailed" ? phase.reason : phase.kind;
+  const compare = dirty && (phase.kind==="compare" || phase.kind==="success");
+  const status = controls(compare ? {kind:"compare"} : phase.kind==="compare" ? {kind:"same"} : phase, "文章", dirty);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+    window.scrollTo(0,0);
+    const clear = () => setName("");
+    window.addEventListener("pagehide", clear);
+    return () => window.removeEventListener("pagehide", clear);
+  }, []);
+
+  // 下書きは編集・保存にだけ使う。プレビュー、印刷、HTMLは同じ正本を使う。
+  const html = kind==="record" ? buildRecordHtml(facts.record,name) : buildCareerHtml(facts.career,name);
+  async function submit(action:ExportAction) {
+    setPhase(typeof action==="string" ? {kind:"loading",reason:action} : {kind:"saving"});
+    const result = await save(action);
+    setPhase(result);
+  }
+  function leave(next:()=>void) {
+    if (!dirty || window.confirm("保存していない文章を破棄しますか？")) next();
+  }
+  return <section className="output">
+    <div className="output-head">
+      <h1 ref={heading} tabIndex={-1}>今の材料</h1>
+      <button disabled={busy} onClick={() => leave(close)}>いまの私に戻る</button>
+    </div>
+    <div className="output-pair">
+      {(["record","career"] as const).map(key =>
+        <button key={key} aria-pressed={kind===key} onClick={() => select(key)}>{titles[key]}</button>)}
+    </div>
+    <div className="mp-card">
+      {!facts.record.careers.length && <div className="output-head">
+        <p>経歴はまだありません。</p>
+        <button disabled={busy} onClick={() => leave(read)}>書類を選ぶ</button>
+      </div>}
       <label htmlFor="exp-name">氏名（出力用）</label>
-      <input id="exp-name" value={name} onChange={(e) => setName(e.target.value)} />
-      <label className="check">
-        <input type="checkbox" checked={includeIncome} onChange={(e) => setIncludeIncome(e.target.checked)} />
-        収入の推移も入れる
-      </label>
-      {includeIncome && (
-        <p className="note">収入の推移が書類に入ります。渡す相手を確認してください。</p>
-      )}
-      <p className="lead">
-        匿名版は招待テストでは出しません。氏名や会社名の欄を伏せても、自由文や学歴に
-        特定できる情報が残ることがあるためです。
-      </p>
-      {field("summary", "職務要約（職務経歴書の冒頭に出ます）")}
-      {field("education", "学歴（1行に1つ）")}
-      {field("qualifications", "資格・免許（1行に1つ）")}
-      {field("selfPr", "自己PR（1行が1項目になります）", 4)}
-      <p className="save-hint" aria-live="polite">
-        {dirty
-          ? "文章に未保存の変更があります。印刷やダウンロードには未保存の文章が入りますが、再読み込みでは残りません。"
-          : "文章は保存済みです。氏名は保存されません。"}
-      </p>
-      <button className="ghost" disabled={disabled} onClick={() => onSaveProfile(local)}>
-        {dirty ? "この文章を保存する" : "この文章は保存済み"}
-      </button>
-      <div className="btnrow">
-        <button className="primary" onClick={() => printHtml(buildResumeHtml(input))}>履歴書を印刷／PDF</button>
-        <button className="primary" onClick={() => printHtml(buildCareerHtml(input))}>職務経歴書を印刷／PDF</button>
-      </div>
-      <div className="btnrow">
-        <button className="ghost" onClick={() => downloadHtml("履歴書.html", buildResumeHtml(input))}>履歴書をダウンロード</button>
-        <button className="ghost" onClick={() => downloadHtml("職務経歴書.html", buildCareerHtml(input))}>職務経歴書をダウンロード</button>
-      </div>
-    </section>
-  );
+      <input id="exp-name" autoComplete="off" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
+      <p>氏名はここで入れるだけで、保存されません。</p>
+      {kind==="career" && <details>
+        <summary>職務経歴書の文章を編集</summary>
+        {textKeys.map(key => <div key={key}>
+          <label htmlFor={"exp-"+key}>{labels[key]}</label>
+          {compare && saved[key]!==local[key] && <p className="mp-words">保存済み「{saved[key]}」</p>}
+          <textarea id={"exp-"+key} rows={key==="selfPr" ? 4 : 3} value={local[key]} disabled={busy}
+            onChange={e => {
+              edit({...local,[key]:e.target.value});
+              if (phase.kind==="success" && !compare) setPhase({kind:"dirty"});
+            }} />
+        </div>)}
+      </details>}
+      {dirty && !busy && <p role="status">文章に未保存の変更があります。職務経歴書のプレビュー・印刷・ダウンロードに反映するには、文章を保存してください。</p>}
+      {status.message && <p role="status">{status.message}</p>}
+      {compare && <button onClick={() => {edit(saved); setPhase({kind:"clean"});}}>保存済みの文章に戻す</button>}
+      {status.reload && (reload==="conflict" || reload==="uncertain") ?
+        <button onClick={() => submit(reload)}>{status.reload}</button> :
+        kind==="career" && dirty && <button className="save-text" disabled={disabled}
+          onClick={() => submit(local)}>この文章を保存する</button>}
+    </div>
+    <div className="output-pair">
+      <button onClick={() => frame.current?.contentWindow?.print()}>印刷／PDF</button>
+      <button onClick={() => downloadHtml(kind, html)}>HTMLダウンロード</button>
+    </div>
+    <iframe ref={frame} title={titles[kind]+"のプレビュー"} sandbox="allow-same-origin allow-modals" srcDoc={html} />
+  </section>;
 }
