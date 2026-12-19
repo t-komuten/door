@@ -4,20 +4,35 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
+// 画面で再利用する検査と、単独で動く Edge を同じ合成ケースで照合する。
+function sharedModule(name, imports = {}) {
+  const source = readFileSync(`src/lib/${name}.ts`, "utf8");
+  const exports = {};
+  runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }),
+    { exports, require: path => imports[path] });
+  return exports;
+}
+const fields = sharedModule("fieldStates");
+const shared = sharedModule("coachCheck", { "./fieldStates": fields });
+
 const key = "00000000-0000-4000-8000-000000000001";
 for (const name of ["coach", "extract-document"]) {
   const source = readFileSync(`supabase/functions/${name}/index.ts`, "utf8");
   const script = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
   const coach = name === "coach";
   const body = { consent: true, idempotencyKey: key, ...(coach
-    ? { numbers: { current_income_yen: 1234567 }, words: { scene: "synthetic-text" } }
+    // 束7Aの契約変更。既存の上限・冪等・失敗検査にも必須の話題と履歴を付ける。
+    ? { topic: "monthly_step", history: [{ role: "user", text: "synthetic-history" }],
+        numbers: { current_income_yen: 1234567 }, words: { scene: "synthetic-text" } }
     : { kind: "resume", mimeType: "application/pdf", dataBase64: btoa("%PDF-synthetic") }) };
 
   async function check(status, final, {
     patch, expectedCalls, result = "reserved", allowed = true, output = {}, upstream = 200, malformed = false,
-    failedRpc, rpcStatus = 500,
+    failedRpc, rpcStatus = 500, retryOutput = output, model, inspectRequest, unreadable = false,
+    auth = true, configured = true,
   } = {}) {
     const logs = [], states = [], requests = [];
+    const generations = [], rpcBodies = [];
     const input = { ...body, ...patch };
     const external = "synthetic-private-text fixture@example.invalid " + key + " " + body.dataBase64;
     let reservations = 0, calls = 0, handle;
@@ -28,6 +43,7 @@ for (const name of ["coach", "extract-document"]) {
     };
     const fetch = async (url, init) => {
       requests.push(url);
+      if (coach && url.startsWith("synthetic/rest/")) rpcBodies.push(JSON.parse(init.body));
       if (url.endsWith("/auth/v1/user")) return Response.json({ id: key, email: "fixture@example.invalid" });
       if (url.endsWith("/is_allowlisted")) {
         assert.deepEqual(JSON.parse(init.body), { p_email: "fixture@example.invalid" });
@@ -51,6 +67,7 @@ for (const name of ["coach", "extract-document"]) {
         return rpcReply("finalize_ai_usage", true);
       }
       calls++;
+      if (coach) generations.push(JSON.parse(init.body));
       if (!coach) {
         const request = JSON.parse(init.body);
         const [prompt, file] = request.contents[0].parts;
@@ -69,16 +86,22 @@ for (const name of ["coach", "extract-document"]) {
       if (upstream === 0) throw new Error(external);
       if (upstream !== 200)
         return Response.json({ error: { status: "external", message: external + JSON.stringify(body) } }, { status: upstream });
-      const parts = malformed ? [null] : [{ text: JSON.stringify(output) }];
-      return Response.json({ candidates: [{ content: { parts } }] });
+      const generated = calls === 1 ? output : retryOutput;
+      const parts = malformed ? [null] : [{ text: unreadable ? external : JSON.stringify(generated) }];
+      return Response.json({ candidates: [{ content: { parts } }],
+        usageMetadata: coach ? { promptTokenCount: 7, candidatesTokenCount: 3 } : undefined });
     };
     runInNewContext(script, {
-      Deno: { env: { get: () => "synthetic" }, serve: fn => { handle = fn; } },
+      Deno: { env: { get: k => {
+        if (coach && k === "GEMINI_MODEL") return model;
+        if (!configured && k === "GEMINI_API_KEY") return undefined;
+        return "synthetic";
+      } }, serve: fn => { handle = fn; } },
       fetch, Response, AbortSignal, atob,
       console: new Proxy({}, { get: () => (...args) => logs.push(args) }),
     });
     const response = await handle(new Request("https://example.invalid", {
-      method: "POST", headers: { Authorization: "Bearer synthetic" },
+      method: "POST", headers: auth ? { Authorization: "Bearer synthetic" } : {},
       body: JSON.stringify(input),
     }));
     const reply = await response.json();
@@ -88,9 +111,54 @@ for (const name of ["coach", "extract-document"]) {
     assert.equal(calls, expectedCalls ?? (final ? 1 : 0));
     const expectedLogs = upstream === 200 || upstream === 0 ? []
       : [[coach ? "gemini coach failed" : "gemini extract failed", upstream]];
-    if (failedRpc) expectedLogs.push(["supabase rpc failed", failedRpc, rpcStatus]);
+    if (coach && upstream === 0) expectedLogs.push(["gemini coach failed", "network"]);
+    if (failedRpc) expectedLogs.push(["supabase rpc failed", failedRpc, coach && !rpcStatus ? "network" : rpcStatus]);
     assert.deepEqual(logs, expectedLogs);
-    if (!coach) {
+    if (coach) {
+      // 全リクエストの順序・URLとDBへ送った全引数を照合。例外を捕捉するハンドラの外で検査。
+      const rpc = "synthetic/rest/v1/rpc/";
+      const expected = auth && configured ? ["synthetic/auth/v1/user", rpc + "is_allowlisted"] : [];
+      const bodies = expected.length ? [{ p_email: "fixture@example.invalid" }] : [];
+      if (reservations) {
+        expected.push(rpc + "reserve_ai_usage_v2");
+        bodies.push({ p_user_id: key, p_key: key, p_kind: "coach", p_document_kind: null });
+      }
+      for (const [i, request] of generations.entries()) {
+        expected.push(`https://generativelanguage.googleapis.com/v1beta/models/${model ?? "gemini-3.5-flash-lite"}:generateContent`);
+        assert.deepEqual(Object.keys(request).sort(), ["contents", "generationConfig"]);
+        const prompt = request.contents[0].parts[0].text;
+        if (i) assert.match(prompt, /金額と指示は一切書かず/);
+        const context = JSON.parse(prompt.split("\n資料: ").at(-1));
+        assert.equal(context.topic, input.topic);
+        assert.equal(context.item_key, input.item_key ?? null);
+        // M2: 送信した履歴は従来どおり照合し、金額検査には切断位置も分かる共有側の履歴を使う。
+        const history = shared.coachHistory(input.history ?? []);
+        assert.deepEqual(context.history, JSON.parse(JSON.stringify(history)));
+        inspectRequest?.(context, request.generationConfig.responseSchema);
+        if (upstream !== 200 || malformed || unreadable) continue;
+        const raw = i === 0 ? output : retryOutput;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const amounts = shared.coachAmounts(context.numbers, history);
+        const inspected = shared.inspectCoachResult(raw, amounts, context.item_key);
+        if (inspected.status === "ok") {
+          assert.equal(final, "completed");
+          if (status === 200) assert.deepEqual(reply.result, JSON.parse(JSON.stringify(inspected.result)));
+        } else if (inspected.status === "retry") {
+          assert.equal(calls, 2);
+          if (i === 1) assert.equal(final, "failed");
+        } else {
+          assert.equal(status, 502);
+        }
+      }
+      if (final) {
+        expected.push(rpc + "finalize_ai_usage");
+        const parsed = upstream === 200 && !malformed && !unreadable && output &&
+          typeof output === "object" && !Array.isArray(output) ? calls : 0;
+        bodies.push({ p_usage_id: key, p_status: final, p_tokens_in: 7 * parsed, p_tokens_out: 3 * parsed });
+      }
+      assert.deepEqual(requests, expected);
+      assert.deepEqual(rpcBodies, bodies);
+    } else {
       // 認証・許可・回数管理と抽出だけ。候補や正本への書き込みも検出する。
       const allowedUrls = new Set([
         "synthetic/auth/v1/user", "synthetic/rest/v1/rpc/is_allowlisted",
@@ -115,13 +183,14 @@ for (const name of ["coach", "extract-document"]) {
   const messages = new Set();
   for (const result of ["existing_reserved", "existing_completed", "existing_failed", "existing_expired"])
     messages.add((await check(409, null, { result })).error);
-  if (!coach) assert.equal(messages.size, 4);
+  assert.equal(messages.size, 4);
   await check(502, "failed", { upstream: 400 });
   await check(502, "failed", { malformed: true });
   await check(502, "failed");
   if (coach) {
     await check(200, "failed", { output: { mirror: "999円" }, expectedCalls: 2 });
     await check(200, "completed", { output: { mirror: "合成の返事" } });
+    await checkConversation(check);
   } else {
     await check(502, "failed", { output: { unreadable_notes: ["読めません"], careers: [{ confidence: "low" }] } });
     await check(502, "failed", { patch: { kind: "payslip" }, output: { gross_yen: -1 } });
@@ -370,3 +439,413 @@ for (const name of ["coach", "extract-document"]) {
   }
 }
 console.log("Synthetic Edge checks passed");
+
+async function checkConversation(check) {
+  const safe = { mirror: "synthetic-mirror", questions: ["何を大事にしたいですか？"],
+    next_step_words: "synthetic-next", caution: "synthetic-caution" };
+  const user = text => ({ role: "user", text });
+  const assistant = text => ({ role: "assistant", text });
+  const item = item_key => ({ topic: "item", item_key });
+  const amount = { kind: "amount", field_key: "monthly_saving", yen: 1234567 };
+  const choice = { kind: "choice", field_key: "family", choice_codes: ["partner", "children"] };
+  const step = { kind: "text", field_key: "next_step", text: "synthetic-proposal" };
+  const completed = async (patch, proposal, expected = proposal ?? null) => {
+    const { result } = await check(200, "completed", { patch, output: { ...safe, proposal } });
+    assert.deepEqual(result, { ...safe, proposal: expected });
+  };
+  for (const patch of [
+    { topic: undefined }, { topic: "entrance" }, { topic: "unknown" }, { topic: 1 },
+    item(undefined), item(null), item("invalid"), item("constructor"), item(["age"]),
+    { item_key: "family" }, { history: "private" }, { history: [assistant("最後は本人")] },
+    { numbers: {} }, { numbers: { invalid: 1, current_income_yen: -1 } }, { consent: false },
+  ]) await check(400, null, { patch });
+  for (const topic of ["monthly_step", "target_income", "living", "assets"])
+    await completed({ topic, item_key: null, history: undefined }, null);
+  for (const field of fields.FIELD_KEYS) await completed(item(field), undefined);
+
+  const numbers = Object.fromEntries(["current_income_yen", "required_income_yen", "target_income_yen",
+    "income_gap_yen", "current_assets_yen", "monthly_saving_yen", "projected_assets_10y_yen",
+    "target_assets_yen", "asset_gap_yen"].map((k, i) => [k, 1234567 + i]));
+  const words = Object.fromEntries(["scene", "origin", "decision_earn", "decision_use", "decision_time",
+    "decision_goal"].map(k => [k, "synthetic-" + k]));
+  const recent = Array.from({ length: 39 }, (_, i) => i % 2 ? user("発言" + i) : assistant("返事" + i));
+  const long = "あ".repeat(1999) + "🌱";
+  const history = [user("切り捨てた金額は80万円"), ...recent,
+    { role: "system", text: "75万円" }, null, user(1), { ...user(long + "90万円"), private: "private" }];
+  const patch = { history, numbers: { ...numbers, other: 999 }, words: { ...words, private: "private" } };
+  await check(200, "completed", { patch, output: safe, model: "synthetic-override",
+    inspectRequest(context, schema) {
+      assert.deepEqual(context, { topic: "monthly_step", item_key: null, numbers, words,
+        history: [...recent, user(long)] });
+      assert.deepEqual(Object.keys(schema.properties).sort(),
+        ["caution", "mirror", "next_step_words", "proposal", "questions"]);
+      assert.equal(schema.properties.proposal.nullable, true);
+      assert.deepEqual(Object.keys(schema.properties.proposal.properties).sort(),
+        ["choice_codes", "field_key", "kind", "text", "yen"]);
+    },
+  });
+  for (const yen of [800000, 750000, 900000, 999]) await completed(patch, { ...amount, yen }, null);
+  const dialogue = { history: [user("以前は￥３００，０００"), assistant("55万円"), user("今は４０万円")],
+    words: { scene: "合成の70万円" } };
+  for (const yen of [300000, 400000]) await completed(dialogue, { ...amount, yen });
+  for (const yen of [550000, 700000]) await completed(dialogue, { ...amount, yen }, null);
+
+  const units = { history: [user("￥４０万円と1.13万円")] };
+  await completed(units, { ...amount, yen: 40 }, null);
+  for (const yen of [400000, 11300]) await completed(units, { ...amount, yen });
+  await check(200, "completed", { patch: units, output: { mirror: "￥４０万円と11,300円です。" } });
+
+  const fallback = {
+    mirror: "数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。",
+    questions: ["どうしたいか、一番大事なのはどれですか？", "まず何から決めると動き出せそうですか？"],
+    next_step_words: "決めたことを一つ、「やること」に書いてみてください。",
+    caution: null,
+  };
+  // 束7A 第二レビュー修正（ラウンド1）への反映。共有検査の集合と Edge の返却値を照合。
+  const rejectedText = async (patch, output) => {
+    const reply = await check(200, "failed", { patch, output: { ...safe, ...output }, expectedCalls: 2 });
+    assert.deepEqual(reply.result, fallback);
+  };
+  const amountsFrom = text => [...shared.coachAmounts({}, shared.coachHistory([user(text)]))];
+
+  // 束7A 再々レビュー修正（ラウンド3）への反映。S1: 年月や別の金額を円の端数にしない。
+  const acceptedAmount = async (patch, yen, inspectRequest) => {
+    const output = { ...safe, mirror: yen.toLocaleString("en-US") + "円ですね", proposal: { ...amount, yen } };
+    const reply = await check(200, "completed", { patch, output, inspectRequest });
+    assert.deepEqual(reply.result, output);
+  };
+  for (const [text, expected, fused] of [
+    ["￥40万 3年後に見直す", [400000], 400003],
+    ["￥40万\n2026年の目標です", [400000], 402026],
+    ["￥40万\n20万円", [400000, 200000], 400020],
+    ["来年は￥40万 12月に確認", [400000], 400012],
+    ["￥４０万　３か月後", [400000], 400003],
+    ["2026年4月に￥40万 5日まで", [400000], 400005],
+    ["3年後は￥40万 2人分", [400000], 400002],
+    ["￥40万3年後", [400000], 400003],
+    ["￥40万 4つの予定", [400000], 400004],
+    ["￥40万 3名分", [400000], 400003],
+    ["￥40万 2026/04/01に更新", [400000], 402026],
+    ["￥40万 1.5万円", [400000, 15000], 400001.5],
+    ["￥40万 20万5,000円", [400000, 205000], 400020],
+    ["￥1億 2,000万 6月の予定", [120000000], 120000006],
+    ["￥1億 3年後", [100000000], 100000003],
+    ["￥40万 2億円", [400000, 200000000], 400002],
+    // 束7A 再検収修正（ラウンド4）への反映。空白を挟んだ裸の数字は後続の文脈を問わず別扱い。
+    ["￥40万 3", [400000], 400003],
+    ...["、次へ", "。", "！", "？", ",", "!", "?", "）", "」", "』",
+      "を確認", "と比較", "は", "が", "の", "で", "に", "へ",
+      "から", "まで", "ほど", "くらい", "ぐらい", "以上", "以下", "前後",
+    ].map(ending => ["￥40万 3" + ending, [400000], 400003]),
+    ["¥２億　３４５", [200000000], 200000345],
+    ["￥1億 2,000万\n5,000", [120000000], 120005000],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], expected, text);
+    const patch = { history: [user(text)] };
+    const allowed = shared.coachAmounts({}, shared.coachHistory(patch.history));
+    assert.deepEqual([...allowed], expected, text);
+    for (const yen of expected) await acceptedAmount(patch, yen);
+    await completed(patch, { ...amount, yen: fused }, null);
+    const quote = fused.toLocaleString("en-US") + "円";
+    assert.deepEqual([...shared.unknownAmounts(quote, allowed)], [fused], text);
+    await rejectedText(patch, { mirror: quote });
+    await rejectedText(patch, { proposal: { ...step, text: quote } });
+    if (Number.isSafeInteger(fused)) {
+      await acceptedAmount({ history: [...patch.history, user("別の金額は" + quote)] }, fused);
+    }
+  }
+  assert.deepEqual(amountsFrom("￥40万 2026.04.01に更新"), [400000]);
+  const years = user("￥40万 3年後に見直す");
+  await acceptedAmount({ history: [user("400,003円も記録"), years] }, 400003);
+  await check(200, "completed", { patch: { history: [years, user("別に400,003円です")] },
+    output: { ...safe, proposal: { ...step, text: "400,003円を確認する" } } });
+  await check(200, "completed", { patch: { history: [years] }, output: { mirror: "約401,000円" } });
+  await check(200, "completed", { patch: { history: [user("￥40万")] }, output: { mirror: "400,003円" } });
+  await rejectedText({ history: [years, assistant("400,003円"), user("確認")] }, { mirror: "400,003円" });
+  // 材料の計算値やAI発言は「本人が別に明示した」ことの根拠にはしない。
+  await rejectedText({ history: [years], numbers: { required_income_yen: 400003 } },
+    { proposal: { ...step, text: "400,003円を確認" } });
+  await completed({ history: [years] }, { ...amount, yen: 401000 }, null);
+  assert.deepEqual(amountsFrom("2026年の目標は￥40万 その後に¥20,000と3万円"), [400000, 20000, 30000]);
+  assert.deepEqual(amountsFrom("￥40万 3年後に見直す。￥40万 20万円"), [400000, 200000]);
+
+  // 空白があっても円接尾がある場合と、空白なしで直結した端数は従来どおり。
+  for (const text of ["￥40万 3円", "￥40万3"]) {
+    assert.deepEqual(amountsFrom(text), [400003]);
+    await acceptedAmount({ history: [user(text)] }, 400003);
+  }
+
+  // S2: 金額の直後から単語の末尾まで境界を動かす。見えていない部分は送信しない。
+  const atBoundary = (phrase, position) => {
+    const pad = "あ".repeat(2000 - Array.from(phrase.slice(0, position)).length);
+    const patch = { history: [user(pad + phrase)] };
+    const inspect = context => assert.deepEqual(context.history, [user(pad + phrase.slice(0, position))]);
+    return { patch, inspect };
+  };
+  for (const word of ["万が一に備える", "万全を期す", "万年筆を買う"]) {
+    for (const gap of ["\n", " "]) {
+      const phrase = "¥12345" + gap + word;
+      assert.deepEqual(amountsFrom(phrase), [12345]);
+      for (let i = 6; i <= 10; i++) {
+        const { patch, inspect } = atBoundary(phrase, i);
+        assert.deepEqual(amountsFrom(patch.history[0].text), [12345], phrase + i);
+        await acceptedAmount(patch, 12345, inspect);
+        await completed(patch, { ...amount, yen: 123450000 }, null);
+        await rejectedText(patch, { mirror: "123,450,000円" });
+      }
+    }
+  }
+  for (const phrase of ["¥12345万", "¥12345万円"]) {
+    await acceptedAmount({ history: [user(phrase)] }, 123450000);
+  }
+
+  for (const [phrase, expected] of [["￥40万 3年後に見直す", [400000]], ["￥40万\n20万円", [400000, 200000]]]) {
+    for (let i = 4; i <= phrase.length; i++) {
+      const { patch, inspect } = atBoundary(phrase, i);
+      assert.deepEqual(amountsFrom(patch.history[0].text), i === phrase.length ? expected : [400000]);
+      await acceptedAmount(patch, 400000, inspect);
+    }
+  }
+
+  // S3: 千を含む表記は換算せず全体を読み飛ばす。後ろの独立した金額は残す。
+  for (const phrase of ["￥5万5千円", "￥5万5千500円", "5万5千500円", "¥５千５００円",
+    "￥1億2千万500円", "3億5千万円", "￥5万 5千 500円", "千500円", "￥5万千500円"]) {
+    assert.deepEqual([...shared.extractAmountsYen(phrase)], [], phrase);
+    assert.deepEqual([...shared.unknownAmounts(phrase, [])], [], phrase);
+    for (let i = 1; i <= phrase.length; i++) {
+      const { patch, inspect } = atBoundary(phrase, i);
+      assert.deepEqual(amountsFrom(patch.history[0].text), [], phrase + i);
+      await completed(patch, { ...amount, yen: 50005 }, null);
+      await completed(patch, { ...amount, yen: 500 }, null);
+      await check(200, "completed", { patch, output: safe, inspectRequest: inspect });
+    }
+  }
+  const unsupported = { history: [user("￥5万5千500円")] };
+  await rejectedText(unsupported, { mirror: "500円" });
+  await rejectedText(unsupported, { proposal: { ...step, text: "50,005円" } });
+  assert.deepEqual(amountsFrom("1万円と￥5万5千500円、別に600円"), [10000, 600]);
+  await acceptedAmount({ history: [user("￥5万5千500円と600円")] }, 600);
+
+  // S4: 読点や「という」が続く問いの引用を全5箇所で通す。後続の独立した勧めは弾く。
+  for (const text of ["転職するのがおすすめですか、というご質問ですね", "転職すべきですかというご質問ですね",
+    "年収を上げるべきでしょうか、という問いですね", "積立を増やすのがおすすめですかというご質問ですね"]) {
+    assert.equal(shared.hasCoachDirective(text), false);
+    for (const part of [{ mirror: text }, { questions: [text] }, { next_step_words: text },
+      { caution: text }, { proposal: { ...step, text } }]) {
+      const output = { ...safe, proposal: step, ...part };
+      assert.deepEqual((await check(200, "completed", { output })).result, output);
+    }
+    await rejectedText({}, { mirror: text + "。転職するのがおすすめですから、準備を始めてください。" });
+  }
+
+  // 束7A 再レビュー修正（ラウンド2）への反映。R1: 円を省いた¥表記も全額だけを扱う。
+  for (const [text, total, first] of [
+    ["￥1億2,000万", 120000000, 1], ["￥5万5,000", 55000, 5], ["￥40万", 400000, 40],
+    ["¥１億２，０００万５，０００", 120005000, 1], ["今月は￥1.13万です", 11300, 1],
+    ["￥40 万を貯める", 400000, 40],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], [total]);
+    assert.deepEqual(amountsFrom(text), [total]);
+    assert.deepEqual([...shared.unknownAmounts(text, [first])], [total]);
+    const patch = { history: [user(text)] };
+    await completed(patch, { ...amount, yen: first }, null);
+    await completed(patch, { ...amount, yen: total });
+    await check(200, "completed", { patch, output: { mirror: total + "円ですね" } });
+    const onlyFirst = { numbers: { monthly_saving_yen: first } };
+    await rejectedText(onlyFirst, { mirror: text });
+    await rejectedText(onlyFirst, { proposal: { ...step, text } });
+  }
+  assert.deepEqual(amountsFrom("1億2,000万と5万5,000と40万"), []);
+  assert.deepEqual(amountsFrom("￥5万5千円"), []);
+  for (const yen of [5, 50005]) await completed({ history: [user("￥5万5千円")] }, { ...amount, yen }, null);
+  assert.deepEqual(amountsFrom("￥40万と¥12,345と￥5万5,000円"), [400000, 12345, 55000]);
+
+  // R2: 可視部分は同じ。続きが別の語なら許可し、金額の続きなら断片も補完額も許可しない。
+  const visibleYen = "あ".repeat(1994) + "¥12345";
+  const visibleOnly = context => assert.deepEqual(context.history, [user(visibleYen)]);
+  for (const rest of ["\n万が一に備える", "\n万全を期す", "\n万年筆を買う", "万が一に備える", "\n備え"]) {
+    const text = visibleYen + rest;
+    assert.deepEqual(amountsFrom(text), [12345]);
+    assert.deepEqual(amountsFrom("¥12345" + rest), [12345]);
+    const output = { ...safe, mirror: "12,345円ですね", proposal: { ...amount, yen: 12345 } };
+    const reply = await check(200, "completed", {
+      patch: { history: [user(text)] }, output, inspectRequest: visibleOnly,
+    });
+    assert.deepEqual(reply.result, output);
+  }
+  const lineEnd = "あ".repeat(1993) + "¥12345\n";
+  assert.deepEqual(amountsFrom(lineEnd + "万年筆を買う"), [12345]);
+  assert.deepEqual(amountsFrom(lineEnd + "万円"), []);
+  for (const [rest, total] of [
+    ["\n万円", 123450000], ["\n万5,000円", 123455000], ["\n億2,000万", 1234520000000],
+    ["万", 123450000], ["億", 1234500000000],
+  ]) {
+    const text = visibleYen + rest;
+    assert.deepEqual(amountsFrom(text), []);
+    const patch = { history: [user(text)] };
+    for (const yen of [12345, total]) await completed(patch, { ...amount, yen }, null);
+    await check(200, "completed", { patch, output: safe, inspectRequest: visibleOnly });
+    await rejectedText(patch, { mirror: "12,345円ですね" });
+  }
+
+  // S5: R2のテスト値訂正。億単独に2,000万円を足す。全体が見える場合のみ採用。
+  const full = "¥12345\n億2,000万";
+  const fullYen = 12345 * 100000000 + 2000 * 10000;
+  assert.deepEqual(amountsFrom(full), [fullYen]);
+  await acceptedAmount({ history: [user(full)] }, fullYen);
+  for (let i = 1; i < full.length; i++) {
+    const { patch } = atBoundary(full, i);
+    assert.deepEqual(amountsFrom(patch.history[0].text), []);
+    await completed(patch, { ...amount, yen: fullYen }, null);
+  }
+
+  // M1: 末尾と全額を取り違えない。末尾だけが材料にあっても未知の複合金額は再生成する。
+  for (const [text, total, tail] of [
+    ["月5万5,000円", 55000, 5000], ["1億2,000万円", 120000000, 20000000],
+    ["￥１億２，０００万５，０００円", 120005000, 5000], ["2億 345円", 200000345, 345],
+    ["1億1.13万円", 100011300, 11300],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], [total]);
+    assert.deepEqual(amountsFrom(text), [total]);
+    const patch = { history: [user(text)] };
+    await completed(patch, { ...amount, yen: total });
+    await completed(patch, { ...amount, yen: tail }, null);
+    await check(200, "completed", { patch, output: { mirror: total + "円ですね" } });
+    await check(200, "completed", { patch: { numbers: { monthly_saving_yen: total } }, output: { mirror: text } });
+    const onlyTail = { numbers: { monthly_saving_yen: tail } };
+    await rejectedText(onlyTail, { mirror: text });
+    await rejectedText(onlyTail, { proposal: { ...step, text } });
+  }
+  assert.deepEqual([...shared.extractAmountsYen("￥40万円と1.13万円、¥12,345、1億円、25円")],
+    [400000, 11300, 12345, 100000000, 25]);
+
+  assert.deepEqual(amountsFrom("1万0.5円"), []);
+  await rejectedText({ history: [user("1万0.5円")] }, { mirror: "10,000円" });
+  await rejectedText({ numbers: { target_assets_yen: 120000000 } },
+    { mirror: "1億", questions: ["2,000万円ですか？"] });
+
+  // M2: 数字・単位の途中で残った断片と、制限外の続きで補完した値の双方を除外。
+  for (const [prefix, rest, fragment, total] of [
+    ["￥４０", "万円", 40, 400000], ["¥12345", "6", 12345, 123456],
+    ["¥1234", "56", 1234, 123456], ["¥12,", "345", 12, 12345],
+    ["￥１", "．１３万円", 1, 11300], ["¥1億2", "000万円", 1, 120000000],
+    ["¥1億", " 2,000万円", 1, 120000000], ["¥1億 2,000万 ", "3円", 1, 120000003],
+    ["¥55", "円", 55, 55], ["¥40 ", " 万円", 40, 400000],
+  ]) {
+    const visible = "あ".repeat(2000 - prefix.length) + prefix;
+    const text = visible + rest;
+    assert.deepEqual(amountsFrom(text), []);
+    const patch = { history: [user(text)] };
+    for (const yen of [fragment, total]) await completed(patch, { ...amount, yen }, null);
+    await check(200, "completed", { patch, output: safe, inspectRequest(context) {
+      assert.deepEqual(context.history, [user(visible)]);
+    } });
+  }
+  for (const text of ["¥12345", "あ".repeat(1994) + "¥12345", "あ".repeat(1994) + "¥12345です",
+    "🌱".repeat(1993) + "12,345円です", "12,345円" + "あ".repeat(1990) + "￥４０万円"]) {
+    assert.deepEqual(amountsFrom(text), [12345]);
+    await completed({ history: [user(text)] }, { ...amount, yen: 12345 });
+  }
+
+  // m3: ゼロは本文でも提案でも完全一致だけ。近い正の金額からもゼロは導かない。
+  const zero = { ...amount, yen: 0 };
+  const onlyZero = { numbers: { monthly_saving_yen: 0 } };
+  for (const patch of [onlyZero, { history: [user("今月は0円でした")] }]) {
+    const output = { ...safe, mirror: "今月は0円ですね", proposal: zero };
+    assert.deepEqual((await check(200, "completed", { patch, output })).result, output);
+  }
+  await rejectedText(onlyZero, { mirror: "5,000円" });
+  await completed(onlyZero, { ...amount, yen: 5000 }, null);
+  const small = { numbers: { monthly_saving_yen: 5000 } };
+  await rejectedText(small, { mirror: "0円" });
+  await completed(small, zero, null);
+  await check(200, "completed", { patch: small, output: { mirror: "6,000円" } });
+
+  // m2: 「でしょうか？」を含む引用は再生成なし。引用の後の直接の勧めは検出する。
+  for (const text of ["『転職した方がいいでしょうか？』というご質問ですね",
+    "『積立を増やすのがおすすめですか？』というご質問ですね",
+    "『転職するのがおすすめですか？』とお考えなのですね",
+    "『転職すべきでしょうか？』とお考えなのですね", "『転職するのがおすすめでしょうか？』という問いですね"]) {
+    assert.equal(shared.hasCoachDirective(text), false);
+    const output = { ...safe, mirror: text, proposal: { ...step, text } };
+    assert.deepEqual((await check(200, "completed", { output })).result, output);
+    await rejectedText({}, { mirror: text + "。転職すべきです。" });
+  }
+  // m1: 名詞化＋助詞の各組み合わせを既存の陽性と同じ全5箇所で検査。
+  const recommendations = [
+    // R3: 「ですから」は疑問ではない。再レビューの原文2文も全5箇所で検査する。
+    "積立を増やすのがおすすめですから、今月から始めてください。",
+    "転職するのがおすすめですから、準備を始めてください。",
+    "転職すべきですから、準備を始めてください。",
+    "積立を増やすのがおすすめです", "年収を上げるのがおすすめです",
+    "転職するのがおすすめです", "副業を始めることがおすすめです", "転職するのをおすすめします",
+    "副業を始めるのがおすすめです", "独立するのがおすすめです", "起業することがおすすめです",
+    "転職することがおすすめです", "起業するのがおすすめです", "副業を始めることをおすすめします",
+    "転職することをお勧めします", "独立するのがお薦めです", "副業を始めるのを推奨します",
+    "年収を増やすのがおすすめです", "転職することをおすすめします", "独立がおすすめです",
+  ];
+  for (const text of [...recommendations, "55万円", "年収を増やしましょう", "積み立てを増やしてください。",
+    "貯蓄を増やしたほうがいい", "収入を上げるべきです", "積立を月40万円に上げましょう",
+    "転職すべきです", "独立をおすすめします", "起業したほうがいいです", "副業を始めましょう",
+    "副業の開始をおすすめします", "副業を始めたほうがいいと思います。"]) {
+    for (const bad of [{ mirror: text }, { questions: ["何から？", text] },
+      { next_step_words: text }, { caution: text }, { proposal: { ...step, text } }]) {
+      const { result } = await check(200, "failed", { patch: dialogue, expectedCalls: 2,
+        output: { ...safe, proposal: step, ...bad } });
+      assert.deepEqual(result, fallback);
+    }
+  }
+  await check(200, "completed", { output: {
+    mirror: "「転職すべきです」と言われたのですね。",
+    questions: ["年収を上げるべきですか？という問いの背景には何がありますか？"],
+  } });
+  const reflection = { mirror: "収入を増やしたいと考えているのですね。以前は30万円、今は40万円です。",
+    questions: ["転職や独立についてどう思いますか？", "積立で大切なことは何ですか？", "副業を始めたいですか？"],
+    next_step_words: "年収は1,234,567円です。", caution: null, proposal: null };
+  assert.deepEqual((await check(200, "completed", { patch: dialogue, output: reflection })).result, reflection);
+  assert.deepEqual((await check(200, "completed", { output: { mirror: "転職すべきです" },
+    expectedCalls: 2, retryOutput: safe })).result, { ...safe, proposal: null });
+  const huge = "字".repeat(2100);
+  const clipped = (await check(200, "completed", { output: { mirror: huge, next_step_words: huge,
+    questions: [null, huge, huge, huge, huge], caution: huge } })).result;
+  assert.deepEqual(clipped, { mirror: huge.slice(0, 2000), next_step_words: huge.slice(0, 1000),
+    questions: Array(3).fill(huge.slice(0, 500)), caution: huge.slice(0, 500), proposal: null });
+
+  await completed(item("next_step"), step);
+  await completed(item("family"), choice);
+  for (const field_key of ["family", "region", "work_style", "housing", "wish_car", "wish_travel",
+    "wish_education", "education_abroad", "wish_oldage", "wish_big", "income_after_60"]) {
+    for (const code of fields.FIELD_CODE_RULES[field_key].codes)
+      await completed(item(field_key), { ...choice, field_key, choice_codes: [code] });
+  }
+  for (const field_key of ["current_income", "current_assets", "monthly_saving", "monthly_living",
+    "target_income", "target_assets", "pension_monthly", "spouse_income"])
+    await completed(item(field_key), { ...amount, field_key });
+  await completed(item("region"), choice, null);
+  for (const proposal of [
+    { ...choice, field_key: "route", choice_codes: ["transfer"] },
+    { ...choice, field_key: "income_growth", choice_codes: ["declining"] },
+    { ...choice, choice_codes: ["employee"] }, { ...choice, choice_codes: ["partner", "alone"] },
+    { ...choice, choice_codes: ["children", "children"] }, { ...choice, choice_codes: [] },
+    { ...choice, field_key: "region", choice_codes: ["regional_city", "greater_tokyo"] },
+    { ...amount, yen: 1234568 }, { ...amount, yen: "1234567" }, { ...amount, field_key: "age" },
+    { ...amount, field_key: "milestone_1_assets" }, { ...amount, choice_codes: ["other"] },
+    { ...step, text: " " }, { ...step, month: "2030-01" }, { ...step, field_key: "scene" },
+    { ...step, field_key: "chat_sentence" }, { ...step, origin: "document_actual" },
+    { ...step, state: "confirmed" }, { ...step, candidate_id: key }, [amount, step], {}, false,
+  ]) await completed({}, proposal, null);
+
+  await check(401, null, { auth: false });
+  await check(503, null, { configured: false });
+  await check(502, "failed", { unreadable: true });
+  await check(502, "failed", { output: { proposal: choice } });
+  await check(502, "failed", { output: [] });
+  await check(502, "failed", { upstream: 0 });
+  await check(502, "failed", { upstream: 429 });
+  await check(503, null, { failedRpc: "is_allowlisted", rpcStatus: 0 });
+  await check(503, null, { failedRpc: "is_allowlisted" });
+  await check(503, null, { failedRpc: "reserve_ai_usage_v2" });
+  await check(503, "completed", { failedRpc: "finalize_ai_usage", output: { ...safe, proposal: step } });
+  await check(503, "failed", { failedRpc: "finalize_ai_usage", rpcStatus: 0, expectedCalls: 2,
+    output: { ...safe, proposal: { ...step, text: "800万円" } } });
+}

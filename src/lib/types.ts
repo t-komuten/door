@@ -1,4 +1,6 @@
+import type { Proposal } from "./coachCheck";
 import type { FieldCode } from "./fieldStates";
+export type { Proposal };
 
 // 本番データ型。テーブルは supabase/migrations/0001_init.sql に対応。
 export interface Profile {
@@ -127,7 +129,8 @@ export interface CoachResult {
   mirror: string;
   questions: string[];
   next_step_words: string;
-  caution?: string;
+  caution?: string | null;
+  proposal?: Proposal | null;
 }
 
 // my_ai_usage() の各行。表示にはサーバーの remaining をそのまま使う。
