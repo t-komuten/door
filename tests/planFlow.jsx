@@ -780,6 +780,8 @@ async function documentTests(App) {
       }
       data.field_states=[...data.field_states.filter(f=>f.field_key!==c.field_key),
         {...row(c.field_key),version:(d.version??0)+1,origin:c.origin,confidence:c.confidence}];
+      if(c.field_key==="current_job_title") data.profiles={...owner,...data.profiles,
+        current_job_title:v.title,version:(data.profiles?.version??0)+1};
       if(c.field_key==="current_income") data.profiles={...owner,...data.profiles,
         current_income_yen:v.yen,version:(data.profiles?.version??0)+1};
     }
@@ -1192,6 +1194,16 @@ async function documentTests(App) {
   await wait(()=>$(".output iframe")?.contentDocument?.body?.innerText.includes("実績の1枚"),"after discarded draft");
   check(!/合成の役割|開発|a@example/.test($(".output iframe").contentDocument.body.innerText),"no pending title or draft");
   await click("いまの私に戻る");
+  // 再レビュー修正（ラウンド2）R1。直前に除外された同じ職種を本人が承認した後に出力する。
+  await click(restoreLabel);
+  const jobChoice='[data-field="current_job_title"] button';
+  await wait(()=>button("使う",jobChoice),"pending job");
+  await click("使う",jobChoice);
+  await click("確定する");
+  await wait(()=>$(".tabs"),"job approved");
+  await click("実績の1枚・職務経歴書");
+  await wait(()=>$(".output iframe")?.contentDocument?.body?.innerText.includes("開発"),"approved job in record");
+  await click("いまの私に戻る");
   claims.clear();
   await gate();
   draft={kind:"withholding",unreadable:true};
@@ -1270,6 +1282,11 @@ async function outputTests(App) {
   await openOutput();
   check(!preview().includes("まだありません") && !headings().includes("経歴") && !preview().includes("正本の職種"),"empty record");
   if(window.testOutput==="reload") {
+    // 再レビュー修正（ラウンド2）R2。直前に別の氏名を表示していた画面を再読込。
+    const frame=$(".output iframe");
+    check($("#exp-name").value==="" && frame.contentDocument.querySelector(".name")?.textContent==="" &&
+      !frame.srcdoc.includes("SYNTHETIC-RELOAD-NAME") && !preview().includes("SYNTHETIC-RELOAD-NAME"),
+      "reload clears name from input and preview");
     type($("#exp-name"),"SYNTHETIC-OUTPUT-NAME");
     await tick();
     await click("いまの私に戻る");

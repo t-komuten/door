@@ -20,8 +20,17 @@ with sync_playwright() as playwright:
         page.route("**/*", lambda route: route.fulfill(
             content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
         page.goto("https://synthetic.invalid/")
+        reload_name = "SYNTHETIC-RELOAD-NAME"
         for mode in ("output", "reload"):
             if mode == "reload":
+                # 再レビュー修正（ラウンド2）R2。履歴復帰で消えた後、別の氏名を入れてから再読込。
+                page.locator("#exp-name").fill(reload_name)
+                page.wait_for_function("""name => {
+                    const frame = document.querySelector(".output iframe");
+                    return document.querySelector("#exp-name").value === name &&
+                        frame.srcdoc.includes(name) &&
+                        frame.contentDocument?.querySelector(".name")?.textContent === name;
+                }""", arg=reload_name)
                 page.reload()
             page.evaluate("mode => window.testOutput = mode", mode)
             page.add_script_tag(content=bundle)
@@ -79,6 +88,7 @@ with sync_playwright() as playwright:
             print(f"bfcache restore and fresh download passed at {width}px")
         assert not errors, errors
         assert "SYNTHETIC-OUTPUT-NAME" not in str(logs + requests)
+        assert reload_name not in str(logs + requests)
         page.close()
         print(f"output, download, print and reload passed at {width}px")
     for width, documents in [(340,True),(768,True),(340,False),(380,False),(390,False),(768,False)]:

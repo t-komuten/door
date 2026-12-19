@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { exportText, outputFacts } from "../lib/exportDocs";
+import { outputFacts } from "../lib/exportDocs";
+import { loadedOutput } from "../lib/userData";
 import type { ExportSave } from "../lib/exportSave";
 import ExportDocs from "./ExportDocs";
 import { futureYears, type StoryKey } from "../lib/fieldDefinitions";
@@ -129,13 +130,10 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
   const [output, showOutput] = useState(false);
   return <MoneyPage props={output ? {...props, tabs:undefined} : props} hideTapNote>{view => {
     const { m, edit } = view;
-    const { currentJobTitle, fields } = readPlan(view.snapshot);
+    const { currentJobTitle } = readPlan(view.snapshot);
     if (output && saveText && view.documents) {
-      const job = fields.current_job_title;
-      const approved = job.state==="legacy" || job.state==="confirmed" &&
-        (job.origin==="direct" || job.origin==="document_actual");
-      const facts = outputFacts(careers, view.documents.lists.skills, approved ? currentJobTitle : null,
-        exportText(view.snapshot.assumptions.exportProfile));
+      const { job, saved } = loadedOutput(view.snapshot);
+      const facts = outputFacts(careers, view.documents.lists.skills, job, saved);
       return <ExportDocs facts={facts} close={() => showOutput(false)}
         read={() => { showOutput(false); view.openDocuments?.(false); }}
         save={async action => {

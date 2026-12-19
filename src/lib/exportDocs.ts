@@ -1,16 +1,9 @@
 import { esc } from "./format";
 import { SKILL_LABELS, type Career, type UserSkill } from "./types";
+import { exportText } from "./exportText";
+import { requireLoadedOutput, type LoadedOutput } from "./userData";
 
-export const textKeys = ["summary","education","qualifications","selfPr"] as const;
-export type ExportText = Record<typeof textKeys[number], string>;
-
-// 古い保存形に余分な項目や文字列以外の値があっても、出力・保存はこの4項目だけ。
-export function exportText(raw: unknown): ExportText {
-  const fields = raw && typeof raw==="object" ? raw as Record<string,unknown> : {};
-  const value = (key:keyof ExportText) => typeof fields[key]==="string" ? fields[key] : "";
-  return {summary:value("summary"),education:value("education"),
-    qualifications:value("qualifications"),selfPr:value("selfPr")};
-}
+export { exportText, textKeys, type ExportText } from "./exportText";
 
 // private メンバーは展開コピーの型に残らない。実行時はこのモジュールで
 // 登録したオブジェクトそのものと文書の種類を照合する。
@@ -32,7 +25,8 @@ type Skill = Pick<UserSkill,"category_code"|"level"|"note">;
 
 // 読み込んだ正本の行から出力欄だけを複製。候補、計画全体、フォームの下書きは受け取らない。
 export function outputFacts(careers:readonly Career[], skills:readonly UserSkill[],
-  currentJobTitle:string|null, saved:ExportText) {
+  job:LoadedOutput["job"], saved:LoadedOutput["saved"]) {
+  requireLoadedOutput(job,saved);
   // 同じ正本を参照したまま行や入れ子の配列を書き換えることも防ぐ。
   const work = {
     careers:Object.freeze(careers.map(({company_name,start_ym,end_ym,title,summary,achievements})=>
@@ -40,7 +34,7 @@ export function outputFacts(careers:readonly Career[], skills:readonly UserSkill
     skills:Object.freeze(skills.map(({category_code,level,note})=>Object.freeze({category_code,level,note}))),
   };
   return {
-    record:seal("record",{...work,currentJobTitle}),
+    record:seal("record",{...work,currentJobTitle:job.title}),
     career:seal("career",{...work,profile:Object.freeze(exportText(saved))}),
   };
 }

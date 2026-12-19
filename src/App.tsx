@@ -19,7 +19,7 @@ import { FieldClient } from "./lib/fieldSave";
 import { readPlan } from "./lib/readAdapter";
 import { supabase } from "./lib/supabase";
 import type { Career, CoachResult } from "./lib/types";
-import { normalizeLoadedUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
+import { loadUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
 
 type DataState = "idle" | "loading" | "ready" | "error";
 // Lucide系の線アイコン（依存を増やさずインラインSVGで）
@@ -138,16 +138,7 @@ export default function App() {
     setLoadError(null);
     let result;
     try {
-      const [profile, careers, skills, salary, plan, fieldStates] = await Promise.all([
-        supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
-        supabase.from("careers").select("*").eq("user_id", userId).order("sort_order"),
-        supabase.from("user_skills").select("*").eq("user_id", userId),
-        supabase.from("salary_history").select("*").eq("user_id", userId).order("year"),
-        // 1利用者1計画（unique）。「最新行」を選んで重複を覆い隠さない。
-        supabase.from("plans").select("*").eq("user_id", userId).maybeSingle(),
-        supabase.from("field_states").select("*").eq("user_id", userId),
-      ]);
-      result = normalizeLoadedUserData(userId, { profile, careers, skills, salary, plan, fieldStates });
+      result = await loadUserData(supabase, userId);
     } catch (e) {
       result = { ok: false as const, message: e instanceof Error ? e.message : "通信で止まりました。" };
     }
