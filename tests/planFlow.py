@@ -8,7 +8,8 @@ bundle = check_output(["node", "tests/planFlow.mjs", "--bundle"], text=True)
 css = Path("src/styles.css").read_text()
 with sync_playwright() as playwright:
     chromium = playwright.chromium.executable_path
-    browser = playwright.chromium.launch(executable_path=chromium)
+    # 第二レビュー修正 m2。Playwright 既定の履歴キャッシュ無効化を外す。
+    browser = playwright.chromium.launch(executable_path=chromium, ignore_default_args=["--disable-back-forward-cache"])
     print(f"Playwright Chromium {browser.version} ({chromium})")
     for width in (340, 768):
         page = browser.new_page(viewport={"width": width, "height": 830})
@@ -48,6 +49,34 @@ with sync_playwright() as playwright:
                 pdf = paper.pdf(prefer_css_page_size=True)
                 assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") > 1
                 paper.close()
+
+            # 氏名入りHTMLのダウンロード後に別ページへ離脱。再読込や復帰後の
+            # 遅延消去で合格しないよう、pageshow の瞬間の表示も捕捉する。
+            page.evaluate("""() => {
+                window.nameCleared = () => {
+                    const frame = document.querySelector(".output iframe");
+                    return document.querySelector("#exp-name").value === "" &&
+                        !frame.srcdoc.includes("SYNTHETIC-OUTPUT-NAME") &&
+                        !frame.contentDocument.body.textContent.includes("SYNTHETIC-OUTPUT-NAME");
+                };
+                addEventListener("pageshow", e => {
+                    window.restored = {persisted: e.persisted, cleared: window.nameCleared()};
+                }, {once: true});
+            }""")
+            page.goto("https://away.invalid/")
+            page.evaluate("history.back()")
+            page.wait_for_url("https://synthetic.invalid/", wait_until="commit")
+            page.wait_for_function("!!window.restored", timeout=5000)
+            assert page.evaluate("window.restored") == {"persisted": True, "cleared": True}
+            page.wait_for_function("""document.querySelector(".output iframe").contentDocument
+                .body.innerText.includes("達成項目4-17")""")
+            assert page.evaluate("window.nameCleared()")
+            with page.expect_download() as event:
+                page.get_by_role("button", name="HTMLダウンロード").click()
+            restored_html = event.value.path().read_text()
+            assert "SYNTHETIC-OUTPUT-NAME" not in restored_html
+            assert "達成項目4-17" in restored_html and restored_html == page.locator(".output iframe").get_attribute("srcdoc")
+            print(f"bfcache restore and fresh download passed at {width}px")
         assert not errors, errors
         assert "SYNTHETIC-OUTPUT-NAME" not in str(logs + requests)
         page.close()

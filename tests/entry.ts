@@ -18,9 +18,11 @@ assert.deepEqual(unknownAmounts("月50万円に上げましょう", [200_000]), 
 assert.deepEqual(unknownAmounts("金額の話はしません", [200_000]), []);
 
 // 6D A16・案B。履歴書・匿名版の削除に伴い、現行2出力の正本限定を検査する。
+// 第二レビュー修正 m1。給与履歴とは別に、明細から推定した合成年収を実際の入力に置く。
+const estimate = {label:"明細の推定",annualYen:432167*12};
 const forbidden = ["99551122","88774433","77663311","道の合成名","合成の一歩","仮案専用",
-  "会話専用","未承認の会社","不採用の職種","明細の推定","素の識別子","document_actual"];
-const plan = {targetAssetsYen:99551122, requiredIncomeYen:88774433, route:forbidden[3],
+  "会話専用","未承認の会社","不採用の職種",estimate.label,"素の識別子","document_actual",String(estimate.annualYen)];
+const plan = {estimate,targetAssetsYen:99551122, requiredIncomeYen:88774433, route:forbidden[3],
   nextStep:forbidden[4], draft:forbidden[5], chat:forbidden[6], salary:[{gross_yen:77663311}]};
 const pending = {state:"pending",company_name:forbidden[7]};
 const notChosen = {state:"not_chosen",title:forbidden[8]};
@@ -49,6 +51,56 @@ const empty=outputFacts([],[],null,exportText(null));
 const emptyRecord=buildRecordHtml(empty.record,""), emptyCareer=buildCareerHtml(empty.career,"");
 assert.ok(emptyRecord.includes("<h1>実績の1枚</h1>") && !emptyRecord.includes("<h2>経歴</h2>") && !emptyRecord.includes("まだありません"));
 assert.ok(emptyCareer.includes("<h1>職務経歴書</h1>") && !emptyCareer.includes("<h2>職務経歴</h2>") && !emptyCareer.includes("まだありません"));
+
+// 6D 第二レビュー修正 M1。型の負例をそのまま実行し、生成側での拒否も確認する。
+function mustReject(build:()=>string) {
+  try { build(); }
+  catch (error) {
+    assert.ok(error instanceof TypeError && error.message==="出力する正本を確認できません。");
+    return;
+  }
+  assert.ok(false,"正本以外から生成できてしまった");
+}
+const careers = [{...work,company_name:"未承認の会社"}];
+const skills = [{category_code:"management",level:2,note:"会話専用"}];
+const profile = {...facts.career.profile,summary:"仮案専用"};
+const currentJobTitle = "不採用の職種";
+// 中身の型は正規と同じ。変数を経由し、余分なキーの検査に依存しない。
+for (const replacement of [{careers},{skills},{profile},{currentJobTitle}]) {
+  const copiedRecord = {...facts.record,...replacement};
+  const copiedCareer = {...facts.career,...replacement};
+  // @ts-expect-error 展開コピーでは実績の1枚の正本の印を引き継げない
+  mustReject(()=>buildRecordHtml(copiedRecord,""));
+  // @ts-expect-error 展開コピーでは職務経歴書の正本の印を引き継げない
+  mustReject(()=>buildCareerHtml(copiedCareer,""));
+}
+// @ts-expect-error 正本を経由しない手組みの入力
+mustReject(()=>buildRecordHtml({careers,skills,currentJobTitle},""));
+// @ts-expect-error 正本を経由しない手組みの入力
+mustReject(()=>buildCareerHtml({careers,skills,profile},""));
+// @ts-expect-error 正規の入力でも文書の種類が異なる
+mustReject(()=>buildRecordHtml(facts.career,""));
+// @ts-expect-error 正規の入力でも文書の種類が異なる
+mustReject(()=>buildCareerHtml(facts.record,""));
+for (const nested of [facts.record,facts.career,facts.record.careers,facts.record.careers[0],
+  facts.record.careers[0].achievements,facts.record.skills,facts.record.skills[0],facts.career.profile])
+  assert.ok(Object.isFrozen(nested));
+
+// 6D 第二レビュー修正 m3。期間の欠損から在籍状況を推測しない。
+for (const [start_ym,end_ym,expected] of [
+  ["2020-04","2022-03","2020-04 〜 2022-03"],
+  ["2020-04",null,"2020-04〜"],
+  [null,"2022-03","〜2022-03"],
+  [null,null,null],
+] as const) {
+  const dated=outputFacts([{...work,start_ym,end_ym}],[],null,exportText(null));
+  for (const doc of [buildRecordHtml(dated.record,""),buildCareerHtml(dated.career,"")]) {
+    assert.ok(doc.includes("合成会社&lt;&amp;"));
+    assert.deepEqual(doc.match(/<div class="dates">.*?<\/div>/g) ?? [],
+      expected===null ? [] : [`<div class="dates">${expected}</div>`]);
+    assert.ok(!/在職中|現在/.test(doc));
+  }
+}
 
 // コンパイル時の負例。候補・会話・計画をそのまま受け取れるようにすると失敗する。
 function invalidInputs() {

@@ -12,21 +12,37 @@ export function exportText(raw: unknown): ExportText {
     qualifications:value("qualifications"),selfPr:value("selfPr")};
 }
 
-const approved = Symbol("approved");
-type Job = Pick<Career,"company_name"|"start_ym"|"end_ym"|"title"|"summary"|"achievements">;
+// private メンバーは展開コピーの型に残らない。実行時はこのモジュールで
+// 登録したオブジェクトそのものと文書の種類を照合する。
+declare class Approved { private readonly approved: void }
+type DocumentKind = "record" | "career";
+const approved = new WeakMap<object, DocumentKind>();
+
+function seal<T extends object>(kind:DocumentKind, value:T):Readonly<T> & Approved {
+  approved.set(value,kind);
+  return Object.freeze(value) as Readonly<T> & Approved;
+}
+function requireApproved(kind:DocumentKind, facts:object) {
+  if (approved.get(facts)!==kind) throw new TypeError("出力する正本を確認できません。");
+}
+
+type Job = Pick<Career,"company_name"|"start_ym"|"end_ym"|"title"|"summary"> &
+  { readonly achievements:readonly string[] };
 type Skill = Pick<UserSkill,"category_code"|"level"|"note">;
-type Work = { [approved]:true; careers:Job[]; skills:Skill[] };
 
 // 読み込んだ正本の行から出力欄だけを複製。候補、計画全体、フォームの下書きは受け取らない。
 export function outputFacts(careers:readonly Career[], skills:readonly UserSkill[],
   currentJobTitle:string|null, saved:ExportText) {
-  const work:Work = {
-    [approved]:true,
-    careers:careers.map(({company_name,start_ym,end_ym,title,summary,achievements})=>
-      ({company_name,start_ym,end_ym,title,summary,achievements:[...achievements]})),
-    skills:skills.map(({category_code,level,note})=>({category_code,level,note})),
+  // 同じ正本を参照したまま行や入れ子の配列を書き換えることも防ぐ。
+  const work = {
+    careers:Object.freeze(careers.map(({company_name,start_ym,end_ym,title,summary,achievements})=>
+      Object.freeze({company_name,start_ym,end_ym,title,summary,achievements:Object.freeze([...achievements])}))),
+    skills:Object.freeze(skills.map(({category_code,level,note})=>Object.freeze({category_code,level,note}))),
   };
-  return { record:{...work,currentJobTitle}, career:{...work,profile:exportText(saved)} };
+  return {
+    record:seal("record",{...work,currentJobTitle}),
+    career:seal("career",{...work,profile:Object.freeze(exportText(saved))}),
+  };
 }
 export type OutputFacts = ReturnType<typeof outputFacts>;
 
@@ -80,20 +96,21 @@ function section(title:string, content:string) {
 function paragraph(text:string|null) {
   return text ? `<p>${esc(text)}</p>` : "";
 }
-function list(items:string[], tag:"ol"|"ul"="ul") {
+function list(items:readonly string[], tag:"ol"|"ul"="ul") {
   const rows=items.filter(s=>s.trim()).map(s=>`<li>${esc(s)}</li>`).join("");
   return rows ? `<${tag}>${rows}</${tag}>` : "";
 }
-function jobs(rows:Job[]) {
+function jobs(rows:readonly Job[]) {
   return rows.map(c=>{
     const heading=[c.company_name,c.title].filter(Boolean).map(esc).join("　");
-    const period=[c.start_ym,c.end_ym].filter(Boolean).map(esc).join(" 〜 ");
+    const start=esc(c.start_ym), end=esc(c.end_ym);
+    const period=start && end ? `${start} 〜 ${end}` : start || end ? `${start}〜${end}` : "";
     return `${heading ? `<h3>${heading}</h3>` : ""}
       ${period ? `<div class="dates">${period}</div>` : ""}
       ${paragraph(c.summary)}${list(c.achievements)}`;
   }).join("");
 }
-function skills(rows:Skill[]) {
+function skills(rows:readonly Skill[]) {
   if (!rows.length) return "";
   return `<table><thead><tr><th>カテゴリ</th><th>レベル</th><th>内容</th></tr></thead><tbody>${
     rows.map(s=>{
@@ -103,11 +120,13 @@ function skills(rows:Skill[]) {
 }
 
 export function buildRecordHtml(facts:OutputFacts["record"], name:string) {
+  requireApproved("record",facts);
   return paper("実績の1枚",name,
     section("現在の仕事・役割",paragraph(facts.currentJobTitle)) +
     section("経歴",jobs(facts.careers)) + section("スキル",skills(facts.skills)), "record");
 }
 export function buildCareerHtml(facts:OutputFacts["career"], name:string) {
+  requireApproved("career",facts);
   const {summary,education,qualifications,selfPr}=facts.profile;
   return paper("職務経歴書",name,
     section("職務要約",paragraph(summary)) + section("職務経歴",jobs(facts.careers)) +

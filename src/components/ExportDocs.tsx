@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { buildCareerHtml, buildRecordHtml, downloadHtml, textKeys, type OutputFacts } from "../lib/exportDocs";
 import type { ExportAction } from "../lib/exportSave";
 import { controls, type Phase } from "../lib/fieldSave";
@@ -18,6 +19,7 @@ export default function ExportDocs({ facts, close, read, save }: {
 }) {
   const [kind, select] = useState<keyof OutputFacts>("record");
   const [name, setName] = useState("");
+  const nameInput = useRef<HTMLInputElement>(null);
   const saved = facts.career.profile;
   const [local, edit] = useState(saved);
   const [phase, setPhase] = useState<Phase>({kind:"clean"});
@@ -31,9 +33,23 @@ export default function ExportDocs({ facts, close, read, save }: {
   useEffect(() => {
     heading.current?.focus();
     window.scrollTo(0,0);
-    const clear = () => setName("");
+    // 凍結前に表示中の氏名を消す。離脱中に srcDoc を再読み込みすると
+    // 履歴キャッシュに入れないので、復帰時に再出力用の状態も同期する。
+    const clear = () => {
+      if (nameInput.current) nameInput.current.value = "";
+      const printedName = frame.current?.contentDocument?.querySelector(".name");
+      if (printedName) printedName.textContent = "";
+      setName("");
+    };
+    const restore = (event:PageTransitionEvent) => {
+      if (event.persisted) flushSync(() => setName(""));
+    };
     window.addEventListener("pagehide", clear);
-    return () => window.removeEventListener("pagehide", clear);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", restore);
+    };
   }, []);
 
   // 下書きは編集・保存にだけ使う。プレビュー、印刷、HTMLは同じ正本を使う。
@@ -61,7 +77,7 @@ export default function ExportDocs({ facts, close, read, save }: {
         <button disabled={busy} onClick={() => leave(read)}>書類を選ぶ</button>
       </div>}
       <label htmlFor="exp-name">氏名</label>
-      <input id="exp-name" autoComplete="off" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
+      <input ref={nameInput} id="exp-name" autoComplete="off" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
       <p>氏名は保存されません。この画面を開くたびに入れてください。</p>
       {kind==="career" && <details>
         <summary>職務経歴書の文章を編集</summary>
