@@ -1,12 +1,18 @@
 import { FIELD_CODE_RULES } from "./fieldStates";
 
 // ダッシュボードに単体で貼る coach と同じ検査。tests/aiEdge.mjs で両方を照合する。
-// 億・万・円の順でひとまとまりにする。単位付きの全体を優先し、最後に単位なしの¥表記を拾う。
+// 億・万・円の順で一度だけ読む。¥が付くときだけ末尾の「円」を省ける。
 const digits = String.raw`(\d[\d,]*(?:\.\d+)?)`;
+// 同じ行の空白は許す。改行をまたぐ億・万は、次の桁・単位や金額の終わりを確認する。
+// 次の行の「万全」「万年筆」などを金額に連結しない。「万が一」は改行がなくても別の語。
+const unitGap = /(?:[^\S\r\n]*|\s+(?=[億万]\s*(?:[0-9０-９万円、。！？,!?）」』]|です|$)))/;
+const okuUnit = String.raw`${unitGap.source}億`;
+const manUnit = String.raw`${unitGap.source}万(?!が一)`;
 const yenPattern = new RegExp(
-  String.raw`(?:¥\s*)?(?=\d)(?:${digits}\s*億\s*)?(?:${digits}\s*万\s*)?(?:${digits}\s*)?円|¥\s*${digits}`,
+  String.raw`(?:(¥)\s*)?(?=\d)(?:${digits}${okuUnit}\s*)?(?:${digits}${manUnit}\s*)?(?:${digits}\s*)?(円)?`,
   "g",
 );
+const nextUnit = new RegExp(String.raw`^(?:\s*円|${okuUnit}|${manUnit})`);
 
 // 小数を先に浮動小数へ変換してから掛けると、1.13万円などの円単位の完全一致が崩れる。
 function scaledYen(part: string | undefined, scale: number): number {
@@ -18,8 +24,12 @@ export function extractAmountsYen(text: string): number[] {
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/[，]/g, ",").replace(/．/g, ".").replace(/￥/g, "¥");
   const out: number[] = [];
-  for (const [, oku, man, yen, plain] of normalized.matchAll(yenPattern)) {
-    out.push(scaledYen(oku, 8) + scaledYen(man, 4) + scaledYen(yen ?? plain, 0));
+  for (const match of normalized.matchAll(yenPattern)) {
+    const [whole, prefix, oku, man, yen, suffix] = match;
+    if (!prefix && !suffix) continue;
+    // 「￥5万5千円」のように解釈できない単位が続くときも、手前までの断片は採らない。
+    if (!suffix && normalized[match.index! + whole.length] === "千") continue;
+    out.push(scaledYen(oku, 8) + scaledYen(man, 4) + scaledYen(yen, 0));
   }
   return out;
 }
@@ -53,7 +63,8 @@ type Message = { role: "user" | "assistant"; text: string; [cutYen]?: number };
 
 function cutYenStart(visible: string, rest: string): number | undefined {
   if (!rest) return;
-  const unitFollows = /^\s*[億万円]/.test(rest);
+  // 改行が切り取り位置の直前にあっても、金額抽出と同じ判定にする。
+  const unitFollows = nextUnit.test(/[\r\n]\s*$/.test(visible) ? "\n" + rest : rest);
   // 「億」「万」と次の桁の間には空白も入る。単独の¥金額と次の数字は空白で区切れる。
   const digitFollows = /[億万]\s*$/.test(visible)
     ? /^\s*[0-9０-９]/.test(rest)
@@ -124,7 +135,8 @@ const advice = /(?:しましょう|ましょう|してください|てくださ�
 // 「転職するのが」「副業を始めることを」など、名詞化を挟む明示的な勧め。
 const recommendation = /(?:する|す|る)(?:の|こと)[がを](?:おすすめ|お勧め|お薦め|推奨)(?:します|(?=です|でしょう|[。！!]|$))/;
 // 「〜すべきですか？」など本人の問いの引用や、映し返しは区別する。
-const questionOrEcho = /でしょうか(?=[?？。」』]|$)|(?:です)?(?:か|[?？]|」と|と(?:いう|感じて|考えて|思って))/;
+// 「か」は疑問の終わりでのみ除外する。「ですから」のような接続は勧めとして検査する。
+const questionOrEcho = /(?:でしょう|です)?か(?=[?？。」』]|$)|(?:です)?(?:[?？]|」と|と(?:いう|感じて|考えて|思って))/;
 const directive = new RegExp(
   `(?:${increase.source}|${route.source}を?)(?:${advice.source}|${recommendation.source})(?!${questionOrEcho.source})`,
 );

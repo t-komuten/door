@@ -508,6 +508,56 @@ async function checkConversation(check) {
   };
   const amountsFrom = text => [...shared.coachAmounts({}, shared.coachHistory([user(text)]))];
 
+  // 束7A 再レビュー修正（ラウンド2）への反映。R1: 円を省いた¥表記も全額だけを扱う。
+  for (const [text, total, first] of [
+    ["￥1億2,000万", 120000000, 1], ["￥5万5,000", 55000, 5], ["￥40万", 400000, 40],
+    ["¥１億２，０００万５，０００", 120005000, 1], ["今月は￥1.13万です", 11300, 1],
+    ["￥40 万を貯める", 400000, 40],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], [total]);
+    assert.deepEqual(amountsFrom(text), [total]);
+    assert.deepEqual([...shared.unknownAmounts(text, [first])], [total]);
+    const patch = { history: [user(text)] };
+    await completed(patch, { ...amount, yen: first }, null);
+    await completed(patch, { ...amount, yen: total });
+    await check(200, "completed", { patch, output: { mirror: total + "円ですね" } });
+    const onlyFirst = { numbers: { monthly_saving_yen: first } };
+    await rejectedText(onlyFirst, { mirror: text });
+    await rejectedText(onlyFirst, { proposal: { ...step, text } });
+  }
+  assert.deepEqual(amountsFrom("1億2,000万と5万5,000と40万"), []);
+  assert.deepEqual(amountsFrom("￥5万5千円"), []);
+  for (const yen of [5, 50005]) await completed({ history: [user("￥5万5千円")] }, { ...amount, yen }, null);
+  assert.deepEqual(amountsFrom("￥40万と¥12,345と￥5万5,000円"), [400000, 12345, 55000]);
+
+  // R2: 可視部分は同じ。続きが別の語なら許可し、金額の続きなら断片も補完額も許可しない。
+  const visibleYen = "あ".repeat(1994) + "¥12345";
+  const visibleOnly = context => assert.deepEqual(context.history, [user(visibleYen)]);
+  for (const rest of ["\n万が一に備える", "\n万全を期す", "\n万年筆を買う", "万が一に備える", "\n備え"]) {
+    const text = visibleYen + rest;
+    assert.deepEqual(amountsFrom(text), [12345]);
+    assert.deepEqual(amountsFrom("¥12345" + rest), [12345]);
+    const output = { ...safe, mirror: "12,345円ですね", proposal: { ...amount, yen: 12345 } };
+    const reply = await check(200, "completed", {
+      patch: { history: [user(text)] }, output, inspectRequest: visibleOnly,
+    });
+    assert.deepEqual(reply.result, output);
+  }
+  const lineEnd = "あ".repeat(1993) + "¥12345\n";
+  assert.deepEqual(amountsFrom(lineEnd + "万年筆を買う"), [12345]);
+  assert.deepEqual(amountsFrom(lineEnd + "万円"), []);
+  for (const [rest, total] of [
+    ["\n万円", 123450000], ["\n万5,000円", 123455000], ["\n億2,000万", 1234500000000],
+    ["万", 123450000], ["億", 1234500000000],
+  ]) {
+    const text = visibleYen + rest;
+    assert.deepEqual(amountsFrom(text), []);
+    const patch = { history: [user(text)] };
+    for (const yen of [12345, total]) await completed(patch, { ...amount, yen }, null);
+    await check(200, "completed", { patch, output: safe, inspectRequest: visibleOnly });
+    await rejectedText(patch, { mirror: "12,345円ですね" });
+  }
+
   // M1: 末尾と全額を取り違えない。末尾だけが材料にあっても未知の複合金額は再生成する。
   for (const [text, total, tail] of [
     ["月5万5,000円", 55000, 5000], ["1億2,000万円", 120000000, 20000000],
@@ -572,6 +622,8 @@ async function checkConversation(check) {
 
   // m2: 「でしょうか？」を含む引用は再生成なし。引用の後の直接の勧めは検出する。
   for (const text of ["『転職した方がいいでしょうか？』というご質問ですね",
+    "『積立を増やすのがおすすめですか？』というご質問ですね",
+    "『転職するのがおすすめですか？』とお考えなのですね",
     "『転職すべきでしょうか？』とお考えなのですね", "『転職するのがおすすめでしょうか？』という問いですね"]) {
     assert.equal(shared.hasCoachDirective(text), false);
     const output = { ...safe, mirror: text, proposal: { ...step, text } };
@@ -580,6 +632,11 @@ async function checkConversation(check) {
   }
   // m1: 名詞化＋助詞の各組み合わせを既存の陽性と同じ全5箇所で検査。
   const recommendations = [
+    // R3: 「ですから」は疑問ではない。再レビューの原文2文も全5箇所で検査する。
+    "積立を増やすのがおすすめですから、今月から始めてください。",
+    "転職するのがおすすめですから、準備を始めてください。",
+    "転職すべきですから、準備を始めてください。",
+    "積立を増やすのがおすすめです", "年収を上げるのがおすすめです",
     "転職するのがおすすめです", "副業を始めることがおすすめです", "転職するのをおすすめします",
     "副業を始めるのがおすすめです", "独立するのがおすすめです", "起業することがおすすめです",
     "転職することがおすすめです", "起業するのがおすすめです", "副業を始めることをおすすめします",
