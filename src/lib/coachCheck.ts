@@ -1,30 +1,35 @@
 import { FIELD_CODE_RULES } from "./fieldStates";
 
 // ダッシュボードに単体で貼る coach と同じ検査。tests/aiEdge.mjs で両方を照合する。
+// 億・万・円の順でひとまとまりにする。単位付きの全体を優先し、最後に単位なしの¥表記を拾う。
+const digits = String.raw`(\d[\d,]*(?:\.\d+)?)`;
+const yenPattern = new RegExp(
+  String.raw`(?:¥\s*)?(?=\d)(?:${digits}\s*億\s*)?(?:${digits}\s*万\s*)?(?:${digits}\s*)?円|¥\s*${digits}`,
+  "g",
+);
+
+// 小数を先に浮動小数へ変換してから掛けると、1.13万円などの円単位の完全一致が崩れる。
+function scaledYen(part: string | undefined, scale: number): number {
+  return part === undefined ? 0 : Number(part.replace(/,/g, "") + "e" + scale);
+}
+
 export function extractAmountsYen(text: string): number[] {
-  // 全角数字と ¥ 表記も同じ金額として見る（coach 関数側と同じ）。
   const normalized = text
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[，]/g, ",").replace(/．/g, ".").replace(/￥/g, "¥")
-    // 「￥40万円」の40を別の40円として許可しない。
-    .replace(/¥\s*(?=[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:億円|万円|円))/g, "");
+    .replace(/[，]/g, ",").replace(/．/g, ".").replace(/￥/g, "¥");
   const out: number[] = [];
-  const re = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(億円|万円|円)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(normalized)) !== null) {
-    // 1.13万円などは小数の乗算誤差で円の完全一致が崩れないようにする。
-    const scale = m[2] === "億円" ? "e8" : m[2] === "万円" ? "e4" : "";
-    out.push(Number(m[1].replace(/,/g, "") + scale));
+  for (const [, oku, man, yen, plain] of normalized.matchAll(yenPattern)) {
+    out.push(scaledYen(oku, 8) + scaledYen(man, 4) + scaledYen(yen ?? plain, 0));
   }
-  const yenRe = /¥\s*([0-9][0-9,]*)/g;
-  while ((m = yenRe.exec(normalized)) !== null) out.push(Number(m[1].replace(/,/g, "")));
   return out;
 }
+
 export function unknownAmounts(text: string, allowedYen: number[]): number[] {
-  const allowed = allowedYen.filter((v) => Number.isFinite(v) && v !== 0);
-  return extractAmountsYen(text).filter(
-    (a) => !allowed.some((v) => Math.abs(a - v) <= Math.max(10000, Math.abs(v) * 0.01)),
-  );
+  const allowed = allowedYen.filter(Number.isFinite);
+  return extractAmountsYen(text).filter(a => !allowed.some(v =>
+    // 0円を根拠に少額を通さず、逆に少額を根拠に0円も通さない。
+    a === 0 || v === 0 ? a === v : Math.abs(a - v) <= Math.max(10000, Math.abs(v) * 0.01),
+  ));
 }
 
 const CHOICE_FIELDS = [
@@ -41,7 +46,22 @@ export type Proposal =
   | { field_key: typeof AMOUNT_FIELDS[number]; kind: "amount"; yen: number }
   | { field_key: "next_step"; kind: "text"; text: string };
 
-type Message = { role: "user" | "assistant"; text: string };
+// 円で終わる金額は途中で切れると抽出されない。¥表記だけは残った桁も金額に見える。
+// 切断位置は検査用。JSONに出さず、制限外の文字は保持・金額換算しない。
+const cutYen = Symbol("cutYen");
+type Message = { role: "user" | "assistant"; text: string; [cutYen]?: number };
+
+function cutYenStart(visible: string, rest: string): number | undefined {
+  if (!rest) return;
+  const unitFollows = /^\s*[億万円]/.test(rest);
+  // 「億」「万」と次の桁の間には空白も入る。単独の¥金額と次の数字は空白で区切れる。
+  const digitFollows = /[億万]\s*$/.test(visible)
+    ? /^\s*[0-9０-９]/.test(rest)
+    : !/\s$/.test(visible) && /^[,，.．]?[0-9０-９]/.test(rest);
+  if (!unitFollows && !digitFollows) return;
+  const fragment = /[¥￥]\s*[0-9０-９][0-9０-９,，.．]*\s*(?:[億万]\s*[0-9０-９,，.．]*\s*){0,2}$/;
+  return visible.match(fragment)?.index;
+}
 
 // 不正な要素を除いてから直近40件。サロゲートペアの途中では切らない。
 export function coachHistory(rows: unknown[]): Message[] {
@@ -51,16 +71,22 @@ export function coachHistory(rows: unknown[]): Message[] {
     if (!row || typeof row !== "object" || !("role" in row) || !("text" in row)) continue;
     const { role, text } = row;
     if ((role === "user" || role === "assistant") && typeof text === "string") {
-      recent.push({ role, text: Array.from(text.slice(0, 4000)).slice(0, 2000).join("") });
+      const visible = Array.from(text.slice(0, 4000)).slice(0, 2000).join("");
+      const message: Message = { role, text: visible };
+      const cut = cutYenStart(visible, text.slice(visible.length));
+      if (cut !== undefined) message[cutYen] = cut;
+      recent.push(message);
     }
   }
   return recent.reverse();
 }
 
 export function coachAmounts(numbers: Record<string, number>, history: Message[]): number[] {
-  return [...new Set([...Object.values(numbers),
-    ...history.flatMap(m => m.role === "user" ? extractAmountsYen(m.text) : []),
-  ])];
+  // 本人の発言からは円単位で正確に表せる金額だけを採る。端数を丸めて別の金額にしない。
+  const spoken = history.flatMap(m =>
+    m.role === "user" ? extractAmountsYen(m.text.slice(0, m[cutYen])) : [],
+  );
+  return [...new Set([...Object.values(numbers), ...spoken.filter(Number.isSafeInteger)])];
 }
 
 function checkProposal(value: unknown, allowed: number[], itemKey: string | null): Proposal | null {
@@ -95,10 +121,12 @@ function checkProposal(value: unknown, allowed: number[], itemKey: string | null
 const increase = /(?:年収|収入|積み?立て?|貯蓄|貯金|資産|金額)[^。！？?!「」]{0,40}(?:増や|引き?上げ|上げ|高め|アップ)/;
 const route = /(?:転職|独立|起業|副業)(?:の開始|を開始|を始め|をスタート)?/;
 const advice = /(?:しましょう|ましょう|してください|てください|した(?:ほう|方)が(?:いい|良い)|た(?:ほう|方)が(?:いい|良い)|すべき|るべき|(?:すること|すこと|ること)?を?(?:おすすめ|お勧め|お薦め|推奨)します|がおすすめ)/;
+// 「転職するのが」「副業を始めることを」など、名詞化を挟む明示的な勧め。
+const recommendation = /(?:する|す|る)(?:の|こと)[がを](?:おすすめ|お勧め|お薦め|推奨)(?:します|(?=です|でしょう|[。！!]|$))/;
 // 「〜すべきですか？」など本人の問いの引用や、映し返しは区別する。
-const questionOrEcho = /(?:です)?(?:か|[?？]|」と|と(?:いう|感じて|考えて|思って))/;
+const questionOrEcho = /でしょうか(?=[?？。」』]|$)|(?:です)?(?:か|[?？]|」と|と(?:いう|感じて|考えて|思って))/;
 const directive = new RegExp(
-  `(?:${increase.source}|${route.source}を?)${advice.source}(?!${questionOrEcho.source})`,
+  `(?:${increase.source}|${route.source}を?)(?:${advice.source}|${recommendation.source})(?!${questionOrEcho.source})`,
 );
 
 export function hasCoachDirective(text: string): boolean {
@@ -119,8 +147,8 @@ export function inspectCoachResult(value: unknown, allowed: number[], itemKey: s
   if (!texts.some(text => text.trim())) return { status: "empty" } as const;
   const raw = p.proposal;
   if (raw && typeof raw === "object" && "text" in raw && typeof raw.text === "string") texts.push(raw.text);
-  const allText = texts.join("\n");
-  if (unknownAmounts(allText, allowed).length || texts.some(hasCoachDirective)) {
+  // 欄をまたいで「1億」と別の欄の「2,000万円」を連結しない。
+  if (texts.some(allText => unknownAmounts(allText, allowed).length || hasCoachDirective(allText))) {
     return { status: "retry" } as const;
   }
   const proposal = checkProposal(raw, allowed, itemKey);

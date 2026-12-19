@@ -131,12 +131,14 @@ for (const name of ["coach", "extract-document"]) {
         const context = JSON.parse(prompt.split("\n資料: ").at(-1));
         assert.equal(context.topic, input.topic);
         assert.equal(context.item_key, input.item_key ?? null);
-        assert.deepEqual(context.history, JSON.parse(JSON.stringify(shared.coachHistory(input.history ?? []))));
+        // M2: 送信した履歴は従来どおり照合し、金額検査には切断位置も分かる共有側の履歴を使う。
+        const history = shared.coachHistory(input.history ?? []);
+        assert.deepEqual(context.history, JSON.parse(JSON.stringify(history)));
         inspectRequest?.(context, request.generationConfig.responseSchema);
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-        const amounts = shared.coachAmounts(context.numbers, context.history);
+        const amounts = shared.coachAmounts(context.numbers, history);
         const inspected = shared.inspectCoachResult(raw, amounts, context.item_key);
         if (inspected.status === "ok") {
           assert.equal(final, "completed");
@@ -499,7 +501,92 @@ async function checkConversation(check) {
     next_step_words: "決めたことを一つ、「やること」に書いてみてください。",
     caution: null,
   };
-  for (const text of ["55万円", "年収を増やしましょう", "積み立てを増やしてください。",
+  // 束7A 第二レビュー修正（ラウンド1）への反映。共有検査の集合と Edge の返却値を照合。
+  const rejectedText = async (patch, output) => {
+    const reply = await check(200, "failed", { patch, output: { ...safe, ...output }, expectedCalls: 2 });
+    assert.deepEqual(reply.result, fallback);
+  };
+  const amountsFrom = text => [...shared.coachAmounts({}, shared.coachHistory([user(text)]))];
+
+  // M1: 末尾と全額を取り違えない。末尾だけが材料にあっても未知の複合金額は再生成する。
+  for (const [text, total, tail] of [
+    ["月5万5,000円", 55000, 5000], ["1億2,000万円", 120000000, 20000000],
+    ["￥１億２，０００万５，０００円", 120005000, 5000], ["2億 345円", 200000345, 345],
+    ["1億1.13万円", 100011300, 11300],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], [total]);
+    assert.deepEqual(amountsFrom(text), [total]);
+    const patch = { history: [user(text)] };
+    await completed(patch, { ...amount, yen: total });
+    await completed(patch, { ...amount, yen: tail }, null);
+    await check(200, "completed", { patch, output: { mirror: total + "円ですね" } });
+    await check(200, "completed", { patch: { numbers: { monthly_saving_yen: total } }, output: { mirror: text } });
+    const onlyTail = { numbers: { monthly_saving_yen: tail } };
+    await rejectedText(onlyTail, { mirror: text });
+    await rejectedText(onlyTail, { proposal: { ...step, text } });
+  }
+  assert.deepEqual([...shared.extractAmountsYen("￥40万円と1.13万円、¥12,345、1億円、25円")],
+    [400000, 11300, 12345, 100000000, 25]);
+
+  assert.deepEqual(amountsFrom("1万0.5円"), []);
+  await rejectedText({ history: [user("1万0.5円")] }, { mirror: "10,000円" });
+  await rejectedText({ numbers: { target_assets_yen: 120000000 } },
+    { mirror: "1億", questions: ["2,000万円ですか？"] });
+
+  // M2: 数字・単位の途中で残った断片と、制限外の続きで補完した値の双方を除外。
+  for (const [prefix, rest, fragment, total] of [
+    ["￥４０", "万円", 40, 400000], ["¥12345", "6", 12345, 123456],
+    ["¥1234", "56", 1234, 123456], ["¥12,", "345", 12, 12345],
+    ["￥１", "．１３万円", 1, 11300], ["¥1億2", "000万円", 1, 120000000],
+    ["¥1億", " 2,000万円", 1, 120000000], ["¥1億 2,000万 ", "3円", 1, 120000003],
+    ["¥55", "円", 55, 55], ["¥40 ", " 万円", 40, 400000],
+  ]) {
+    const visible = "あ".repeat(2000 - prefix.length) + prefix;
+    const text = visible + rest;
+    assert.deepEqual(amountsFrom(text), []);
+    const patch = { history: [user(text)] };
+    for (const yen of [fragment, total]) await completed(patch, { ...amount, yen }, null);
+    await check(200, "completed", { patch, output: safe, inspectRequest(context) {
+      assert.deepEqual(context.history, [user(visible)]);
+    } });
+  }
+  for (const text of ["¥12345", "あ".repeat(1994) + "¥12345", "あ".repeat(1994) + "¥12345です",
+    "🌱".repeat(1993) + "12,345円です", "12,345円" + "あ".repeat(1990) + "￥４０万円"]) {
+    assert.deepEqual(amountsFrom(text), [12345]);
+    await completed({ history: [user(text)] }, { ...amount, yen: 12345 });
+  }
+
+  // m3: ゼロは本文でも提案でも完全一致だけ。近い正の金額からもゼロは導かない。
+  const zero = { ...amount, yen: 0 };
+  const onlyZero = { numbers: { monthly_saving_yen: 0 } };
+  for (const patch of [onlyZero, { history: [user("今月は0円でした")] }]) {
+    const output = { ...safe, mirror: "今月は0円ですね", proposal: zero };
+    assert.deepEqual((await check(200, "completed", { patch, output })).result, output);
+  }
+  await rejectedText(onlyZero, { mirror: "5,000円" });
+  await completed(onlyZero, { ...amount, yen: 5000 }, null);
+  const small = { numbers: { monthly_saving_yen: 5000 } };
+  await rejectedText(small, { mirror: "0円" });
+  await completed(small, zero, null);
+  await check(200, "completed", { patch: small, output: { mirror: "6,000円" } });
+
+  // m2: 「でしょうか？」を含む引用は再生成なし。引用の後の直接の勧めは検出する。
+  for (const text of ["『転職した方がいいでしょうか？』というご質問ですね",
+    "『転職すべきでしょうか？』とお考えなのですね", "『転職するのがおすすめでしょうか？』という問いですね"]) {
+    assert.equal(shared.hasCoachDirective(text), false);
+    const output = { ...safe, mirror: text, proposal: { ...step, text } };
+    assert.deepEqual((await check(200, "completed", { output })).result, output);
+    await rejectedText({}, { mirror: text + "。転職すべきです。" });
+  }
+  // m1: 名詞化＋助詞の各組み合わせを既存の陽性と同じ全5箇所で検査。
+  const recommendations = [
+    "転職するのがおすすめです", "副業を始めることがおすすめです", "転職するのをおすすめします",
+    "副業を始めるのがおすすめです", "独立するのがおすすめです", "起業することがおすすめです",
+    "転職することがおすすめです", "起業するのがおすすめです", "副業を始めることをおすすめします",
+    "転職することをお勧めします", "独立するのがお薦めです", "副業を始めるのを推奨します",
+    "年収を増やすのがおすすめです", "転職することをおすすめします", "独立がおすすめです",
+  ];
+  for (const text of [...recommendations, "55万円", "年収を増やしましょう", "積み立てを増やしてください。",
     "貯蓄を増やしたほうがいい", "収入を上げるべきです", "積立を月40万円に上げましょう",
     "転職すべきです", "独立をおすすめします", "起業したほうがいいです", "副業を始めましょう",
     "副業の開始をおすすめします", "副業を始めたほうがいいと思います。"]) {
