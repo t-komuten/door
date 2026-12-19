@@ -122,7 +122,7 @@ assert.ok(planTabs.includes("f.target_income") && planTabs.includes("f.target_as
 assert.equal(/CompareBars|TryNumbers|試す|精度|プロフィールを保存|月の生活費|未保存の変更が含まれています|chooseWish|toggleWish|withWishChoice|editWishNote/.test(screens), false);
 assert.ok(app.includes("status-toast") && summary.includes("<FieldNotice"));
 assert.ok(onboarding.includes("答えはまだ保存されていません"));
-assert.ok(exportDocs.includes("文章に未保存の変更があります"));
+assert.ok(exportDocs.includes("保存していない変更があります。職務経歴書のプレビュー・印刷・ダウンロードには、保存した文章だけが出ます。"));
 // 保存ボタンをタブバーへ戻していない。
 const tabs = app.match(/<nav className="tabs">[\s\S]*?<\/nav>/)?.[0];
 assert.ok(tabs && tabs.includes("TABS.map") && !tabs.includes("保存"));

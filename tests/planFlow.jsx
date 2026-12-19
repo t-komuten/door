@@ -1258,6 +1258,7 @@ async function promptTab(App,{prompt,tab,delayRead}) {
 
 async function outputTests(App) {
   const preview=()=>$(".output iframe")?.contentDocument?.body?.innerText ?? "";
+  const headings=()=>Array.from($(".output iframe")?.contentDocument?.querySelectorAll("h2") ?? [],h=>h.textContent);
   async function openOutput() {
     await click("いまの私",".tabs button");
     await click("実績の1枚・職務経歴書");
@@ -1267,7 +1268,7 @@ async function outputTests(App) {
   const profile={age:40,current_income_yen:9876543,current_job_title:"正本の職種"};
   await start(App,profile,[row("age"),{...row("current_job_title"),state:"unconfirmed"}]);
   await openOutput();
-  check(preview().includes("まだありません") && !preview().includes("正本の職種"),"empty record");
+  check(!preview().includes("まだありません") && !headings().includes("経歴") && !preview().includes("正本の職種"),"empty record");
   if(window.testOutput==="reload") {
     type($("#exp-name"),"SYNTHETIC-OUTPUT-NAME");
     await tick();
@@ -1279,7 +1280,7 @@ async function outputTests(App) {
     return;
   }
   await click("職務経歴書");
-  await wait(()=>preview().includes("職務経歴") && preview().includes("まだありません"),"empty career");
+  await wait(()=>preview().includes("職務経歴書") && !headings().includes("職務経歴") && !preview().includes("まだありません"),"empty career");
   await click("書類を選ぶ");
   check($("input[type=file]") && button("職務経歴書"),"existing import");
   const careers=Array.from({length:5},(_,i)=>({...owner,company_name:"合成会社"+i,
@@ -1310,8 +1311,8 @@ async function outputTests(App) {
   $(".output summary").click();
   type($("#exp-summary"),"新しい要約");
   await tick();
-  check(sent.length===0 && text().includes("未保存") && !preview().includes("新しい要約"),"no autosave");
-  await click("この文章を保存する");
+  check(sent.length===0 && text().includes("保存していない変更があります") && !preview().includes("新しい要約"),"no autosave");
+  await click("文章を保存する");
   check(sent.length===1 && sent[0].name==="save_export_profile" && sent[0].p_expected_version===1 &&
     JSON.stringify(sent[0].p_text)===JSON.stringify({summary:"新しい要約",education:"",qualifications:"",selfPr:""}),
     "only four fields");
@@ -1326,15 +1327,16 @@ async function outputTests(App) {
   await click("もう一度読み込む");
   await wait(()=>preview().includes("先に保存した文章"),"compare saved");
   check($("#exp-summary").value==="新しい要約" && sent.length===1,"keep draft, no retry");
-  await click("この文章を保存する");
+  check(button("保存済みの文章に戻す")?.nextElementSibling?.textContent==="いま編集中の文章は消えます。","revert note");
+  await click("文章を保存する");
   check(sent.length===2 && sent[1].p_expected_version===2,"use refreshed version");
   reply(ok(null));
   await wait(()=>button("最新の内容を読み込む"),"unknown outcome");
   check(!preview().includes("新しい要約"),"unknown is not saved");
   await click("最新の内容を読み込む");
-  await wait(()=>button("この文章を保存する"),"reload after unknown");
+  await wait(()=>button("文章を保存する"),"reload after unknown");
   check(sent.length===2,"no automatic resubmission");
-  await click("この文章を保存する");
+  await click("文章を保存する");
   data.plans.version=3;
   data.plans.assumptions.exportProfile=sent[2].p_text;
   reply(ok(3));

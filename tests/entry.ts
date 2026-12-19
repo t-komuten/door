@@ -45,8 +45,10 @@ for (const token of ["要約&lt;script&gt;","合成校","合成資格","<ol><li>
   assert.ok(career.includes(token) && !record.includes(token));
 assert.deepEqual(exportText({summary:12,education:null}),{summary:"",education:"",qualifications:"",selfPr:""});
 const empty=outputFacts([],[],null,exportText(null));
-assert.ok(buildRecordHtml(empty.record,"").includes("まだありません"));
-assert.ok(buildCareerHtml(empty.career,"").includes("まだありません"));
+// 6D文言修正 I1: 経歴0件は紙面に見出しごと出さない。文書名のヘッダーは残る。
+const emptyRecord=buildRecordHtml(empty.record,""), emptyCareer=buildCareerHtml(empty.career,"");
+assert.ok(emptyRecord.includes("<h1>実績の1枚</h1>") && !emptyRecord.includes("<h2>経歴</h2>") && !emptyRecord.includes("まだありません"));
+assert.ok(emptyCareer.includes("<h1>職務経歴書</h1>") && !emptyCareer.includes("<h2>職務経歴</h2>") && !emptyCareer.includes("まだありません"));
 
 // コンパイル時の負例。候補・会話・計画をそのまま受け取れるようにすると失敗する。
 function invalidInputs() {

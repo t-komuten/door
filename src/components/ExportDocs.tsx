@@ -7,7 +7,7 @@ import { exportStatus } from "../lib/submission";
 const titles = { record:"実績の1枚", career:"職務経歴書" };
 const labels = {
   summary:"職務要約（職務経歴書の冒頭に出ます）", education:"学歴（1行に1つ）",
-  qualifications:"資格・免許（1行に1つ）", selfPr:"自己PR（1行が1項目になります）",
+  qualifications:"資格・免許（1行に1つ）", selfPr:"自己PR（1行に1項目）",
 };
 
 export default function ExportDocs({ facts, close, read, save }: {
@@ -44,11 +44,11 @@ export default function ExportDocs({ facts, close, read, save }: {
     setPhase(result);
   }
   function leave(next:()=>void) {
-    if (!dirty || window.confirm("保存していない文章を破棄しますか？")) next();
+    if (!dirty || window.confirm("保存していない変更を消しますか？保存済みの文章はそのまま残ります。")) next();
   }
   return <section className="output">
     <div className="output-head">
-      <h1 ref={heading} tabIndex={-1}>今の材料</h1>
+      <h1 ref={heading} tabIndex={-1}>実績の1枚・職務経歴書</h1>
       <button disabled={busy} onClick={() => leave(close)}>いまの私に戻る</button>
     </div>
     <div className="output-pair">
@@ -60,9 +60,9 @@ export default function ExportDocs({ facts, close, read, save }: {
         <p>経歴はまだありません。</p>
         <button disabled={busy} onClick={() => leave(read)}>書類を選ぶ</button>
       </div>}
-      <label htmlFor="exp-name">氏名（出力用）</label>
+      <label htmlFor="exp-name">氏名</label>
       <input id="exp-name" autoComplete="off" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
-      <p>氏名はここで入れるだけで、保存されません。</p>
+      <p>氏名は保存されません。この画面を開くたびに入れてください。</p>
       {kind==="career" && <details>
         <summary>職務経歴書の文章を編集</summary>
         {textKeys.map(key => <div key={key}>
@@ -75,13 +75,14 @@ export default function ExportDocs({ facts, close, read, save }: {
             }} />
         </div>)}
       </details>}
-      {dirty && !busy && <p role="status">文章に未保存の変更があります。職務経歴書のプレビュー・印刷・ダウンロードに反映するには、文章を保存してください。</p>}
+      {dirty && !busy && <p role="status">保存していない変更があります。職務経歴書のプレビュー・印刷・ダウンロードには、保存した文章だけが出ます。</p>}
       {status.message && <p role="status">{status.message}</p>}
       {compare && <button onClick={() => {edit(saved); setPhase({kind:"clean"});}}>保存済みの文章に戻す</button>}
+      {compare && <p>いま編集中の文章は消えます。</p>}
       {status.reload && (reload==="conflict" || reload==="uncertain") ?
         <button onClick={() => submit(reload)}>{status.reload}</button> :
         kind==="career" && dirty && <button className="save-text" disabled={disabled}
-          onClick={() => submit(local)}>この文章を保存する</button>}
+          onClick={() => submit(local)}>文章を保存する</button>}
     </div>
     <div className="output-pair">
       <button onClick={() => frame.current?.contentWindow?.print()}>印刷／PDF</button>

@@ -91,7 +91,7 @@ function jobs(rows:Job[]) {
     return `${heading ? `<h3>${heading}</h3>` : ""}
       ${period ? `<div class="dates">${period}</div>` : ""}
       ${paragraph(c.summary)}${list(c.achievements)}`;
-  }).join("") || "<p>まだありません</p>";
+  }).join("");
 }
 function skills(rows:Skill[]) {
   if (!rows.length) return "";
@@ -104,7 +104,7 @@ function skills(rows:Skill[]) {
 
 export function buildRecordHtml(facts:OutputFacts["record"], name:string) {
   return paper("実績の1枚",name,
-    section("今の仕事・役割",paragraph(facts.currentJobTitle)) +
+    section("現在の仕事・役割",paragraph(facts.currentJobTitle)) +
     section("経歴",jobs(facts.careers)) + section("スキル",skills(facts.skills)), "record");
 }
 export function buildCareerHtml(facts:OutputFacts["career"], name:string) {
