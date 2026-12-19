@@ -1,106 +1,139 @@
-// 履歴書・職務経歴書の出力。生成はブラウザ内で完結し、サーバーに保存しない。
-// 注意（H-11）: anonymous は氏名欄と会社名ラベルだけを伏せる旧実装で、自由文・学歴・
-// 収入はそのまま出る。画面からは使わないこと。再開するなら自由文の置換・学歴と収入の
-// 扱い・プレビュー確認まで作ってから。
-// 職務経歴書は決めたフォーマット（グレーの帯・スキル表・番号付き自己PR・会社別ブロック）に寄せる。
-import { esc, manYen } from "./format";
-import { SKILL_LABELS, type Assumptions, type Career, type SalaryYear, type UserSkill } from "./types";
+import { esc } from "./format";
+import { SKILL_LABELS, type Career, type UserSkill } from "./types";
+import { exportText } from "./exportText";
+import { requireLoadedOutput, type LoadedOutput } from "./userData";
 
-export interface ExportInput {
-  name: string; // 出力時だけ入力。DBには保存しない
-  anonymous: boolean;
-  includeIncome: boolean;
-  careers: Career[];
-  skills: UserSkill[];
-  salary: SalaryYear[];
-  exportProfile: NonNullable<Assumptions["exportProfile"]>;
-  dateLabel: string;
+export { exportText, textKeys, type ExportText } from "./exportText";
+
+// private メンバーは展開コピーの型に残らない。実行時はこのモジュールで
+// 登録したオブジェクトそのものと文書の種類を照合する。
+declare class Approved { private readonly approved: void }
+type DocumentKind = "record" | "career";
+const approved = new WeakMap<object, DocumentKind>();
+
+function seal<T extends object>(kind:DocumentKind, value:T):Readonly<T> & Approved {
+  approved.set(value,kind);
+  return Object.freeze(value) as Readonly<T> & Approved;
 }
-const companyLabel = (c: Career, i: number, anon: boolean) =>
-  anon ? `${String.fromCharCode(65 + i)}社` : (c.company_name || "（会社名未入力）");
-const period = (c: Career) => `${c.start_ym ?? ""} 〜 ${c.end_ym ?? "現在"}`;
-const lines = (s?: string) => (s ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-const levelDots = (level: number | null) =>
-  level ? "●".repeat(Math.min(5, level)) + "○".repeat(Math.max(0, 5 - level)) : "—";
-
-const BASE_CSS = `
-  body{font-family:"Hiragino Sans","Noto Sans JP",sans-serif;color:#16233c;margin:40px;line-height:1.7;font-size:14px}
-  h1{font-size:22px;letter-spacing:.2em;text-align:center}
-  h2{font-size:16px;border-bottom:2px solid #13294b;padding-bottom:4px;margin-top:28px}
-  table{width:100%;border-collapse:collapse;margin:12px 0}
-  th,td{border:1px solid #b9c6da;padding:8px 10px;text-align:left;vertical-align:top}
-  th{background:#eef2f8;width:22%}
-  .band{background:#e8ecf2;padding:18px 20px;border-top:4px solid #13294b}
-  .band .date{text-align:right;color:#45536b}
-  .band .name{font-size:24px;font-weight:700}
-  .company{font-size:16px;font-weight:700;margin-top:24px}
-  .period{color:#45536b;font-weight:400;font-size:13px}
-  ul{margin:6px 0 6px 18px;padding:0}
-  @media print{body{margin:16mm}}
-`;
-const wrap = (title: string, body: string) =>
-  `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${BASE_CSS}</style></head><body>${body}</body></html>`;
-
-function incomeTable(salary: SalaryYear[]): string {
-  if (!salary.length) return "";
-  const rows = [...salary].sort((a, b) => a.year - b.year)
-    .map((s) => `<tr><td>${s.year}年</td><td>${manYen(s.gross_yen)}</td><td>${manYen(s.take_home_yen)}</td></tr>`).join("");
-  return `<h2>収入の推移</h2><table><tr><th>年</th><th>額面</th><th>手取り</th></tr>${rows}</table>`;
+function requireApproved(kind:DocumentKind, facts:object) {
+  if (approved.get(facts)!==kind) throw new TypeError("出力する正本を確認できません。");
 }
 
-export function buildResumeHtml(i: ExportInput): string {
-  const edu = lines(i.exportProfile.education).map((l) => `<tr><td colspan="2">${esc(l)}</td></tr>`).join("");
-  const jobs = i.careers.map((c, idx) =>
-    `<tr><td>${esc(period(c))}</td><td>${esc(companyLabel(c, idx, i.anonymous))}${c.title ? `（${esc(c.title)}）` : ""}</td></tr>`).join("");
-  const quals = lines(i.exportProfile.qualifications).map((l) => `<li>${esc(l)}</li>`).join("");
-  return wrap("履歴書", `
-    <h1>履 歴 書</h1>
-    <p style="text-align:right">${esc(i.dateLabel)}現在</p>
-    <table><tr><th>氏名</th><td>${esc(i.anonymous ? "（匿名）" : i.name || "（未入力）")}</td></tr></table>
-    <h2>学歴・職歴</h2>
-    <table>${edu}${jobs || '<tr><td colspan="2">（未入力）</td></tr>'}</table>
-    ${quals ? `<h2>資格・免許</h2><ul>${quals}</ul>` : ""}
-    ${i.exportProfile.selfPr ? `<h2>自己PR</h2><p>${esc(i.exportProfile.selfPr).replace(/\n/g, "<br>")}</p>` : ""}
-    ${i.includeIncome ? incomeTable(i.salary) : ""}`);
+type Job = Pick<Career,"company_name"|"start_ym"|"end_ym"|"title"|"summary"> &
+  { readonly achievements:readonly string[] };
+type Skill = Pick<UserSkill,"category_code"|"level"|"note">;
+
+// 読み込んだ正本の行から出力欄だけを複製。候補、計画全体、フォームの下書きは受け取らない。
+export function outputFacts(careers:readonly Career[], skills:readonly UserSkill[],
+  job:LoadedOutput["job"], saved:LoadedOutput["saved"]) {
+  requireLoadedOutput(job,saved);
+  // 同じ正本を参照したまま行や入れ子の配列を書き換えることも防ぐ。
+  const work = {
+    careers:Object.freeze(careers.map(({company_name,start_ym,end_ym,title,summary,achievements})=>
+      Object.freeze({company_name,start_ym,end_ym,title,summary,achievements:Object.freeze([...achievements])}))),
+    skills:Object.freeze(skills.map(({category_code,level,note})=>Object.freeze({category_code,level,note}))),
+  };
+  return {
+    record:seal("record",{...work,currentJobTitle:job.title}),
+    career:seal("career",{...work,profile:Object.freeze(exportText(saved))}),
+  };
+}
+export type OutputFacts = ReturnType<typeof outputFacts>;
+
+const css = `
+  @page {size:A4; margin:17mm 18mm}
+  * {box-sizing:border-box}
+  body {margin:0 auto; color:#1e2a5a; background:white; font:10.5pt/1.75 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;
+    overflow-wrap:anywhere; line-break:strict}
+  header {border-top:4px solid; border-bottom:1px solid; padding:12px 0; break-after:avoid}
+  h1,h2,h3,p,ol,ul {margin:0}
+  h1 {font-size:18pt; letter-spacing:.09em}
+  h2 {font-size:13pt; border-bottom:1px solid; margin:20px 0 6px; padding-bottom:3px}
+  h3 {font-size:11.5pt; margin-top:11px}
+  h2,h3,.dates {break-after:avoid}
+  .date {float:right; font-size:9pt; margin-top:10px}
+  .name {font-size:13pt; font-weight:bold; clear:both}
+  p,li,td,h3 {white-space:pre-wrap; orphans:2; widows:2}
+  p,ul,ol {margin-top:4px}
+  ul,ol {padding-left:1.6em}
+  table {width:100%; table-layout:fixed; border-collapse:collapse; margin-top:10px}
+  th,td {padding:6px 9px; text-align:left; vertical-align:top; border:1px solid #1e2a5a66}
+  th {background:#1e2a5a09}
+  th:first-child {width:27%}
+  th:nth-child(2) {width:16%}
+  tr {break-inside:avoid}
+  .record {font-size:10pt; line-height:1.6}
+  .record h2 {margin-top:13px}
+  @media screen {
+    body {max-width:174mm; padding:22px}
+    @media(max-width:450px) {
+      body {font-size:13px; padding:15px}
+      .date {float:none; margin-top:0; text-align:right}
+      th,td {font-size:12px; padding:5px}
+      th:nth-child(2) {width:21%}
+    }
+  }`;
+
+function paper(title:string, name:string, content:string, kind:keyof OutputFacts) {
+  const date = new Date().toLocaleDateString("ja-JP",{year:"numeric",month:"long",day:"numeric"});
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>${title}</title><style>${css}</style></head><body class="${kind}">
+<header><div class="date">${esc(date)}</div><h1>${title}</h1><p class="name">${esc(name)}</p></header>
+${content}</body></html>`;
 }
 
-export function buildCareerHtml(i: ExportInput): string {
-  const skillRows = i.skills.map((s) =>
-    `<tr><td>${esc(SKILL_LABELS[s.category_code] ?? s.category_code)}</td><td>${levelDots(s.level)}</td><td>${esc(s.note)}</td></tr>`).join("");
-  const pr = lines(i.exportProfile.selfPr).map((l, idx) => `<p>${idx + 1}. ${esc(l)}</p>`).join("");
-  const jobs = i.careers.map((c, idx) => {
-    const ach = (c.achievements ?? []).map((a) => {
-      const t = a.trim();
-      if (t.startsWith("■")) return `<p><strong>${esc(t)}</strong></p>`;
-      return `<li>${esc(t.replace(/^・/, ""))}</li>`;
-    }).join("");
-    const hasLi = ach.includes("<li>");
-    return `<div class="company">${esc(companyLabel(c, idx, i.anonymous))}${c.title ? `　${esc(c.title)}` : ""}
-      <span class="period">${esc(period(c))}</span></div>
-      ${c.summary ? `<p>${esc(c.summary).replace(/\n/g, "<br>")}</p>` : ""}
-      ${ach ? (hasLi ? `<ul>${ach}</ul>` : ach) : ""}`;
+function section(title:string, content:string) {
+  return content ? `<h2>${title}</h2>${content}` : "";
+}
+function paragraph(text:string|null) {
+  return text ? `<p>${esc(text)}</p>` : "";
+}
+function list(items:readonly string[], tag:"ol"|"ul"="ul") {
+  const rows=items.filter(s=>s.trim()).map(s=>`<li>${esc(s)}</li>`).join("");
+  return rows ? `<${tag}>${rows}</${tag}>` : "";
+}
+function jobs(rows:readonly Job[]) {
+  return rows.map(c=>{
+    const heading=[c.company_name,c.title].filter(Boolean).map(esc).join("　");
+    const start=esc(c.start_ym), end=esc(c.end_ym);
+    const period=start && end ? `${start} 〜 ${end}` : start || end ? `${start}〜${end}` : "";
+    return `${heading ? `<h3>${heading}</h3>` : ""}
+      ${period ? `<div class="dates">${period}</div>` : ""}
+      ${paragraph(c.summary)}${list(c.achievements)}`;
   }).join("");
-  return wrap("職務経歴書", `
-    <div class="band"><div class="date">${esc(i.dateLabel)}</div>
-      <div class="name">${esc(i.anonymous ? "氏名（匿名）" : i.name || "（氏名未入力）")}</div>
-      ${i.exportProfile.summary ? `<p>${esc(i.exportProfile.summary).replace(/\n/g, "<br>")}</p>` : ""}</div>
-    ${skillRows ? `<h2>スキル・経験</h2><table><tr><th>カテゴリ</th><th>レベル</th><th>内容</th></tr>${skillRows}</table>` : ""}
-    ${pr ? `<h2>自己PR</h2>${pr}` : ""}
-    <h2>職務経歴</h2>${jobs || "<p>（未入力）</p>"}
-    ${i.includeIncome ? incomeTable(i.salary) : ""}`);
+}
+function skills(rows:readonly Skill[]) {
+  if (!rows.length) return "";
+  return `<table><thead><tr><th>カテゴリ</th><th>レベル</th><th>内容</th></tr></thead><tbody>${
+    rows.map(s=>{
+      const label=Object.hasOwn(SKILL_LABELS,s.category_code) ? SKILL_LABELS[s.category_code] : s.category_code;
+      return `<tr><td>${esc(label)}</td><td>${esc(String(s.level ?? "—"))}</td><td>${esc(s.note)}</td></tr>`;
+    }).join("")}</tbody></table>`;
 }
 
-export function downloadHtml(filename: string, html: string) {
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
+export function buildRecordHtml(facts:OutputFacts["record"], name:string) {
+  requireApproved("record",facts);
+  return paper("実績の1枚",name,
+    section("現在の仕事・役割",paragraph(facts.currentJobTitle)) +
+    section("経歴",jobs(facts.careers)) + section("スキル",skills(facts.skills)), "record");
 }
-export function printHtml(html: string) {
-  const w = window.open("", "_blank");
-  if (!w) return;
-  w.document.write(html);
-  w.document.close();
-  w.focus();
-  w.print();
+export function buildCareerHtml(facts:OutputFacts["career"], name:string) {
+  requireApproved("career",facts);
+  const {summary,education,qualifications,selfPr}=facts.profile;
+  return paper("職務経歴書",name,
+    section("職務要約",paragraph(summary)) + section("職務経歴",jobs(facts.careers)) +
+    section("活かせる経験・スキル",skills(facts.skills)) +
+    section("学歴",list(education.split("\n"))) + section("資格・免許",list(qualifications.split("\n"))) +
+    section("自己PR",list(selfPr.split("\n"),"ol")), "career");
+}
+
+export function downloadHtml(kind:keyof OutputFacts, html:string) {
+  const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+  const a=document.createElement("a");
+  a.href=url;
+  a.download=kind==="record" ? "実績の1枚.html" : "職務経歴書.html";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
 }

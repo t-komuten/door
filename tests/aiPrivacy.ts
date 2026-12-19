@@ -192,9 +192,12 @@ assert.ok(sql.includes("salary_history_user_year_unique"));
 assert.ok(sql.includes("同じ利用者・同じ年の複数行があります"));
 
 const exportUi = readFileSync("src/components/ExportDocs.tsx", "utf8");
-assert.ok(exportUi.includes("anonymous: false"));
-assert.equal(exportUi.includes("匿名版にする"), false);
-assert.ok(exportUi.includes("匿名版は招待テストでは出しません"));
+// 6D A16・案B。旧注意書きと固定フラグの削除に伴い、経路そのものの不在を検査。
+// 再レビュー修正（ラウンド2）R1。切り出した文章4項目の抽出も引き続き検査する。
+const outputCode = exportUi + readFileSync("src/lib/exportDocs.ts","utf8") + readFileSync("src/lib/exportText.ts","utf8");
+assert.ok(!/buildResumeHtml|anonymous|匿名版|includeIncome|収入の推移|SalaryYear|履歴書/.test(outputCode));
+assert.ok(!/localStorage|sessionStorage|indexedDB|console\.|location\.|fetch\(|\.rpc\(|document\.cookie|history\./.test(outputCode));
+assert.ok(!/name|salary|careers|skills/i.test(readFileSync("src/lib/exportSave.ts","utf8")));
 
 const handling = readFileSync("src/components/DataHandling.tsx", "utf8");
 for (const phrase of ["原本は、D.O.O.R.のサーバーに保存しません", "Google Gemini API",

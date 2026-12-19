@@ -1,3 +1,5 @@
+import { exportText, type ExportText } from "./exportText";
+import { readPlan } from "./readAdapter";
 import { FIELD_KEYS, FIELD_STATES, FIELD_ORIGINS, CONFIDENCES, type FieldStateRow } from "./fieldStates";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Assumptions, Career, Profile, SalaryYear, UserSkill } from "./types";
@@ -98,18 +100,65 @@ export function normalizeSnapshot(userId: string, { profile, plan, fieldStates }
   }) };
 }
 
+// 出力用の値は、本人と版を検査したDB読込の時点で固定する。
+// 正規化だけした値や、後で編集・複製したスナップショットからは発行しない。
+declare class LoadedJob { private readonly loadedJob: void; readonly title: string | null }
+declare class SavedProfile { private readonly savedProfile: void }
+export type LoadedOutput = Readonly<{ job: LoadedJob; saved: Readonly<ExportText> & SavedProfile }>;
+const outputBySnapshot = new WeakMap<Snapshot, LoadedOutput>();
+const savedByJob = new WeakMap<LoadedJob, LoadedOutput["saved"]>();
+
+function captureOutput(snapshot: Snapshot) {
+  const { profile, fieldStates } = snapshot;
+  const { currentJobTitle, fields } = readPlan({profile, fieldStates, assumptions:null});
+  const { state, origin } = fields.current_job_title;
+  const approved = state==="legacy" || state==="confirmed" &&
+    (origin==="direct" || origin==="document_actual");
+  const job = Object.freeze({title:approved ? currentJobTitle : null}) as LoadedJob;
+  const saved = Object.freeze(exportText(snapshot.assumptions.exportProfile)) as LoadedOutput["saved"];
+  outputBySnapshot.set(snapshot, Object.freeze({job, saved}));
+  savedByJob.set(job, saved);
+}
+
+export function loadedOutput(snapshot: Snapshot): LoadedOutput {
+  const output = outputBySnapshot.get(snapshot);
+  if (!output) throw new TypeError("出力する正本を確認できません。");
+  return output;
+}
+
+// 職種と文章は同じ読込で取得した組だけ。別の版・利用者の値や展開コピーも拒否する。
+export function requireLoadedOutput(job: LoadedJob, saved: LoadedOutput["saved"]) {
+  if (!saved || savedByJob.get(job)!==saved) throw new TypeError("出力する正本を確認できません。");
+}
+
 // 4Dの初回と保存後は、旧画面の編集状態を経由せず正本3点だけを取り直す。
 export async function reloadSnapshot(client: SupabaseClient, userId: string): Promise<LoadUserDataResult<Snapshot>> {
   const [profile, plan, fieldStates] = await Promise.all([
     client.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
+    // 1利用者1計画（unique）。「最新行」を選んで重複を覆い隠さない。
     client.from("plans").select("*").eq("user_id", userId).maybeSingle(),
     client.from("field_states").select("*").eq("user_id", userId),
   ]);
-  return normalizeSnapshot(userId, { profile, plan, fieldStates });
+  const core = normalizeSnapshot(userId, { profile, plan, fieldStates });
+  if (core.ok) captureOutput(core.data);
+  return core;
+}
+
+export async function loadUserData(client: SupabaseClient, userId: string): Promise<LoadUserDataResult> {
+  const [core, careers, skills, salary] = await Promise.all([
+    reloadSnapshot(client, userId),
+    client.from("careers").select("*").eq("user_id", userId).order("sort_order"),
+    client.from("user_skills").select("*").eq("user_id", userId),
+    client.from("salary_history").select("*").eq("user_id", userId).order("year"),
+  ]);
+  return combineLoadedData(userId, core, {careers, skills, salary});
 }
 
 export function normalizeLoadedUserData(userId: string, results: CoreResults & ListResults): LoadUserDataResult {
-  const core = normalizeSnapshot(userId, results);
+  return combineLoadedData(userId, normalizeSnapshot(userId, results), results);
+}
+
+function combineLoadedData(userId: string, core: LoadUserDataResult<Snapshot>, results: ListResults): LoadUserDataResult {
   if (!core.ok) return core;
   const lists = normalizeLists(userId, results);
   if (!lists.ok) return lists;

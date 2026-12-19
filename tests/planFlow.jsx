@@ -51,9 +51,9 @@ function type(el,value) {
 }
 const root = createRoot($("#root"));
 let id=0;
-async function start(App,profile=null,fields=[],assumptions={},salary_history=[]) {
+async function start(App,profile=null,fields=[],assumptions={},salary_history=[],rows={}) {
   data={profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
-    careers:[],user_skills:[],salary_history};
+    careers:[],user_skills:[],salary_history,...rows};
   reloadError=false;
   sent.length=0;
   root.render(<App key={++id} />);
@@ -780,6 +780,8 @@ async function documentTests(App) {
       }
       data.field_states=[...data.field_states.filter(f=>f.field_key!==c.field_key),
         {...row(c.field_key),version:(d.version??0)+1,origin:c.origin,confidence:c.confidence}];
+      if(c.field_key==="current_job_title") data.profiles={...owner,...data.profiles,
+        current_job_title:v.title,version:(data.profiles?.version??0)+1};
       if(c.field_key==="current_income") data.profiles={...owner,...data.profiles,
         current_income_yen:v.yen,version:(data.profiles?.version??0)+1};
     }
@@ -1055,6 +1057,12 @@ async function documentTests(App) {
       } else {
         await wait(()=>$(".tabs"),"S1 complete");
         check(allRead() && text().includes(rows?"合成経歴":"540万円"),"S1 both paths");
+        if(rows) {
+          await click("実績の1枚・職務経歴書");
+          await wait(()=>$(".output iframe")?.contentDocument?.body?.innerText.includes("合成スキル"),"approved rows");
+          check($(".output iframe").contentDocument.body.innerText.includes("合成経歴"),"approved career");
+          await click("いまの私に戻る");
+        }
       }
     }
   }
@@ -1182,6 +1190,20 @@ async function documentTests(App) {
   await click(restoreLabel); await wait(()=>button("使う"),"pending");
   check(!text().includes("合成の役割") && !text().includes("a@example.com"),"discard draft");
   await click("閉じる");
+  await click("実績の1枚・職務経歴書");
+  await wait(()=>$(".output iframe")?.contentDocument?.body?.innerText.includes("実績の1枚"),"after discarded draft");
+  check(!/合成の役割|開発|a@example/.test($(".output iframe").contentDocument.body.innerText),"no pending title or draft");
+  await click("いまの私に戻る");
+  // 再レビュー修正（ラウンド2）R1。直前に除外された同じ職種を本人が承認した後に出力する。
+  await click(restoreLabel);
+  const jobChoice='[data-field="current_job_title"] button';
+  await wait(()=>button("使う",jobChoice),"pending job");
+  await click("使う",jobChoice);
+  await click("確定する");
+  await wait(()=>$(".tabs"),"job approved");
+  await click("実績の1枚・職務経歴書");
+  await wait(()=>$(".output iframe")?.contentDocument?.body?.innerText.includes("開発"),"approved job in record");
+  await click("いまの私に戻る");
   claims.clear();
   await gate();
   draft={kind:"withholding",unreadable:true};
@@ -1246,7 +1268,109 @@ async function promptTab(App,{prompt,tab,delayRead}) {
   }
 }
 
+async function outputTests(App) {
+  const preview=()=>$(".output iframe")?.contentDocument?.body?.innerText ?? "";
+  const headings=()=>Array.from($(".output iframe")?.contentDocument?.querySelectorAll("h2") ?? [],h=>h.textContent);
+  async function openOutput() {
+    await click("いまの私",".tabs button");
+    await click("実績の1枚・職務経歴書");
+    await wait(()=>preview().includes("実績の1枚"),"preview");
+    check(!$(".tabs") && $("#exp-name").value==="","output only, no restored name");
+  }
+  const profile={age:40,current_income_yen:9876543,current_job_title:"正本の職種"};
+  await start(App,profile,[row("age"),{...row("current_job_title"),state:"unconfirmed"}]);
+  await openOutput();
+  check(!preview().includes("まだありません") && !headings().includes("経歴") && !preview().includes("正本の職種"),"empty record");
+  if(window.testOutput==="reload") {
+    // 再レビュー修正（ラウンド2）R2。直前に別の氏名を表示していた画面を再読込。
+    const frame=$(".output iframe");
+    check($("#exp-name").value==="" && frame.contentDocument.querySelector(".name")?.textContent==="" &&
+      !frame.srcdoc.includes("SYNTHETIC-RELOAD-NAME") && !preview().includes("SYNTHETIC-RELOAD-NAME"),
+      "reload clears name from input and preview");
+    type($("#exp-name"),"SYNTHETIC-OUTPUT-NAME");
+    await tick();
+    await click("いまの私に戻る");
+    await click("実績の1枚・職務経歴書");
+    check($("#exp-name").value==="","name cleared on leaving");
+    authChange("SIGNED_OUT",null);
+    await wait(()=>!$(".output"),"logout clears output");
+    return;
+  }
+  await click("職務経歴書");
+  await wait(()=>preview().includes("職務経歴書") && !headings().includes("職務経歴") && !preview().includes("まだありません"),"empty career");
+  await click("書類を選ぶ");
+  check($("input[type=file]") && button("職務経歴書"),"existing import");
+  const careers=Array.from({length:5},(_,i)=>({...owner,company_name:"合成会社"+i,
+    title:"合成の役割"+i,start_ym:"201"+i+"-04",end_ym:"201"+(i+1)+"-03",sort_order:i,
+    summary:"長い文章の折り返しと改ページの確認。".repeat(19)+"ABC".repeat(70),
+    achievements:Array.from({length:18},(_,j)=>"達成項目"+i+"-"+j+" 業務の見直し")}));
+  const user_skills=[{...owner,category_code:"management",level:4,note:"本人の言葉",source:"document_actual"}];
+  const assumptions={targetAssetsYen:54321678,targetIncomeYen:65432178,route:"道専用",chat:"会話専用",
+    nextStep:"一歩専用",storyNow:"仮案専用",exportProfile:{summary:"正本の要約",name:"旧識別子"}};
+  await start(App,profile,[row("age"),{...row("current_job_title"),origin:"document_actual"}],
+    assumptions,[{...owner,year:2025,gross_yen:7654321}],{careers,user_skills,
+      field_candidates:[{state:"pending",title:"未承認専用"},{state:"not_chosen",title:"不採用専用"}]});
+  await openOutput();
+  const name="SYNTHETIC-OUTPUT-NAME";
+  type($("#exp-name"),name);
+  await wait(()=>preview().includes(name),"name");
+  const checkPreview=()=>{
+    const page=$(".output iframe").contentDocument.documentElement;
+    check(page.scrollWidth<=page.clientWidth && page.scrollHeight>page.clientHeight,"scrollable preview");
+    check(preview().includes("達成項目4-17") && preview().includes("本人の言葉"),"all rows");
+    check(!/専用|正本外|9876543|54321678|65432178|7654321|旧識別子|document_actual/.test(preview()),"canonical");
+  };
+  checkPreview();
+  check(preview().includes("正本の職種") && !preview().includes("正本の要約"),"record only");
+  await click("職務経歴書");
+  await wait(()=>preview().includes("正本の要約"),"career only");
+  check(!preview().includes("正本の職種"),"current job record only");
+  $(".output summary").click();
+  type($("#exp-summary"),"新しい要約");
+  await tick();
+  check(sent.length===0 && text().includes("保存していない変更があります") && !preview().includes("新しい要約"),"no autosave");
+  await click("文章を保存する");
+  check(sent.length===1 && sent[0].name==="save_export_profile" && sent[0].p_expected_version===1 &&
+    JSON.stringify(sent[0].p_text)===JSON.stringify({summary:"新しい要約",education:"",qualifications:"",selfPr:""}),
+    "only four fields");
+  reply({error:{message:"計画の更新が競合しました"}});
+  await wait(()=>button("最新の内容を読み込む"),"conflict");
+  data.plans.version=2;
+  data.plans.assumptions.exportProfile.summary="先に保存した文章";
+  reloadError=true;
+  await click("最新の内容を読み込む");
+  await wait(()=>button("もう一度読み込む"),"failed read");
+  reloadError=false;
+  await click("もう一度読み込む");
+  await wait(()=>preview().includes("先に保存した文章"),"compare saved");
+  check($("#exp-summary").value==="新しい要約" && sent.length===1,"keep draft, no retry");
+  check(button("保存済みの文章に戻す")?.nextElementSibling?.textContent==="いま編集中の文章は消えます。","revert note");
+  await click("文章を保存する");
+  check(sent.length===2 && sent[1].p_expected_version===2,"use refreshed version");
+  reply(ok(null));
+  await wait(()=>button("最新の内容を読み込む"),"unknown outcome");
+  check(!preview().includes("新しい要約"),"unknown is not saved");
+  await click("最新の内容を読み込む");
+  await wait(()=>button("文章を保存する"),"reload after unknown");
+  check(sent.length===2,"no automatic resubmission");
+  await click("文章を保存する");
+  data.plans.version=3;
+  data.plans.assumptions.exportProfile=sent[2].p_text;
+  reply(ok(3));
+  await wait(()=>preview().includes("新しい要約") && text().includes("文章を保存しました"),"saved");
+  type($("#exp-summary"),"正本外の文章");
+  await tick();
+  $(".output summary").click();
+  checkPreview();
+  let printed;
+  $(".output iframe").contentWindow.print=()=>{printed=preview();};
+  await click("印刷／PDF");
+  check(printed.includes("新しい要約") && !printed.includes("正本外"),"print saved only");
+  check(!JSON.stringify([sent,data,location.href,localStorage,sessionStorage,history.state]).includes(name),"name private");
+}
+
 import("../src/App").then(({default:App})=>{
+  if(window.testOutput) return outputTests(App);
   if(window.testPrompt) return promptTab(App,window.testPrompt);
   return window.testDocuments?documentTests(App):exercise(App);
 }).then(()=>{

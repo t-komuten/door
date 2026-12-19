@@ -1,3 +1,8 @@
+import { useState } from "react";
+import { outputFacts } from "../lib/exportDocs";
+import { loadedOutput } from "../lib/userData";
+import type { ExportSave } from "../lib/exportSave";
+import ExportDocs from "./ExportDocs";
 import { futureYears, type StoryKey } from "../lib/fieldDefinitions";
 import { fieldDisplay, labels } from "../lib/fieldDisplay";
 import { hasAnswer } from "../lib/fieldSave";
@@ -121,10 +126,23 @@ export function Future(props: MoneyProps) {
   </>}</MoneyPage>;
 }
 
-export function Me({ careers, ...props }: MoneyProps & { careers: Career[] }) {
-  return <MoneyPage props={props} hideTapNote>{view => {
+export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Career[]; saveText?: ExportSave }) {
+  const [output, showOutput] = useState(false);
+  return <MoneyPage props={output ? {...props, tabs:undefined} : props} hideTapNote>{view => {
     const { m, edit } = view;
     const { currentJobTitle } = readPlan(view.snapshot);
+    if (output && saveText && view.documents) {
+      const { job, saved } = loadedOutput(view.snapshot);
+      const facts = outputFacts(careers, view.documents.lists.skills, job, saved);
+      return <ExportDocs facts={facts} close={() => showOutput(false)}
+        read={() => { showOutput(false); view.openDocuments?.(false); }}
+        save={async action => {
+          const result = await saveText(view.snapshot, action);
+          if ((result.kind==="success" || result.kind==="compare") && props.client.latest)
+            view.refresh(props.client.latest);
+          return result;
+        }} />;
+    }
     const facts = (["age", "family", "region"] as const).flatMap(key => {
       const f = m.f[key];
       return !pending(f) && hasAnswer(f) ? fieldDisplay(f, m.defs[key]).value || [] : [];
@@ -137,6 +155,12 @@ export function Me({ careers, ...props }: MoneyProps & { careers: Career[] }) {
         <p>今のことが、ここに集まります。直したくなったら、触った1つだけ直せます。</p>
       </section>
       {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
+      {saveText && view.documents && <section className="mp-card">
+        <h2>今の材料</h2>
+        <button className="mp-row" onClick={() => showOutput(true)}>
+          実績の1枚・職務経歴書<span aria-hidden>›</span>
+        </button>
+      </section>}
       <div className="stats">
         {(["current_income","current_assets","monthly_saving"] as const).map(key => {
           const field = m.f[key];

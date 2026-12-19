@@ -98,3 +98,5 @@ echo "0009 concurrent reservations passed"
   -f supabase/migrations/0016_document_review.sql \
   -f supabase/migrations/0017_document_decline_retry.sql \
   -f tests/postgres/document_confirmation.sql
+
+"${db[@]}" -f supabase/migrations/0018_export_profile.sql -f tests/postgres/export_profile.sql
