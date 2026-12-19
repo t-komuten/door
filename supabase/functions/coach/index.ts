@@ -169,9 +169,10 @@ function scaledYen(digits: string, unit: string): number {
 function continuesAmount(text: string, prev: Part, next: Part): boolean {
   if (prev.unit.includes("千") || next.unit.includes("千")) return true;
   if (next.unit) return prev.unit === "億" && next.unit === "万";
-  // 空白のある「2億 345円」も一つの金額。年数・年月・人数などは円の端数にしない。
+  // 空白のある「2億 345円」も一つの金額。
   if (next.suffix) return true;
-  // ¥付きで円を省略した端数は、数の直後が金額の終わりとして読めるときに限る。
+  // 円を省略した端数は「￥5万5,000」のように単位に直結する場合だけ判定する。
+  if (prev.end !== next.start) return false;
   return /^\s*(?:$|[、。！？,!?）」』]|[をとはがのでにへ]|から|まで|ほど|くらい|ぐらい|以上|以下|前後)/.test(text.slice(next.end));
 }
 

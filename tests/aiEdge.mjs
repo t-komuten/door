@@ -531,6 +531,14 @@ async function checkConversation(check) {
     ["￥1億 2,000万 6月の予定", [120000000], 120000006],
     ["￥1億 3年後", [100000000], 100000003],
     ["￥40万 2億円", [400000, 200000000], 400002],
+    // 束7A 再検収修正（ラウンド4）への反映。空白を挟んだ裸の数字は後続の文脈を問わず別扱い。
+    ["￥40万 3", [400000], 400003],
+    ...["、次へ", "。", "！", "？", ",", "!", "?", "）", "」", "』",
+      "を確認", "と比較", "は", "が", "の", "で", "に", "へ",
+      "から", "まで", "ほど", "くらい", "ぐらい", "以上", "以下", "前後",
+    ].map(ending => ["￥40万 3" + ending, [400000], 400003]),
+    ["¥２億　３４５", [200000000], 200000345],
+    ["￥1億 2,000万\n5,000", [120000000], 120005000],
   ]) {
     assert.deepEqual([...shared.extractAmountsYen(text)], expected, text);
     const patch = { history: [user(text)] };
@@ -560,6 +568,12 @@ async function checkConversation(check) {
   await completed({ history: [years] }, { ...amount, yen: 401000 }, null);
   assert.deepEqual(amountsFrom("2026年の目標は￥40万 その後に¥20,000と3万円"), [400000, 20000, 30000]);
   assert.deepEqual(amountsFrom("￥40万 3年後に見直す。￥40万 20万円"), [400000, 200000]);
+
+  // 空白があっても円接尾がある場合と、空白なしで直結した端数は従来どおり。
+  for (const text of ["￥40万 3円", "￥40万3"]) {
+    assert.deepEqual(amountsFrom(text), [400003]);
+    await acceptedAmount({ history: [user(text)] }, 400003);
+  }
 
   // S2: 金額の直後から単語の末尾まで境界を動かす。見えていない部分は送信しない。
   const atBoundary = (phrase, position) => {
