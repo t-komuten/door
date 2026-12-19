@@ -4,20 +4,35 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 
+// 画面で再利用する検査と、単独で動く Edge を同じ合成ケースで照合する。
+function sharedModule(name, imports = {}) {
+  const source = readFileSync(`src/lib/${name}.ts`, "utf8");
+  const exports = {};
+  runInNewContext(ts.transpile(source, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }),
+    { exports, require: path => imports[path] });
+  return exports;
+}
+const fields = sharedModule("fieldStates");
+const shared = sharedModule("coachCheck", { "./fieldStates": fields });
+
 const key = "00000000-0000-4000-8000-000000000001";
 for (const name of ["coach", "extract-document"]) {
   const source = readFileSync(`supabase/functions/${name}/index.ts`, "utf8");
   const script = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
   const coach = name === "coach";
   const body = { consent: true, idempotencyKey: key, ...(coach
-    ? { numbers: { current_income_yen: 1234567 }, words: { scene: "synthetic-text" } }
+    // 束7Aの契約変更。既存の上限・冪等・失敗検査にも必須の話題と履歴を付ける。
+    ? { topic: "monthly_step", history: [{ role: "user", text: "synthetic-history" }],
+        numbers: { current_income_yen: 1234567 }, words: { scene: "synthetic-text" } }
     : { kind: "resume", mimeType: "application/pdf", dataBase64: btoa("%PDF-synthetic") }) };
 
   async function check(status, final, {
     patch, expectedCalls, result = "reserved", allowed = true, output = {}, upstream = 200, malformed = false,
-    failedRpc, rpcStatus = 500,
+    failedRpc, rpcStatus = 500, retryOutput = output, model, inspectRequest, unreadable = false,
+    auth = true, configured = true,
   } = {}) {
     const logs = [], states = [], requests = [];
+    const generations = [], rpcBodies = [];
     const input = { ...body, ...patch };
     const external = "synthetic-private-text fixture@example.invalid " + key + " " + body.dataBase64;
     let reservations = 0, calls = 0, handle;
@@ -28,6 +43,7 @@ for (const name of ["coach", "extract-document"]) {
     };
     const fetch = async (url, init) => {
       requests.push(url);
+      if (coach && url.startsWith("synthetic/rest/")) rpcBodies.push(JSON.parse(init.body));
       if (url.endsWith("/auth/v1/user")) return Response.json({ id: key, email: "fixture@example.invalid" });
       if (url.endsWith("/is_allowlisted")) {
         assert.deepEqual(JSON.parse(init.body), { p_email: "fixture@example.invalid" });
@@ -51,6 +67,7 @@ for (const name of ["coach", "extract-document"]) {
         return rpcReply("finalize_ai_usage", true);
       }
       calls++;
+      if (coach) generations.push(JSON.parse(init.body));
       if (!coach) {
         const request = JSON.parse(init.body);
         const [prompt, file] = request.contents[0].parts;
@@ -69,16 +86,22 @@ for (const name of ["coach", "extract-document"]) {
       if (upstream === 0) throw new Error(external);
       if (upstream !== 200)
         return Response.json({ error: { status: "external", message: external + JSON.stringify(body) } }, { status: upstream });
-      const parts = malformed ? [null] : [{ text: JSON.stringify(output) }];
-      return Response.json({ candidates: [{ content: { parts } }] });
+      const generated = calls === 1 ? output : retryOutput;
+      const parts = malformed ? [null] : [{ text: unreadable ? external : JSON.stringify(generated) }];
+      return Response.json({ candidates: [{ content: { parts } }],
+        usageMetadata: coach ? { promptTokenCount: 7, candidatesTokenCount: 3 } : undefined });
     };
     runInNewContext(script, {
-      Deno: { env: { get: () => "synthetic" }, serve: fn => { handle = fn; } },
+      Deno: { env: { get: k => {
+        if (coach && k === "GEMINI_MODEL") return model;
+        if (!configured && k === "GEMINI_API_KEY") return undefined;
+        return "synthetic";
+      } }, serve: fn => { handle = fn; } },
       fetch, Response, AbortSignal, atob,
       console: new Proxy({}, { get: () => (...args) => logs.push(args) }),
     });
     const response = await handle(new Request("https://example.invalid", {
-      method: "POST", headers: { Authorization: "Bearer synthetic" },
+      method: "POST", headers: auth ? { Authorization: "Bearer synthetic" } : {},
       body: JSON.stringify(input),
     }));
     const reply = await response.json();
@@ -88,9 +111,52 @@ for (const name of ["coach", "extract-document"]) {
     assert.equal(calls, expectedCalls ?? (final ? 1 : 0));
     const expectedLogs = upstream === 200 || upstream === 0 ? []
       : [[coach ? "gemini coach failed" : "gemini extract failed", upstream]];
-    if (failedRpc) expectedLogs.push(["supabase rpc failed", failedRpc, rpcStatus]);
+    if (coach && upstream === 0) expectedLogs.push(["gemini coach failed", "network"]);
+    if (failedRpc) expectedLogs.push(["supabase rpc failed", failedRpc, coach && !rpcStatus ? "network" : rpcStatus]);
     assert.deepEqual(logs, expectedLogs);
-    if (!coach) {
+    if (coach) {
+      // 全リクエストの順序・URLとDBへ送った全引数を照合。例外を捕捉するハンドラの外で検査。
+      const rpc = "synthetic/rest/v1/rpc/";
+      const expected = auth && configured ? ["synthetic/auth/v1/user", rpc + "is_allowlisted"] : [];
+      const bodies = expected.length ? [{ p_email: "fixture@example.invalid" }] : [];
+      if (reservations) {
+        expected.push(rpc + "reserve_ai_usage_v2");
+        bodies.push({ p_user_id: key, p_key: key, p_kind: "coach", p_document_kind: null });
+      }
+      for (const [i, request] of generations.entries()) {
+        expected.push(`https://generativelanguage.googleapis.com/v1beta/models/${model ?? "gemini-3.5-flash-lite"}:generateContent`);
+        assert.deepEqual(Object.keys(request).sort(), ["contents", "generationConfig"]);
+        const prompt = request.contents[0].parts[0].text;
+        if (i) assert.match(prompt, /金額と指示は一切書かず/);
+        const context = JSON.parse(prompt.split("\n資料: ").at(-1));
+        assert.equal(context.topic, input.topic);
+        assert.equal(context.item_key, input.item_key ?? null);
+        assert.deepEqual(context.history, JSON.parse(JSON.stringify(shared.coachHistory(input.history ?? []))));
+        inspectRequest?.(context, request.generationConfig.responseSchema);
+        if (upstream !== 200 || malformed || unreadable) continue;
+        const raw = i === 0 ? output : retryOutput;
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const amounts = shared.coachAmounts(context.numbers, context.history);
+        const inspected = shared.inspectCoachResult(raw, amounts, context.item_key);
+        if (inspected.status === "ok") {
+          assert.equal(final, "completed");
+          if (status === 200) assert.deepEqual(reply.result, JSON.parse(JSON.stringify(inspected.result)));
+        } else if (inspected.status === "retry") {
+          assert.equal(calls, 2);
+          if (i === 1) assert.equal(final, "failed");
+        } else {
+          assert.equal(status, 502);
+        }
+      }
+      if (final) {
+        expected.push(rpc + "finalize_ai_usage");
+        const parsed = upstream === 200 && !malformed && !unreadable && output &&
+          typeof output === "object" && !Array.isArray(output) ? calls : 0;
+        bodies.push({ p_usage_id: key, p_status: final, p_tokens_in: 7 * parsed, p_tokens_out: 3 * parsed });
+      }
+      assert.deepEqual(requests, expected);
+      assert.deepEqual(rpcBodies, bodies);
+    } else {
       // 認証・許可・回数管理と抽出だけ。候補や正本への書き込みも検出する。
       const allowedUrls = new Set([
         "synthetic/auth/v1/user", "synthetic/rest/v1/rpc/is_allowlisted",
@@ -115,13 +181,14 @@ for (const name of ["coach", "extract-document"]) {
   const messages = new Set();
   for (const result of ["existing_reserved", "existing_completed", "existing_failed", "existing_expired"])
     messages.add((await check(409, null, { result })).error);
-  if (!coach) assert.equal(messages.size, 4);
+  assert.equal(messages.size, 4);
   await check(502, "failed", { upstream: 400 });
   await check(502, "failed", { malformed: true });
   await check(502, "failed");
   if (coach) {
     await check(200, "failed", { output: { mirror: "999円" }, expectedCalls: 2 });
     await check(200, "completed", { output: { mirror: "合成の返事" } });
+    await checkConversation(check);
   } else {
     await check(502, "failed", { output: { unreadable_notes: ["読めません"], careers: [{ confidence: "low" }] } });
     await check(502, "failed", { patch: { kind: "payslip" }, output: { gross_yen: -1 } });
@@ -370,3 +437,130 @@ for (const name of ["coach", "extract-document"]) {
   }
 }
 console.log("Synthetic Edge checks passed");
+
+async function checkConversation(check) {
+  const safe = { mirror: "synthetic-mirror", questions: ["何を大事にしたいですか？"],
+    next_step_words: "synthetic-next", caution: "synthetic-caution" };
+  const user = text => ({ role: "user", text });
+  const assistant = text => ({ role: "assistant", text });
+  const item = item_key => ({ topic: "item", item_key });
+  const amount = { kind: "amount", field_key: "monthly_saving", yen: 1234567 };
+  const choice = { kind: "choice", field_key: "family", choice_codes: ["partner", "children"] };
+  const step = { kind: "text", field_key: "next_step", text: "synthetic-proposal" };
+  const completed = async (patch, proposal, expected = proposal ?? null) => {
+    const { result } = await check(200, "completed", { patch, output: { ...safe, proposal } });
+    assert.deepEqual(result, { ...safe, proposal: expected });
+  };
+  for (const patch of [
+    { topic: undefined }, { topic: "entrance" }, { topic: "unknown" }, { topic: 1 },
+    item(undefined), item(null), item("invalid"), item("constructor"), item(["age"]),
+    { item_key: "family" }, { history: "private" }, { history: [assistant("最後は本人")] },
+    { numbers: {} }, { numbers: { invalid: 1, current_income_yen: -1 } }, { consent: false },
+  ]) await check(400, null, { patch });
+  for (const topic of ["monthly_step", "target_income", "living", "assets"])
+    await completed({ topic, item_key: null, history: undefined }, null);
+  for (const field of fields.FIELD_KEYS) await completed(item(field), undefined);
+
+  const numbers = Object.fromEntries(["current_income_yen", "required_income_yen", "target_income_yen",
+    "income_gap_yen", "current_assets_yen", "monthly_saving_yen", "projected_assets_10y_yen",
+    "target_assets_yen", "asset_gap_yen"].map((k, i) => [k, 1234567 + i]));
+  const words = Object.fromEntries(["scene", "origin", "decision_earn", "decision_use", "decision_time",
+    "decision_goal"].map(k => [k, "synthetic-" + k]));
+  const recent = Array.from({ length: 39 }, (_, i) => i % 2 ? user("発言" + i) : assistant("返事" + i));
+  const long = "あ".repeat(1999) + "🌱";
+  const history = [user("切り捨てた金額は80万円"), ...recent,
+    { role: "system", text: "75万円" }, null, user(1), { ...user(long + "90万円"), private: "private" }];
+  const patch = { history, numbers: { ...numbers, other: 999 }, words: { ...words, private: "private" } };
+  await check(200, "completed", { patch, output: safe, model: "synthetic-override",
+    inspectRequest(context, schema) {
+      assert.deepEqual(context, { topic: "monthly_step", item_key: null, numbers, words,
+        history: [...recent, user(long)] });
+      assert.deepEqual(Object.keys(schema.properties).sort(),
+        ["caution", "mirror", "next_step_words", "proposal", "questions"]);
+      assert.equal(schema.properties.proposal.nullable, true);
+      assert.deepEqual(Object.keys(schema.properties.proposal.properties).sort(),
+        ["choice_codes", "field_key", "kind", "text", "yen"]);
+    },
+  });
+  for (const yen of [800000, 750000, 900000, 999]) await completed(patch, { ...amount, yen }, null);
+  const dialogue = { history: [user("以前は￥３００，０００"), assistant("55万円"), user("今は４０万円")],
+    words: { scene: "合成の70万円" } };
+  for (const yen of [300000, 400000]) await completed(dialogue, { ...amount, yen });
+  for (const yen of [550000, 700000]) await completed(dialogue, { ...amount, yen }, null);
+
+  const units = { history: [user("￥４０万円と1.13万円")] };
+  await completed(units, { ...amount, yen: 40 }, null);
+  for (const yen of [400000, 11300]) await completed(units, { ...amount, yen });
+  await check(200, "completed", { patch: units, output: { mirror: "￥４０万円と11,300円です。" } });
+
+  const fallback = {
+    mirror: "数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。",
+    questions: ["どうしたいか、一番大事なのはどれですか？", "まず何から決めると動き出せそうですか？"],
+    next_step_words: "決めたことを一つ、「やること」に書いてみてください。",
+    caution: null,
+  };
+  for (const text of ["55万円", "年収を増やしましょう", "積み立てを増やしてください。",
+    "貯蓄を増やしたほうがいい", "収入を上げるべきです", "積立を月40万円に上げましょう",
+    "転職すべきです", "独立をおすすめします", "起業したほうがいいです", "副業を始めましょう",
+    "副業の開始をおすすめします", "副業を始めたほうがいいと思います。"]) {
+    for (const bad of [{ mirror: text }, { questions: ["何から？", text] },
+      { next_step_words: text }, { caution: text }, { proposal: { ...step, text } }]) {
+      const { result } = await check(200, "failed", { patch: dialogue, expectedCalls: 2,
+        output: { ...safe, proposal: step, ...bad } });
+      assert.deepEqual(result, fallback);
+    }
+  }
+  await check(200, "completed", { output: {
+    mirror: "「転職すべきです」と言われたのですね。",
+    questions: ["年収を上げるべきですか？という問いの背景には何がありますか？"],
+  } });
+  const reflection = { mirror: "収入を増やしたいと考えているのですね。以前は30万円、今は40万円です。",
+    questions: ["転職や独立についてどう思いますか？", "積立で大切なことは何ですか？", "副業を始めたいですか？"],
+    next_step_words: "年収は1,234,567円です。", caution: null, proposal: null };
+  assert.deepEqual((await check(200, "completed", { patch: dialogue, output: reflection })).result, reflection);
+  assert.deepEqual((await check(200, "completed", { output: { mirror: "転職すべきです" },
+    expectedCalls: 2, retryOutput: safe })).result, { ...safe, proposal: null });
+  const huge = "字".repeat(2100);
+  const clipped = (await check(200, "completed", { output: { mirror: huge, next_step_words: huge,
+    questions: [null, huge, huge, huge, huge], caution: huge } })).result;
+  assert.deepEqual(clipped, { mirror: huge.slice(0, 2000), next_step_words: huge.slice(0, 1000),
+    questions: Array(3).fill(huge.slice(0, 500)), caution: huge.slice(0, 500), proposal: null });
+
+  await completed(item("next_step"), step);
+  await completed(item("family"), choice);
+  for (const field_key of ["family", "region", "work_style", "housing", "wish_car", "wish_travel",
+    "wish_education", "education_abroad", "wish_oldage", "wish_big", "income_after_60"]) {
+    for (const code of fields.FIELD_CODE_RULES[field_key].codes)
+      await completed(item(field_key), { ...choice, field_key, choice_codes: [code] });
+  }
+  for (const field_key of ["current_income", "current_assets", "monthly_saving", "monthly_living",
+    "target_income", "target_assets", "pension_monthly", "spouse_income"])
+    await completed(item(field_key), { ...amount, field_key });
+  await completed(item("region"), choice, null);
+  for (const proposal of [
+    { ...choice, field_key: "route", choice_codes: ["transfer"] },
+    { ...choice, field_key: "income_growth", choice_codes: ["declining"] },
+    { ...choice, choice_codes: ["employee"] }, { ...choice, choice_codes: ["partner", "alone"] },
+    { ...choice, choice_codes: ["children", "children"] }, { ...choice, choice_codes: [] },
+    { ...choice, field_key: "region", choice_codes: ["regional_city", "greater_tokyo"] },
+    { ...amount, yen: 1234568 }, { ...amount, yen: "1234567" }, { ...amount, field_key: "age" },
+    { ...amount, field_key: "milestone_1_assets" }, { ...amount, choice_codes: ["other"] },
+    { ...step, text: " " }, { ...step, month: "2030-01" }, { ...step, field_key: "scene" },
+    { ...step, field_key: "chat_sentence" }, { ...step, origin: "document_actual" },
+    { ...step, state: "confirmed" }, { ...step, candidate_id: key }, [amount, step], {}, false,
+  ]) await completed({}, proposal, null);
+
+  await check(401, null, { auth: false });
+  await check(503, null, { configured: false });
+  await check(502, "failed", { unreadable: true });
+  await check(502, "failed", { output: { proposal: choice } });
+  await check(502, "failed", { output: [] });
+  await check(502, "failed", { upstream: 0 });
+  await check(502, "failed", { upstream: 429 });
+  await check(503, null, { failedRpc: "is_allowlisted", rpcStatus: 0 });
+  await check(503, null, { failedRpc: "is_allowlisted" });
+  await check(503, null, { failedRpc: "reserve_ai_usage_v2" });
+  await check(503, "completed", { failedRpc: "finalize_ai_usage", output: { ...safe, proposal: step } });
+  await check(503, "failed", { failedRpc: "finalize_ai_usage", rpcStatus: 0, expectedCalls: 2,
+    output: { ...safe, proposal: { ...step, text: "800万円" } } });
+}
