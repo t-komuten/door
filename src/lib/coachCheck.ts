@@ -1,45 +1,88 @@
 import { FIELD_CODE_RULES } from "./fieldStates";
 
 // ダッシュボードに単体で貼る coach と同じ検査。tests/aiEdge.mjs で両方を照合する。
-// 億・万・円の順で一度だけ読む。¥が付くときだけ末尾の「円」を省ける。
-const digits = String.raw`(\d[\d,]*(?:\.\d+)?)`;
-// 同じ行の空白は許す。改行をまたぐ億・万は、次の桁・単位や金額の終わりを確認する。
-// 次の行の「万全」「万年筆」などを金額に連結しない。「万が一」は改行がなくても別の語。
-const unitGap = /(?:[^\S\r\n]*|\s+(?=[億万]\s*(?:[0-9０-９万円、。！？,!?）」』]|です|$)))/;
-const okuUnit = String.raw`${unitGap.source}億`;
-const manUnit = String.raw`${unitGap.source}万(?!が一)`;
-const yenPattern = new RegExp(
-  String.raw`(?:(¥)\s*)?(?=\d)(?:${digits}${okuUnit}\s*)?(?:${digits}${manUnit}\s*)?(?:${digits}\s*)?(円)?`,
-  "g",
-);
-const nextUnit = new RegExp(String.raw`^(?:\s*円|${okuUnit}|${manUnit})`);
+// 億・万・円の順に、数字とその直後の単位を一組ずつ読む。切り取り前の位置を保つため
+// 全角のまま境界を判定し、可視範囲に収まった金額だけを円に換算する。
+type Part = { start: number; end: number; prefix: boolean; digits: string; unit: string; suffix: boolean };
+type Reading = { values: number[]; fused: number[] };
 
-// 小数を先に浮動小数へ変換してから掛けると、1.13万円などの円単位の完全一致が崩れる。
-function scaledYen(part: string | undefined, scale: number): number {
-  return part === undefined ? 0 : Number(part.replace(/,/g, "") + "e" + scale);
+function* amountParts(text: string): Generator<Part> {
+  const digits = /[0-9０-９]+(?:[,，][0-9０-９]+)*(?:[.．][0-9０-９]+)?/;
+  // 改行の先が独立した語ならつながない。同じ行の「万が一」「万全」「万年筆」も除く。
+  const gap = /(?:[^\S\r\n]*|\s+(?=[億万千]\s*(?:[0-9０-９万円、。！？,!?）」』]|です|$)))/;
+  const unit = /億(?!劫)|万(?!が一|全|年筆|一の|歩計)|千(?:\s*[万億])?/;
+  // 「千500円」など数字が千の後だけにある場合も、後半だけを読み直さない。
+  const pattern = new RegExp(
+    String.raw`([¥￥]\s*)?(${digits.source})(?:${gap.source}(${unit.source}))?(\s*円)?|千(?=\s*[0-9０-９])`, "g",
+  );
+  for (const match of text.matchAll(pattern)) {
+    yield {
+      start: match.index, end: match.index + match[0].length, prefix: !!match[1],
+      digits: match[2] ?? "", unit: match[2] ? match[3] ?? "" : "千", suffix: !!match[4],
+    };
+  }
+}
+
+function scaledYen(digits: string, unit: string): number {
+  const n = digits.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[,，]/g, "").replace("．", ".");
+  // 小数を掛け算する前の丸めを避け、1.13万円を正確に11,300円にする。
+  return Number(n + "e" + (unit === "億" ? 8 : unit === "万" ? 4 : 0));
+}
+
+function continuesAmount(text: string, prev: Part, next: Part): boolean {
+  if (prev.unit.includes("千") || next.unit.includes("千")) return true;
+  if (next.unit) return prev.unit === "億" && next.unit === "万";
+  // 空白のある「2億 345円」も一つの金額。年数・年月・人数などは円の端数にしない。
+  if (next.suffix) return true;
+  // ¥付きで円を省略した端数は、数の直後が金額の終わりとして読めるときに限る。
+  return /^\s*(?:$|[、。！？,!?）」』]|[をとはがのでにへ]|から|まで|ほど|くらい|ぐらい|以上|以下|前後)/.test(text.slice(next.end));
+}
+
+function readAmounts(text: string, limit = text.length): Reading {
+  const values: number[] = [], fused: number[] = [];
+  const parts = amountParts(text);
+  let current: Part | undefined = parts.next().value;
+  while (current && current.start < limit) {
+    const group: Part[] = [current];
+    let last = current;
+    current = parts.next().value;
+    while (last.end <= limit && last.unit && !last.suffix && current && !current.prefix &&
+           !/\S/.test(text.slice(last.end, current.start))) {
+      if (!continuesAmount(text, last, current)) break;
+      last = current;
+      group.push(last);
+      current = parts.next().value;
+    }
+    if (last.end > limit || (!group[0].prefix && !last.suffix)) continue;
+    if (group.some(p => p.unit.includes("千"))) continue;
+    const yen = group.reduce((sum, p) => sum + scaledYen(p.digits, p.unit), 0);
+    values.push(yen);
+    // 別の数字を円の端数と誤読した場合の値は、後で概算の対象から除く。
+    if (last.unit && !last.suffix && current && !current.prefix && current.end <= limit &&
+        !/\S/.test(text.slice(last.end, current.start))) {
+      fused.push(yen + scaledYen(current.digits, ""));
+    }
+  }
+  return { values, fused };
 }
 
 export function extractAmountsYen(text: string): number[] {
-  const normalized = text
-    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[，]/g, ",").replace(/．/g, ".").replace(/￥/g, "¥");
-  const out: number[] = [];
-  for (const match of normalized.matchAll(yenPattern)) {
-    const [whole, prefix, oku, man, yen, suffix] = match;
-    if (!prefix && !suffix) continue;
-    // 「￥5万5千円」のように解釈できない単位が続くときも、手前までの断片は採らない。
-    if (!suffix && normalized[match.index! + whole.length] === "千") continue;
-    out.push(scaledYen(oku, 8) + scaledYen(man, 4) + scaledYen(yen, 0));
-  }
-  return out;
+  return readAmounts(text).values;
 }
 
-export function unknownAmounts(text: string, allowedYen: number[]): number[] {
+// 許可額の配列と一緒に検査中だけ持つ。提案の完全一致判定やJSONには混ぜない。
+const excludedEstimates = Symbol("excludedEstimates");
+type AllowedYen = number[] & { [excludedEstimates]?: Set<number> };
+
+export function unknownAmounts(text: string, allowedYen: AllowedYen): number[] {
   const allowed = allowedYen.filter(Number.isFinite);
-  return extractAmountsYen(text).filter(a => !allowed.some(v =>
+  return extractAmountsYen(text).filter(a => {
+    if (allowedYen[excludedEstimates]?.has(a)) return true;
     // 0円を根拠に少額を通さず、逆に少額を根拠に0円も通さない。
-    a === 0 || v === 0 ? a === v : Math.abs(a - v) <= Math.max(10000, Math.abs(v) * 0.01),
-  ));
+    return !allowed.some(v => a === 0 || v === 0 ? a === v
+      : Math.abs(a - v) <= Math.max(10000, Math.abs(v) * 0.01));
+  });
 }
 
 const CHOICE_FIELDS = [
@@ -56,23 +99,10 @@ export type Proposal =
   | { field_key: typeof AMOUNT_FIELDS[number]; kind: "amount"; yen: number }
   | { field_key: "next_step"; kind: "text"; text: string };
 
-// 円で終わる金額は途中で切れると抽出されない。¥表記だけは残った桁も金額に見える。
-// 切断位置は検査用。JSONに出さず、制限外の文字は保持・金額換算しない。
-const cutYen = Symbol("cutYen");
-type Message = { role: "user" | "assistant"; text: string; [cutYen]?: number };
-
-function cutYenStart(visible: string, rest: string): number | undefined {
-  if (!rest) return;
-  // 改行が切り取り位置の直前にあっても、金額抽出と同じ判定にする。
-  const unitFollows = nextUnit.test(/[\r\n]\s*$/.test(visible) ? "\n" + rest : rest);
-  // 「億」「万」と次の桁の間には空白も入る。単独の¥金額と次の数字は空白で区切れる。
-  const digitFollows = /[億万]\s*$/.test(visible)
-    ? /^\s*[0-9０-９]/.test(rest)
-    : !/\s$/.test(visible) && /^[,，.．]?[0-9０-９]/.test(rest);
-  if (!unitFollows && !digitFollows) return;
-  const fragment = /[¥￥]\s*[0-9０-９][0-9０-９,，.．]*\s*(?:[億万]\s*[0-9０-９,，.．]*\s*){0,2}$/;
-  return visible.match(fragment)?.index;
-}
+// 境界で切れた発言は、切り取り後の本文だけで単位を再判定しない。
+// 原文は保持せず、可視範囲で完結した金額の検査結果だけを非送信の記号キーに置く。
+const visibleAmounts = Symbol("visibleAmounts");
+type Message = { role: "user" | "assistant"; text: string; [visibleAmounts]?: Reading };
 
 // 不正な要素を除いてから直近40件。サロゲートペアの途中では切らない。
 export function coachHistory(rows: unknown[]): Message[] {
@@ -84,20 +114,29 @@ export function coachHistory(rows: unknown[]): Message[] {
     if ((role === "user" || role === "assistant") && typeof text === "string") {
       const visible = Array.from(text.slice(0, 4000)).slice(0, 2000).join("");
       const message: Message = { role, text: visible };
-      const cut = cutYenStart(visible, text.slice(visible.length));
-      if (cut !== undefined) message[cutYen] = cut;
+      if (role === "user" && visible.length < text.length) {
+        message[visibleAmounts] = readAmounts(text, visible.length);
+      }
       recent.push(message);
     }
   }
   return recent.reverse();
 }
 
-export function coachAmounts(numbers: Record<string, number>, history: Message[]): number[] {
-  // 本人の発言からは円単位で正確に表せる金額だけを採る。端数を丸めて別の金額にしない。
-  const spoken = history.flatMap(m =>
-    m.role === "user" ? extractAmountsYen(m.text.slice(0, m[cutYen])) : [],
-  );
-  return [...new Set([...Object.values(numbers), ...spoken.filter(Number.isSafeInteger)])];
+export function coachAmounts(numbers: Record<string, number>, history: Message[]): AllowedYen {
+  const spoken = new Set<number>();
+  const excluded = new Set<number>();
+  for (const message of history) {
+    if (message.role !== "user") continue;
+    const { values, fused } = message[visibleAmounts] ?? readAmounts(message.text);
+    for (const value of values) if (Number.isSafeInteger(value)) spoken.add(value);
+    for (const value of fused) excluded.add(value);
+  }
+  // 誤結合額の引用は、本人が別に同額を明示したときだけ許す。発言の順番は問わない。
+  for (const value of spoken) excluded.delete(value);
+  const result: AllowedYen = [...new Set([...Object.values(numbers), ...spoken])];
+  if (excluded.size) Object.defineProperty(result, excludedEstimates, { value: excluded });
+  return result;
 }
 
 function checkProposal(value: unknown, allowed: number[], itemKey: string | null): Proposal | null {
@@ -136,7 +175,7 @@ const advice = /(?:しましょう|ましょう|してください|てくださ�
 const recommendation = /(?:する|す|る)(?:の|こと)[がを](?:おすすめ|お勧め|お薦め|推奨)(?:します|(?=です|でしょう|[。！!]|$))/;
 // 「〜すべきですか？」など本人の問いの引用や、映し返しは区別する。
 // 「か」は疑問の終わりでのみ除外する。「ですから」のような接続は勧めとして検査する。
-const questionOrEcho = /(?:でしょう|です)?か(?=[?？。」』]|$)|(?:です)?(?:[?？]|」と|と(?:いう|感じて|考えて|思って))/;
+const questionOrEcho = /(?:でしょう|です)?か(?=[?？。」』、,，]|という|$)|(?:です)?(?:[?？]|」と|と(?:いう|感じて|考えて|思って))/;
 const directive = new RegExp(
   `(?:${increase.source}|${route.source}を?)(?:${advice.source}|${recommendation.source})(?!${questionOrEcho.source})`,
 );
@@ -146,7 +185,7 @@ export function hasCoachDirective(text: string): boolean {
 }
 
 // 空応答は失敗。本文・提案文の検査落ちは再生成。構造だけの不備は提案のみ外す。
-export function inspectCoachResult(value: unknown, allowed: number[], itemKey: string | null) {
+export function inspectCoachResult(value: unknown, allowed: AllowedYen, itemKey: string | null) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { status: "empty" } as const;
   const p = value as Record<string, unknown>;
   const mirror = typeof p.mirror === "string" ? p.mirror.slice(0, 2000) : "";

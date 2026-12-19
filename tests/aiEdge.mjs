@@ -508,6 +508,122 @@ async function checkConversation(check) {
   };
   const amountsFrom = text => [...shared.coachAmounts({}, shared.coachHistory([user(text)]))];
 
+  // 束7A 再々レビュー修正（ラウンド3）への反映。S1: 年月や別の金額を円の端数にしない。
+  const acceptedAmount = async (patch, yen, inspectRequest) => {
+    const output = { ...safe, mirror: yen.toLocaleString("en-US") + "円ですね", proposal: { ...amount, yen } };
+    const reply = await check(200, "completed", { patch, output, inspectRequest });
+    assert.deepEqual(reply.result, output);
+  };
+  for (const [text, expected, fused] of [
+    ["￥40万 3年後に見直す", [400000], 400003],
+    ["￥40万\n2026年の目標です", [400000], 402026],
+    ["￥40万\n20万円", [400000, 200000], 400020],
+    ["来年は￥40万 12月に確認", [400000], 400012],
+    ["￥４０万　３か月後", [400000], 400003],
+    ["2026年4月に￥40万 5日まで", [400000], 400005],
+    ["3年後は￥40万 2人分", [400000], 400002],
+    ["￥40万3年後", [400000], 400003],
+    ["￥40万 4つの予定", [400000], 400004],
+    ["￥40万 3名分", [400000], 400003],
+    ["￥40万 2026/04/01に更新", [400000], 402026],
+    ["￥40万 1.5万円", [400000, 15000], 400001.5],
+    ["￥40万 20万5,000円", [400000, 205000], 400020],
+    ["￥1億 2,000万 6月の予定", [120000000], 120000006],
+    ["￥1億 3年後", [100000000], 100000003],
+    ["￥40万 2億円", [400000, 200000000], 400002],
+  ]) {
+    assert.deepEqual([...shared.extractAmountsYen(text)], expected, text);
+    const patch = { history: [user(text)] };
+    const allowed = shared.coachAmounts({}, shared.coachHistory(patch.history));
+    assert.deepEqual([...allowed], expected, text);
+    for (const yen of expected) await acceptedAmount(patch, yen);
+    await completed(patch, { ...amount, yen: fused }, null);
+    const quote = fused.toLocaleString("en-US") + "円";
+    assert.deepEqual([...shared.unknownAmounts(quote, allowed)], [fused], text);
+    await rejectedText(patch, { mirror: quote });
+    await rejectedText(patch, { proposal: { ...step, text: quote } });
+    if (Number.isSafeInteger(fused)) {
+      await acceptedAmount({ history: [...patch.history, user("別の金額は" + quote)] }, fused);
+    }
+  }
+  assert.deepEqual(amountsFrom("￥40万 2026.04.01に更新"), [400000]);
+  const years = user("￥40万 3年後に見直す");
+  await acceptedAmount({ history: [user("400,003円も記録"), years] }, 400003);
+  await check(200, "completed", { patch: { history: [years, user("別に400,003円です")] },
+    output: { ...safe, proposal: { ...step, text: "400,003円を確認する" } } });
+  await check(200, "completed", { patch: { history: [years] }, output: { mirror: "約401,000円" } });
+  await check(200, "completed", { patch: { history: [user("￥40万")] }, output: { mirror: "400,003円" } });
+  await rejectedText({ history: [years, assistant("400,003円"), user("確認")] }, { mirror: "400,003円" });
+  // 材料の計算値やAI発言は「本人が別に明示した」ことの根拠にはしない。
+  await rejectedText({ history: [years], numbers: { required_income_yen: 400003 } },
+    { proposal: { ...step, text: "400,003円を確認" } });
+  await completed({ history: [years] }, { ...amount, yen: 401000 }, null);
+  assert.deepEqual(amountsFrom("2026年の目標は￥40万 その後に¥20,000と3万円"), [400000, 20000, 30000]);
+  assert.deepEqual(amountsFrom("￥40万 3年後に見直す。￥40万 20万円"), [400000, 200000]);
+
+  // S2: 金額の直後から単語の末尾まで境界を動かす。見えていない部分は送信しない。
+  const atBoundary = (phrase, position) => {
+    const pad = "あ".repeat(2000 - Array.from(phrase.slice(0, position)).length);
+    const patch = { history: [user(pad + phrase)] };
+    const inspect = context => assert.deepEqual(context.history, [user(pad + phrase.slice(0, position))]);
+    return { patch, inspect };
+  };
+  for (const word of ["万が一に備える", "万全を期す", "万年筆を買う"]) {
+    for (const gap of ["\n", " "]) {
+      const phrase = "¥12345" + gap + word;
+      assert.deepEqual(amountsFrom(phrase), [12345]);
+      for (let i = 6; i <= 10; i++) {
+        const { patch, inspect } = atBoundary(phrase, i);
+        assert.deepEqual(amountsFrom(patch.history[0].text), [12345], phrase + i);
+        await acceptedAmount(patch, 12345, inspect);
+        await completed(patch, { ...amount, yen: 123450000 }, null);
+        await rejectedText(patch, { mirror: "123,450,000円" });
+      }
+    }
+  }
+  for (const phrase of ["¥12345万", "¥12345万円"]) {
+    await acceptedAmount({ history: [user(phrase)] }, 123450000);
+  }
+
+  for (const [phrase, expected] of [["￥40万 3年後に見直す", [400000]], ["￥40万\n20万円", [400000, 200000]]]) {
+    for (let i = 4; i <= phrase.length; i++) {
+      const { patch, inspect } = atBoundary(phrase, i);
+      assert.deepEqual(amountsFrom(patch.history[0].text), i === phrase.length ? expected : [400000]);
+      await acceptedAmount(patch, 400000, inspect);
+    }
+  }
+
+  // S3: 千を含む表記は換算せず全体を読み飛ばす。後ろの独立した金額は残す。
+  for (const phrase of ["￥5万5千円", "￥5万5千500円", "5万5千500円", "¥５千５００円",
+    "￥1億2千万500円", "3億5千万円", "￥5万 5千 500円", "千500円", "￥5万千500円"]) {
+    assert.deepEqual([...shared.extractAmountsYen(phrase)], [], phrase);
+    assert.deepEqual([...shared.unknownAmounts(phrase, [])], [], phrase);
+    for (let i = 1; i <= phrase.length; i++) {
+      const { patch, inspect } = atBoundary(phrase, i);
+      assert.deepEqual(amountsFrom(patch.history[0].text), [], phrase + i);
+      await completed(patch, { ...amount, yen: 50005 }, null);
+      await completed(patch, { ...amount, yen: 500 }, null);
+      await check(200, "completed", { patch, output: safe, inspectRequest: inspect });
+    }
+  }
+  const unsupported = { history: [user("￥5万5千500円")] };
+  await rejectedText(unsupported, { mirror: "500円" });
+  await rejectedText(unsupported, { proposal: { ...step, text: "50,005円" } });
+  assert.deepEqual(amountsFrom("1万円と￥5万5千500円、別に600円"), [10000, 600]);
+  await acceptedAmount({ history: [user("￥5万5千500円と600円")] }, 600);
+
+  // S4: 読点や「という」が続く問いの引用を全5箇所で通す。後続の独立した勧めは弾く。
+  for (const text of ["転職するのがおすすめですか、というご質問ですね", "転職すべきですかというご質問ですね",
+    "年収を上げるべきでしょうか、という問いですね", "積立を増やすのがおすすめですかというご質問ですね"]) {
+    assert.equal(shared.hasCoachDirective(text), false);
+    for (const part of [{ mirror: text }, { questions: [text] }, { next_step_words: text },
+      { caution: text }, { proposal: { ...step, text } }]) {
+      const output = { ...safe, proposal: step, ...part };
+      assert.deepEqual((await check(200, "completed", { output })).result, output);
+    }
+    await rejectedText({}, { mirror: text + "。転職するのがおすすめですから、準備を始めてください。" });
+  }
+
   // 束7A 再レビュー修正（ラウンド2）への反映。R1: 円を省いた¥表記も全額だけを扱う。
   for (const [text, total, first] of [
     ["￥1億2,000万", 120000000, 1], ["￥5万5,000", 55000, 5], ["￥40万", 400000, 40],
@@ -547,7 +663,7 @@ async function checkConversation(check) {
   assert.deepEqual(amountsFrom(lineEnd + "万年筆を買う"), [12345]);
   assert.deepEqual(amountsFrom(lineEnd + "万円"), []);
   for (const [rest, total] of [
-    ["\n万円", 123450000], ["\n万5,000円", 123455000], ["\n億2,000万", 1234500000000],
+    ["\n万円", 123450000], ["\n万5,000円", 123455000], ["\n億2,000万", 1234520000000],
     ["万", 123450000], ["億", 1234500000000],
   ]) {
     const text = visibleYen + rest;
@@ -556,6 +672,17 @@ async function checkConversation(check) {
     for (const yen of [12345, total]) await completed(patch, { ...amount, yen }, null);
     await check(200, "completed", { patch, output: safe, inspectRequest: visibleOnly });
     await rejectedText(patch, { mirror: "12,345円ですね" });
+  }
+
+  // S5: R2のテスト値訂正。億単独に2,000万円を足す。全体が見える場合のみ採用。
+  const full = "¥12345\n億2,000万";
+  const fullYen = 12345 * 100000000 + 2000 * 10000;
+  assert.deepEqual(amountsFrom(full), [fullYen]);
+  await acceptedAmount({ history: [user(full)] }, fullYen);
+  for (let i = 1; i < full.length; i++) {
+    const { patch } = atBoundary(full, i);
+    assert.deepEqual(amountsFrom(patch.history[0].text), []);
+    await completed(patch, { ...amount, yen: fullYen }, null);
   }
 
   // M1: 末尾と全額を取り違えない。末尾だけが材料にあっても未知の複合金額は再生成する。
