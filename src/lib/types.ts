@@ -51,6 +51,7 @@ export const WISH_LABELS: Record<WishKey, string> = {
   oldage: "老後の暮らし", big: "大きなやりたいこと",
 };
 export interface WishDetail {
+  studyAbroadChoice?: string;
   choice?: string;
   timing?: string;
   budgetYen?: number;
