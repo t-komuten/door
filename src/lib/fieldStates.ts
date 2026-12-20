@@ -60,3 +60,55 @@ export function weakestOrigin(categories: readonly OriginCategory[]): OriginCate
   if (!categories.length) return "未確認";
   return categories.reduce((a, b) => strongestFirst.indexOf(a) > strongestFirst.indexOf(b) ? a : b);
 }
+
+export const FIELD_CODE_RULES = {
+  "family": {"single": false, "codes": ["alone", "partner", "children", "parents", "siblings_relatives", "other"], "exclusive": ["alone", "other"]},
+  "region": {"single": true, "codes": ["tokyo_center", "greater_tokyo", "regional_city", "rural_suburb", "other"], "exclusive": []},
+  "work_style": {"single": false, "codes": ["employee", "manager", "executive", "side_business", "freelance", "business_owner", "not_working", "other"], "exclusive": ["not_working", "other"]},
+  "housing": {"single": false, "codes": ["buy", "replace", "second_home", "stay_current", "rent", "not_buy", "other"], "exclusive": ["stay_current", "rent", "not_buy", "other"]},
+  "wish_car": {"single": true, "codes": ["maintain", "replace", "buy_new", "two_cars", "no_car", "other"], "exclusive": []},
+  "wish_travel": {"single": false, "codes": ["yearly_1", "yearly_2_3", "yearly_4_plus", "every_few_years", "no_travel", "other"], "exclusive": ["no_travel", "other"]},
+  "wish_education": {"single": false, "codes": ["public", "private_option", "through_university", "through_graduate", "no_children", "not_applicable", "other"], "exclusive": ["no_children", "not_applicable", "other"]},
+  "education_abroad": {"single": true, "codes": ["want", "if_wished", "not_thinking"], "exclusive": []},
+  "wish_oldage": {"single": false, "codes": ["current_level", "hobbies_travel", "rural_slow", "keep_working", "near_family", "other"], "exclusive": ["other"]},
+  "wish_big": {"single": false, "codes": ["nothing", "large_replacement", "hobby", "business_investment", "learning", "other"], "exclusive": ["nothing", "other"]},
+  "income_after_60": {"single": true, "codes": ["keep", "seventy_percent", "fifty_percent"], "exclusive": []},
+  "route": {"single": true, "codes": ["baseline", "internal", "combo", "transfer", "independent", "check"], "exclusive": []},
+  "timing_code": {"single": true, "codes": ["within_1y", "within_3y", "within_5y", "within_10y", "timing_undecided"], "exclusive": []},
+  "job_content_code": {"single": true, "codes": ["specialist_tech", "sales_customer", "planning_management", "operations", "other", "unknown"], "exclusive": []},
+  "usable_time_code": {"single": true, "codes": ["none", "weekly_2h", "weekly_5h", "weekly_10h", "unknown"], "exclusive": []},
+  "exclusion_codes": {"single": false, "codes": ["no_management", "no_relocate", "no_more_hours", "no_dip"], "exclusive": []},
+  "direction_codes": {"single": false, "codes": ["specialist", "transfer", "independent", "challenge", "stay", "undecided"], "exclusive": ["undecided"]}
+} as const;
+
+type Code<K extends keyof typeof FIELD_CODE_RULES> = typeof FIELD_CODE_RULES[K]["codes"][number];
+type WishValue = { budget_yen: number | null; timing_code: Code<"timing_code"> | null };
+type TextField = "scene" | "chat_sentence" | Extract<FieldKey, `story_${string}`>;
+export type FieldValue<K extends FieldKey> =
+  K extends "region" | "work_style" | "education_abroad" | "income_after_60" | "document_invite" ? null :
+  K extends "age" ? { age: number } :
+  K extends "family" ? { child_count: 1 | 2 | 3 | null } :
+  K extends "income_growth" ? { yen_per_year: number } :
+  K extends "annual_return_rate" ? { rate: number } :
+  K extends "housing" ? WishValue & { monthly_rent_yen: number | null; rent_until_purchase_yen: number | null } :
+  K extends `wish_${string}` ? WishValue :
+  K extends "route" ? {
+    uplift_yen: number | null;
+    job_content_code: Code<"job_content_code"> | null;
+    usable_time_code: Code<"usable_time_code"> | null;
+    exclusion_codes: Code<"exclusion_codes">[];
+    direction_codes: Code<"direction_codes">[];
+    direction_words: string | null;
+  } :
+  K extends "next_step" ? { month: string; text: string } :
+  K extends "values" ? { items: string[] } :
+  K extends TextField ? { text: string } : { yen: number };
+
+export type FieldChange<K extends FieldKey> = K extends FieldKey ? {
+  state: Exclude<FieldState, "unconfirmed">;
+  origin?: FieldOrigin | null;
+  confidence?: Confidence | null;
+  choice_codes?: K extends keyof typeof FIELD_CODE_RULES ? Code<K>[] : [];
+  own_words?: string | null;
+  value?: FieldValue<K> | null;
+} : never;

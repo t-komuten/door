@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
-  FIELD_KEYS, FIELD_STATES, FIELD_ORIGINS, CONFIDENCES, CANDIDATE_STATUSES,
+  FIELD_CODE_RULES, FIELD_KEYS, FIELD_STATES, FIELD_ORIGINS, CONFIDENCES, CANDIDATE_STATUSES,
   originCategory, weakestOrigin, type OriginCategory,
 } from "../src/lib/fieldStates";
 
@@ -40,4 +40,11 @@ for (const [i, weaker] of order.entries()) {
     assert.equal(weakestOrigin([stronger, weaker]), weaker);
     assert.equal(weakestOrigin([weaker, stronger]), weaker);
   }
+}
+
+const migration = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
+assert.deepEqual(JSON.parse(migration.split("$rules$")[1]), FIELD_CODE_RULES);
+for (const rule of Object.values(FIELD_CODE_RULES)) {
+  assert.equal(new Set(rule.codes).size, rule.codes.length);
+  for (const code of rule.exclusive) assert.ok((rule.codes as readonly string[]).includes(code));
 }
