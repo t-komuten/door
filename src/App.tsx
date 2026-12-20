@@ -14,11 +14,12 @@ import { MoneyBreakdown } from "./components/MoneyBreakdown";
 import { Future, Me, Actions } from "./components/PlanTabs";
 import { revisit, type Mode } from "./lib/entrance";
 import type { Question } from "./lib/fieldDefinitions";
+import { createExportSave, type ExportSave } from "./lib/exportSave";
 import { FieldClient } from "./lib/fieldSave";
 import { readPlan } from "./lib/readAdapter";
 import { supabase } from "./lib/supabase";
 import type { Career, CoachResult } from "./lib/types";
-import { normalizeLoadedUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
+import { loadUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
 
 type DataState = "idle" | "loading" | "ready" | "error";
 // Lucide系の線アイコン（依存を増やさずインラインSVGで）
@@ -39,9 +40,9 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 type Entrance = { first?: boolean; mode: Mode; question?: Question };
-type Loaded = { documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Loaded = { saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ snapshot, client, now, careers, documents }: Loaded) {
+function Plan({ snapshot, client, now, careers, documents, saveText }: Loaded) {
   const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [tab, setTab] = useState<TabId>("summary");
   const [entrance, open] = useState<Entrance | null>(() => {
@@ -77,7 +78,7 @@ function Plan({ snapshot, client, now, careers, documents }: Loaded) {
       later={[{ label: "これから ›", open: () => go("future") }]} />;
     case "money": return <MoneyBreakdown {...props} onSummary={() => go("summary")} />;
     case "future": return <Future {...props} />;
-    case "me": return <Me {...props} careers={careers} />;
+    case "me": return <Me {...props} saveText={saveText} careers={careers} />;
     case "actions": return <Actions {...props} />;
   }
 }
@@ -137,16 +138,7 @@ export default function App() {
     setLoadError(null);
     let result;
     try {
-      const [profile, careers, skills, salary, plan, fieldStates] = await Promise.all([
-        supabase.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
-        supabase.from("careers").select("*").eq("user_id", userId).order("sort_order"),
-        supabase.from("user_skills").select("*").eq("user_id", userId),
-        supabase.from("salary_history").select("*").eq("user_id", userId).order("year"),
-        // 1利用者1計画（unique）。「最新行」を選んで重複を覆い隠さない。
-        supabase.from("plans").select("*").eq("user_id", userId).maybeSingle(),
-        supabase.from("field_states").select("*").eq("user_id", userId),
-      ]);
-      result = normalizeLoadedUserData(userId, { profile, careers, skills, salary, plan, fieldStates });
+      result = await loadUserData(supabase, userId);
     } catch (e) {
       result = { ok: false as const, message: e instanceof Error ? e.message : "通信で止まりました。" };
     }
@@ -171,7 +163,8 @@ export default function App() {
     const documents = documentService(db,userId,current,guard(userId,generation),client,result.data,lists => {
       if (current()) setLoaded(previous => previous?.client === client ? {...previous,careers:lists.careers} : previous);
     });
-    setLoaded({ snapshot: result.data.snapshot, documents, careers: result.data.careers, client, now: new Date() });
+    const saveText = createExportSave(db, guard(userId, generation), client);
+    setLoaded({ snapshot: result.data.snapshot, documents, saveText, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }

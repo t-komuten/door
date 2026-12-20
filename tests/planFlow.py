@@ -8,8 +8,89 @@ bundle = check_output(["node", "tests/planFlow.mjs", "--bundle"], text=True)
 css = Path("src/styles.css").read_text()
 with sync_playwright() as playwright:
     chromium = playwright.chromium.executable_path
-    browser = playwright.chromium.launch(executable_path=chromium)
+    # 第二レビュー修正 m2。Playwright 既定の履歴キャッシュ無効化を外す。
+    browser = playwright.chromium.launch(executable_path=chromium, ignore_default_args=["--disable-back-forward-cache"])
     print(f"Playwright Chromium {browser.version} ({chromium})")
+    for width in (340, 768):
+        page = browser.new_page(viewport={"width": width, "height": 830})
+        errors, logs, requests = [], [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda message: logs.append(message.text))
+        page.on("request", lambda request: requests.append(request.url))
+        page.route("**/*", lambda route: route.fulfill(
+            content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
+        page.goto("https://synthetic.invalid/")
+        reload_name = "SYNTHETIC-RELOAD-NAME"
+        for mode in ("output", "reload"):
+            if mode == "reload":
+                # 再レビュー修正（ラウンド2）R2。履歴復帰で消えた後、別の氏名を入れてから再読込。
+                page.locator("#exp-name").fill(reload_name)
+                page.wait_for_function("""name => {
+                    const frame = document.querySelector(".output iframe");
+                    return document.querySelector("#exp-name").value === name &&
+                        frame.srcdoc.includes(name) &&
+                        frame.contentDocument?.querySelector(".name")?.textContent === name;
+                }""", arg=reload_name)
+                page.reload()
+            page.evaluate("mode => window.testOutput = mode", mode)
+            page.add_script_tag(content=bundle)
+            page.wait_for_function("!!document.body.dataset.result", timeout=20000)
+            assert page.locator("body").get_attribute("data-result") == "passed", page.locator("body").inner_text()
+            if mode == "reload":
+                break
+            for title in ("職務経歴書", "実績の1枚"):
+                if title == "実績の1枚":
+                    page.get_by_role("button", name=title, exact=True).click()
+                preview = page.frame_locator(".output iframe")
+                preview.get_by_role("heading", name=title, exact=True).wait_for()
+                with page.expect_download() as event:
+                    page.get_by_role("button", name="HTMLダウンロード").click()
+                assert event.value.suggested_filename == title + ".html"
+                html = event.value.path().read_text()
+                assert html == page.locator(".output iframe").get_attribute("srcdoc")
+                assert "正本外" not in html and "SYNTHETIC-OUTPUT-NAME" in html
+                assert ("新しい要約" in html) == (title == "職務経歴書")
+                paper = browser.new_page()
+                paper.route("**/*", lambda route: route.abort())
+                paper.set_content(html)
+                paper.emulate_media(media="print")
+                assert paper.locator("h3").count() == 5 and paper.locator("li").count() == 90
+                pdf = paper.pdf(prefer_css_page_size=True)
+                assert pdf.startswith(b"%PDF") and pdf.count(b"/Type /Page\n") > 1
+                paper.close()
+
+            # 氏名入りHTMLのダウンロード後に別ページへ離脱。再読込や復帰後の
+            # 遅延消去で合格しないよう、pageshow の瞬間の表示も捕捉する。
+            page.evaluate("""() => {
+                window.nameCleared = () => {
+                    const frame = document.querySelector(".output iframe");
+                    return document.querySelector("#exp-name").value === "" &&
+                        !frame.srcdoc.includes("SYNTHETIC-OUTPUT-NAME") &&
+                        !frame.contentDocument.body.textContent.includes("SYNTHETIC-OUTPUT-NAME");
+                };
+                addEventListener("pageshow", e => {
+                    window.restored = {persisted: e.persisted, cleared: window.nameCleared()};
+                }, {once: true});
+            }""")
+            page.goto("https://away.invalid/")
+            page.evaluate("history.back()")
+            page.wait_for_url("https://synthetic.invalid/", wait_until="commit")
+            page.wait_for_function("!!window.restored", timeout=5000)
+            assert page.evaluate("window.restored") == {"persisted": True, "cleared": True}
+            page.wait_for_function("""document.querySelector(".output iframe").contentDocument
+                .body.innerText.includes("達成項目4-17")""")
+            assert page.evaluate("window.nameCleared()")
+            with page.expect_download() as event:
+                page.get_by_role("button", name="HTMLダウンロード").click()
+            restored_html = event.value.path().read_text()
+            assert "SYNTHETIC-OUTPUT-NAME" not in restored_html
+            assert "達成項目4-17" in restored_html and restored_html == page.locator(".output iframe").get_attribute("srcdoc")
+            print(f"bfcache restore and fresh download passed at {width}px")
+        assert not errors, errors
+        assert "SYNTHETIC-OUTPUT-NAME" not in str(logs + requests)
+        assert reload_name not in str(logs + requests)
+        page.close()
+        print(f"output, download, print and reload passed at {width}px")
     for width, documents in [(340,True),(768,True),(340,False),(380,False),(390,False),(768,False)]:
         page = browser.new_page(viewport={"width": width, "height": 830})
         errors = []

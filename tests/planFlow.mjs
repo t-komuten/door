@@ -15,8 +15,12 @@ const js = bundle.outputFiles[0].text;
 const inputs = Object.keys(bundle.metafile.inputs);
 assert.ok(inputs.includes("src/App.tsx") && inputs.includes("src/components/EntranceQuestions.tsx"));
 assert.ok(inputs.includes("src/components/FieldEditSheet.tsx") && inputs.includes("src/lib/fieldSave.ts"));
-assert.deepEqual(inputs.filter(path => /Onboarding|onboardingDraft|DocImport|ExportDocs|milestones\.ts|supabase-js/.test(path)), []);
+assert.deepEqual(inputs.filter(path => /Onboarding|onboardingDraft|DocImport|milestones\.ts|supabase-js/.test(path)), []);
 assert.equal(js.match(/save_own_plan|points-(round|road)-v1|summary-stairs|月の生活費は？|この10年後で決める|VITE_SUPABASE/)?.[0], undefined);
+// 6Dで作り替えた出力だけ接続。旧出力の削除に伴い到達性の契約を更新。
+assert.ok(inputs.includes("src/components/ExportDocs.tsx") && inputs.includes("src/lib/exportDocs.ts"));
+assert.match(js, /save_export_profile/);
+assert.doesNotMatch(js, /buildResumeHtml|includeIncome|収入の推移|匿名版/);
 // 6Cで確認シートからだけ到達可能にする。旧DocImportは引き続き不許可。
 assert.match(js, /import_ai_draft/);
 assert.match(js, /register_document_candidates/);
