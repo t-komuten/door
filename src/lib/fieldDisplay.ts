@@ -12,11 +12,12 @@ export const timings = {
 export type Slot = "value" | "budgetYen" | "rentMonthlyYen" | "currentHomeMonthlyYen" | "rentUntilPurchaseMonthlyYen";
 export type Range = { label: string; yen: number };
 export type AmountDefinition = {
-  heading: string; unit: string; boundary: string; ranges?: readonly Range[];
+  heading: string; shortName?: string; unit: string; boundary: string; ranges?: readonly Range[];
+  note?: (timing: Timing | null) => string | null;
   spec: NumberInputSpec | "age"; step?: number; clear?: string;
 };
 export type Definition = {
-  key: EditableKey; heading: string; description: string;
+  key: EditableKey; heading: string; shortName?: string; description: string;
   kind: "number" | "choice" | "wish" | "text" | "values" | "next_step";
   options?: readonly { code: string; label: string; dashed?: boolean }[];
   amount?: AmountDefinition;
@@ -30,12 +31,26 @@ export type Definition = {
   related?: { heading: string; current: string; open?: () => void };
   childCounts?: readonly { count: 1 | 2 | 3; label: string }[];
   itemActions?: { add: string; remove: string };
-  monthLabel?: string;
+  monthLabel?: string; timingHeading?: string;
 };
+
+// 見出しが質問文のときは、警告・通知には項目名だけを使う。
+export function shortName(def: Definition | AmountDefinition) {
+  return def.shortName ?? def.heading;
+}
 
 export function amountDefinition(def: Definition, codes: readonly string[]) {
   const override = codes.length ? def.byCode?.[codes[0]] : def.noCode;
   return { ...def.amount!, ...override };
+}
+
+export function optionsFor(def: Definition) {
+  const choices = [...(def.options ?? [])];
+  if (def.undecided) {
+    const at = choices.findIndex(c => c.code === "other");
+    choices.splice(at < 0 ? choices.length : at, 0, { code: "undecided", label: "決めていない", dashed: true });
+  }
+  return choices;
 }
 
 export function ruleFor(key: EditableKey) {
@@ -67,6 +82,16 @@ export function slots(key: EditableKey, codes: readonly string[], words: string)
 export function timingVisible(key: EditableKey, codes: readonly string[], words: string) {
   return slots(key, codes, words).includes("budgetYen") &&
     (key === "housing" || key === "wish_car" || key === "wish_big" || codes.includes("other"));
+}
+
+export function timingHelp(key: EditableKey, codes: readonly string[], words: string) {
+  if (!timingVisible(key, codes, words)) return null;
+  return "時期で、必要な年収も変わります。決めていなくても大丈夫です。" +
+    (key === "wish_car" && !codes.includes("other") ? "決めていなければ、今年を1年目として5年目から10年ごとに置きます。" : "");
+}
+
+export function amountHelp(config: AmountDefinition, timing: Timing | null) {
+  return config.boundary + (config.note?.(timing) ?? "");
 }
 
 export function moneyText(value: number | null, auto = false) {
@@ -115,31 +140,31 @@ export function combinedSource(fields: readonly ReadField[]) {
 }
 
 export const labels = {
-  empty: "まだ答えていない", removed: "置かないことにした", ageRemoved: "入れないことにした",
+  empty: "まだ答えていない", removed: "まだ答えていない", ageRemoved: "まだ答えていない",
   unknown: "分からない", undecided: "決めていない", pending: "未確認", auto: "仮案", legacy: "以前の入力",
   legacyHelp: "質問の形が変わる前に入れた値です。", counted: "このまま計算に入れています。",
   legacyUndecided: "質問の形が変わる前の答えです。",
   needsAnswer: "以前の入力は、書いてあったまま残しています。答え直すと、いまの答えとして置かれます。",
-  pendingAnswer: "いま見えているのは以前の入力です。確かめるまで、いまの答えとしては置いていません。",
-  pendingEmpty: "まだ確かめていません。",
-  stayPrevious: "前の金額と時期は残していますが、計算には入れていません。",
-  pendingValue: "いま見えているのは以前の入力です。", pendingHelp: "確かめるまで、計算には入れていません。",
-  needs: "以前の入力は、書いてあったまま残しています。確かめるまで、計算には入れていません。答え直すと、計算に入ります。",
-  living: "この額に家賃などの住まいの費用が入っているかは、まだ確かめていません。この額のまま計算に入れています。",
-  pair: "以前の入力は1台分の額でした。いまは2台分を合わせて計算するので、合計が入るまで、車は計算に入れていません。",
+  pendingAnswer: "いま見えているのは以前の入力です。この項目を開いて決めるまで、いまの答えとしては置いていません。",
+  pendingEmpty: "この項目を開いて決めるまで、いまの答えとしては置いていません。",
+  stayPrevious: "以前入れていた金額と時期は残していますが、計算には入れていません。",
+  pendingValue: "いま見えているのは以前の入力です。", pendingHelp: "この項目を開いて決めるまで、計算に入れていません。",
+  needs: "以前の入力は、書いてあったまま残しています。計算には入れていません。答え直すと、計算に入ります。",
+  living: "この額に家賃などの住まいの費用が入っているかは、まだ選んでいません。この額のまま計算に入れています。",
+  pair: "以前は1台分の額を聞いていました。2台分の合計を入れ直すまで、車は計算に入れていません。",
   rent: "家賃が入っていないので、住まいの費用は計算に入れていません。",
-  stay: "今の家の月々の費用が入っていないので、住まいの費用は計算に入れていません。",
+  stay: "今の家の毎月の費用が入っていないので、住まいの費用は計算に入れていません。",
   noTiming: "買う時期が入っていないので、それまでの家賃は計算に入れていません。",
   laterTiming: "買う時期を決めていない間は、それまでの家賃は計算に入れていません。",
   budget: "金額はまだ置いていません（決まったら足せます）",
-  zero: "入っていないので、計算では0円として置いています。",
-  zeroRemoved: "置かないことにしたので、計算では0円として置いています。",
-  zeroUnknown: "分からない間は、計算では0円として置いています。",
-  zeroUndecided: "決めていない間は、計算では0円として置いています。",
-  zeroPending: "確かめるまで、計算では0円として置いています。",
+  zero: "入っていないので、計算に入れていません。",
+  zeroRemoved: "入っていないので、計算に入れていません。",
+  zeroUnknown: "分からない間は、計算に入れていません。",
+  zeroUndecided: "決めていない間は、計算に入れていません。",
+  zeroPending: "この項目を開いて決めるまで、計算に入れていません。",
   after: "60歳以降の収入は、それまでの7割として仮に置いています。保つ・7割・5割から選べます。",
-  later: "前の金額は残しています。決めていない間は、計算に入れていません。",
-  negative: "前の金額は残しています。計算には入れていません。",
+  later: "以前入れていた金額は残しています。決めていない間は、計算に入れていません。",
+  negative: "以前入れていた金額は残しています。計算には入れていません。",
 };
 
 export function savedAmounts(f: Field): Partial<Record<Slot, number | null>> {
@@ -189,7 +214,7 @@ export function fieldDisplay(f: Field, def: Definition) {
     const unit = numeric ? "" : config?.unit ?? "";
     if (!eligible || !active.includes(slot) || (slot === "rentUntilPurchaseMonthlyYen" &&
         (marks.includes("amount_unreflected") || (f.key === "housing" && f.timing === "within_1y")))) {
-      previous.push(numeric ? text : "前の金額 " + unit + text);
+      previous.push(numeric ? text : "以前入れていた金額 " + unit + text);
       continue;
     }
     included = def.calculated;
@@ -235,7 +260,9 @@ export function fieldDisplay(f: Field, def: Definition) {
   if (eligible && previous.length && isNegative(codes)) help.push(labels.negative);
   if (zero) help.push(state === "unset" ? labels.zeroRemoved : state === "unknown" ? labels.zeroUnknown :
     state === "undecided" ? labels.zeroUndecided : needs || previous.length ? labels.zeroPending : labels.zero);
-  if (marks.includes("budget_later")) help.push(labels.budget);
+  const homeWordsLater = f.key === "housing" && state === "confirmed" && !codes.length &&
+    !!f.ownWords?.trim() && f.budgetYen === null && !needs;
+  if (marks.includes("budget_later") || homeWordsLater) help.push(labels.budget);
   if (marks.includes("amount_unreflected") && f.key === "housing") help.push(
     codes.includes("rent") ? labels.rent : codes.includes("stay_current") ? labels.stay :
     f.timing === "timing_undecided" ? labels.laterTiming : labels.noTiming);

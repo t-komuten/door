@@ -3,7 +3,7 @@ import { readPlan } from "./readAdapter";
 import { SESSION_EXPIRED, type Submit } from "./submission";
 import { validVersion, type LoadUserDataResult, type Snapshot } from "./userData";
 import {
-  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, slots, validCodes,
+  amountDefinition, inputText, timings, timingVisible, isNegative, isWish, readNumber, ruleFor, savedAmounts, shortName, slots, validCodes,
   type AmountDefinition, type Definition, type EditableKey, type Field, type Slot, type Timing,
 } from "./fieldDisplay";
 
@@ -103,17 +103,21 @@ export const hints = {
   note: "以前の一言は残ります。", abroad: "留学は別の行のまま残ります。",
   age: "保存すると、入れた年齢は消えます。年齢がない間は、必要な年収は出ません。ほかの答えはそのままです。",
   unknown: "保存すると、いま入っている値は消えます。", words: "書いた言葉は残ります。",
-  kept: "保存しても、前の金額は残ります。", later: "決めていない間は、計算に入りません。",
+  kept: "保存しても、以前入れていた金額は残ります。", later: "決めていない間は、計算に入りません。",
   negative: "計算には入りません。", choice: "保存すると、いま選んでいる答えは消えます。",
-  budget: "保存すると、前の金額は消えます。希望はそのまま残ります。",
+  budget: "保存すると、以前入れていた金額は消えます。希望はそのまま残ります。",
   living: "住まいの費用を除いた額に直してください。",
   automatic: "決めると、ほかの答えを直しても、この値は自動では変わりません。",
-  pending: "決めると、計算に入ります。",
-  select: "選択または言葉が必要です。",
+  select: "どれかを選ぶか、言葉で書いてください。",
   reselect: "選んだ内容のままでは保存できません。選び直してください。",
-  children: "保存すると、子どもの人数は消えます。",
-  text: "文章の形式・長さ・空白を確認してください。",
-  empty: "空にして外したいときは、下のリンクから外せます。",
+  children: "この内容で保存すると、入れていた子どもの数は消えます。",
+  childCount: "子どもの数は、1人、2人、3人以上から選んでください。",
+  blank: "空白だけでは保存できません。",
+  long: "500文字までで書いてください。",
+  pair: "2台分の合計を入れてください。",
+  empty: "数字を入れてください。",
+  emptyAge: "年齢を入れないでおくときは、下の「年齢を入れないでおく」からできます。外すと、入れた年齢は消えます。",
+  emptyAmount: "この答えを外すときは、下の「この答えを外す」からできます。外すと、入れていた金額も消えます。",
   ageMissing: "年齢がない間は、必要な年収の変わり方は出ません。",
   numberImpact: "数字を入れると、計画のどこが変わるかをここで確認できます。",
   choiceImpact: "選ぶと、計画のどこが変わるかをここで確認できます。",
@@ -154,26 +158,44 @@ export function warnings(f: Field, def: Definition, d: Draft): string[] {
       const leaves = (Object.keys(amounts) as Slot[]).filter(slot => amounts[slot] != null &&
         (active.includes(slot) ? slot !== "budgetYen" && d.numbers[slot].raw === null :
           !d.codes.includes("stay_current")));
-      const lost = leaves.map(s => s === "budgetYen" || s === "value" ? def.amount!.heading : def.monthly?.[s]?.heading);
+      const lost = leaves.map(slot => shortName(slot === "budgetYen" || slot === "value"
+        ? def.amount! : def.monthly![slot]!));
       if (f.timing && !d.codes.includes("stay_current") && (!active.includes("budgetYen") || !d.timing)) lost.push("時期");
       if (lost.length) notes.push("保存すると、" + lost.join("・") + "は消えます。");
     }
     if (f.key === "family" && f.childCount !== null && !d.codes.includes("children")) notes.push(hints.children);
     if (f.state === "auto" && def.automatic) notes.push(hints.automatic);
-    if (def.calculated && f.state === "unconfirmed" && !f.marks.includes("needs_confirmation") &&
-        !f.marks.includes("two_car_total_unconfirmed")) notes.push(hints.pending);
   }
   return notes;
 }
 
-const validText = (s: string, max = 500) => !!s.trim() && [...s].length <= max;
+export function textError(s: string) {
+  return !s.trim() ? hints.blank : [...s].length > 500 ? hints.long : null;
+}
 export function hasAnswer(f: Field) { return f.state !== null && f.state !== "unset"; }
 
-export function validateNumber(config: AmountDefinition, entry: Entry, saved: boolean, required: boolean) {
+export function emptyHint(f: Field, def: Definition) {
+  return def.remove && hasAnswer(f) ? f.key === "age" ? hints.emptyAge : hints.emptyAmount : hints.empty;
+}
+
+export function optionalHint(config: AmountDefinition) {
+  return "金額を入れないときは、「" + (config.clear ?? "予算はあとで") + "」を選んでください。";
+}
+
+// 空文字は入力途中。明示的に選んだ null だけを任意欄の削除として扱う。
+export function numberRules(f: Field, def: Definition, slot: Slot, config: AmountDefinition) {
+  if (slot === "value") return { required: true, empty: emptyHint(f, def) };
+  if (slot === "budgetYen" && f.marks.includes("two_car_total_unconfirmed"))
+    return { required: true, empty: hints.pair };
+  return { required: false, empty: optionalHint(config) };
+}
+
+export function validateNumber(config: AmountDefinition, entry: Entry, saved: boolean, required: boolean,
+  empty = hints.empty) {
   if (entry.raw === null && !required) return { ok: true as const, value: null };
-  if (!entry.raw?.trim()) return { ok: false as const, message: required ? hints.empty : config.clear ?? "予算はあとで" };
+  if (!entry.raw?.trim()) return { ok: false as const, message: empty };
   const result = readNumber(entry.raw, config.spec, saved);
-  return result.ok && result.value === null ? { ok: false as const, message: hints.empty } : result;
+  return result.ok && result.value === null ? { ok: false as const, message: empty } : result;
 }
 
 // 変更項目だけを送らない。肯定時は、触らなかった時期・言葉・金額も含む全体を作る。
@@ -183,16 +205,18 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   const { state, codes } = d;
   const invalid = (error: string) => ({ change: null, error });
   if (!["confirmed", "unknown", "unset", "undecided"].includes(state) ||
-      (d.timing !== null && !Object.hasOwn(timings, d.timing)) ||
-      (d.childCount !== null && ![1,2,3].includes(d.childCount))) return invalid(hints.select);
+      (d.timing !== null && !Object.hasOwn(timings, d.timing))) return invalid(hints.reselect);
+  if (d.childCount !== null && ![1,2,3].includes(d.childCount)) return invalid(hints.childCount);
   if (key !== def.key || !validDefinition(def) || !validCodes(key, codes) ||
       (state !== "confirmed" && codes.length) || (state === "unknown" && !def.unknown) ||
       (state === "undecided" && !def.undecided) || (state === "unset" && (!def.remove || !hasAnswer(f)))) {
-    return invalid(hints.select);
+    return invalid(hints.reselect);
   }
   const words = state === "unset" || !d.words ? null : d.words;
-  if (words && (!validText(words) || (state === "confirmed" &&
-      (def.kind === "text" || key === "income_after_60" || key === "education_abroad")))) return invalid(hints.text);
+  const wordError = words && textError(words);
+  if (wordError) return invalid(wordError);
+  if (words && state === "confirmed" && (def.kind === "text" || key === "income_after_60" ||
+      key === "education_abroad")) return invalid(hints.reselect);
   const common = { state, origin: null, confidence: null, choice_codes: codes, own_words: words };
   const finish = (change: Change) => ({ change: change as Change<K> });
   if (state !== "confirmed") return finish({ ...common, choice_codes: [] });
@@ -201,9 +225,10 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   const numbers: Partial<Record<Slot, number | null>> = {};
   let range = false;
   for (const { slot, config } of numberFields(def, d)) {
-    if (!config) return invalid(hints.select);
+    if (!config) return invalid(hints.reselect);
     const entry = d.numbers[slot];
-    const parsed = validateNumber(config, entry, amounts[slot] != null, slot === "value");
+    const { required, empty } = numberRules(f, def, slot, config);
+    const parsed = validateNumber(config, entry, amounts[slot] != null, required, empty);
     if (!parsed.ok) return invalid(parsed.message);
     numbers[slot] = parsed.value;
     if (entry.method === "range" && parsed.value !== null &&
@@ -212,7 +237,7 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
   if (f.marks.includes("living_housing_unconfirmed") &&
       (!d.living || (d.living === "includes" && numbers.value === amounts.value))) return invalid(hints.living);
   if (f.marks.includes("two_car_total_unconfirmed") && !isNegative(codes) &&
-      (!d.numbers.budgetYen.method || numbers.budgetYen == null)) return invalid(hints.select);
+      (!d.numbers.budgetYen.method || numbers.budgetYen == null)) return invalid(hints.pair);
   const origin: "range" | "direct" = range && !d.typed && meaning(def, d) !== meaning(def, startDraft(f))
     ? "range" : "direct";
   const confirmed = { ...common, state: "confirmed" as const, origin };
@@ -221,11 +246,15 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
     const n = numbers.value!;
     value = key === "age" ? { age: n } : key === "annual_return_rate" ? { rate: n } : { yen: n };
   } else if (def.kind === "text" || def.kind === "next_step") {
-    if (!validText(d.text)) return invalid(hints.text);
-    if (key === "next_step" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month)) return invalid("一歩の年月または本文が不正です。");
+    const error = textError(d.text);
+    if (error) return invalid(error);
+    if (key === "next_step" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month)) return invalid("年月を選んでください。");
     value = key === "next_step" ? { text: d.text, month: d.month } : { text: d.text };
   } else if (key === "values") {
-    if (!d.items.length || d.items.length > 10 || d.items.some(s => !validText(s, 200))) return invalid(hints.text);
+    if (!d.items.length) return invalid("1つ以上書いてください。");
+    if (d.items.length > 10) return invalid("大事にしたいことは10件までです。");
+    if (d.items.some(s => !s.trim())) return invalid("空白だけの行は保存できません。");
+    if (d.items.some(s => [...s].length > 200)) return invalid("1件は200文字までで書いてください。");
     value = { items: [...d.items] };
   } else if (key === "family") {
     value = { child_count: codes.includes("children") ? d.childCount : null };
@@ -255,7 +284,7 @@ export function inspectDraft(f: Field, def: Definition, d: Draft, initial = star
   const repairCodes = "codes" in f && !validCodes(f.key, f.codes) && !reanswered;
   const label = d.state === "unset" ? "外して保存" : confirm && built.change ? "このままで決める" : "変更を保存";
   const change = (dirty || confirm) && reanswered ? built.change : null;
-  return { dirty, confirm, change, repairCodes, error: built.error ?? (!reanswered ? hints.select : null),
+  return { dirty, confirm, change, repairCodes, error: repairCodes ? hints.reselect : built.error ?? (!reanswered ? hints.select : null),
     warning: warnings(f, def, d), label };
 }
 
@@ -287,40 +316,41 @@ function validResponse(value: unknown): value is Versions {
 }
 type Reply = { data: unknown; error: unknown };
 // 0007 の検査関数と 0010 の固定例外。未知の本文は日本語でも表示しない。
-const reasons = new Set([
-  "選択コードは配列で指定してください",
-  "選択コードまたは組み合わせが不正です",
-  "文章の形式・長さ・空白を確認してください",
-  "連絡先を含む文章は保存できません",
-  "計画の保存先がオブジェクトではありません",
-  "計画の金額・利率または形式が不正です",
-  "計画の項目の形式が不正です",
-  "年収の増減は数値で指定してください",
-  "年収の増減が範囲外または整数ではありません",
-  "子どもの人数が不正です",
-  "家賃または上乗せ額が範囲外または整数ではありません",
-  "一歩の年月または本文が不正です",
-  "大事にしたいことは配列で指定してください",
-  "大事にしたいことの件数が不正です",
-  "節目の手修正印が不正です",
-  "項目・状態または保存形式が不正です",
-  "出どころまたは確度が不正です",
-  "この項目または出どころでは自動保存できません",
-  "否定の選択は本人の確定が必要です",
-  "状態または否定の選択と値が一致しません",
-  "この項目に値は指定できません",
-  "子どもが未選択です",
-  "今の家の月額は住み続ける場合のみ指定できます",
-  "住まいの選択と家賃が一致しません",
-  "方向と条件は配列で指定してください",
-  "未対応の項目です",
-  "値に未対応のキーがあります",
-  "この項目に別の言葉は保存できません",
-  "値が必要です",
-  "選択または言葉が必要です",
-  "年齢または金額が範囲外または整数ではありません",
-  "年齢が範囲外です",
-  "保存する値の形式または範囲が不正です",
+const fallback = "この内容では保存できませんでした。内容を見直して、もう一度お試しください。";
+const reasons = new Map([
+  ["選択コードは配列で指定してください", hints.reselect],
+  ["選択コードまたは組み合わせが不正です", hints.reselect],
+  ["文章の形式・長さ・空白を確認してください", "書いた文章を保存できませんでした。空白だけになっていないか、長さを見直してください。"],
+  ["連絡先を含む文章は保存できません", "電話番号やメールアドレスのような連絡先は、ここには書けません。連絡先を消してから保存してください。"],
+  ["計画の保存先がオブジェクトではありません", fallback],
+  ["計画の金額・利率または形式が不正です", "金額を保存できませんでした。数字を見直してください。"],
+  ["計画の項目の形式が不正です", fallback],
+  ["年収の増減は数値で指定してください", "年収の増減は、数字で入れてください。"],
+  ["年収の増減が範囲外または整数ではありません", "年収の増減を保存できませんでした。数字を見直してください。"],
+  ["子どもの人数が不正です", hints.childCount],
+  ["家賃または上乗せ額が範囲外または整数ではありません", "金額を保存できませんでした。数字を見直してください。"],
+  ["一歩の年月または本文が不正です", "年月と、書いた内容を見直してください。"],
+  ["大事にしたいことは配列で指定してください", fallback],
+  ["大事にしたいことの件数が不正です", "大事にしたいことは、1件から10件までです。"],
+  ["節目の手修正印が不正です", fallback],
+  ["項目・状態または保存形式が不正です", fallback],
+  ["出どころまたは確度が不正です", fallback],
+  ["この項目または出どころでは自動保存できません", fallback],
+  ["否定の選択は本人の確定が必要です", hints.reselect],
+  ["状態または否定の選択と値が一致しません", hints.reselect],
+  ["この項目に値は指定できません", fallback],
+  ["子どもが未選択です", "子どもの数を入れるには、「子ども」を選んでください。"],
+  ["今の家の月額は住み続ける場合のみ指定できます", hints.reselect],
+  ["住まいの選択と家賃が一致しません", hints.reselect],
+  ["方向と条件は配列で指定してください", fallback],
+  ["未対応の項目です", fallback],
+  ["値に未対応のキーがあります", fallback],
+  ["この項目に別の言葉は保存できません", "この項目には、言葉を足せません。言葉を消してから保存してください。"],
+  ["値が必要です", "数字を入れてから保存してください。"],
+  ["選択または言葉が必要です", hints.select],
+  ["年齢または金額が範囲外または整数ではありません", "数字を保存できませんでした。年齢は18歳から85歳の間で、金額は数字を見直してください。"],
+  ["年齢が範囲外です", "年齢は18歳から85歳の間で入れてください。"],
+  ["保存する値の形式または範囲が不正です", fallback],
 ]);
 export function classify({ data, error }: Reply): Result {
   if (error === null && validResponse(data)) return { kind: "saved", versions: data };
@@ -330,9 +360,8 @@ export function classify({ data, error }: Reply): Result {
     if (message === "ログインが必要です") return { kind: "expired" };
     // RPC の固定された日本語の理由だけを出す。詳細・ヒントや通信例外を転記しない。
     const reason = message.replace(/。$/, "");
-    if (reasons.has(reason)) {
-      return { kind: "rejected", reason: reason.startsWith("選択コード") ? hints.reselect : reason + "。" };
-    }
+    const explanation = reasons.get(reason);
+    if (explanation) return { kind: "rejected", reason: explanation };
   }
   return { kind: "uncertain" };
 }
@@ -559,7 +588,8 @@ const notices = {
   expired: SESSION_EXPIRED,
   expiredDirty: "ログインが切れました。直していた内容は保存されていません。もう一度ログインリンクを開いてください。",
 };
-export function controls(p: Phase, heading: string, dirty: boolean) {
+export function controls(p: Phase, target: Definition | string, dirty: boolean) {
+  const heading = typeof target === "string" ? target : shortName(target);
   const k = p.kind;
   const savedFailure = p.kind === "loadFailed" && p.reason === "saved";
   const message = p.kind === "rejected" ? p.reason + "　直した内容は、この画面に残っています。" :

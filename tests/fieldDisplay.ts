@@ -131,10 +131,10 @@ for (const calculated of [true, false]) {
   assert.deepEqual(fieldDisplay(needs, config).help, [calculated ? labels.needs :
     "以前の入力は、書いてあったまま残しています。答え直すと、いまの答えとして置かれます。"]);
   assert.deepEqual(fieldDisplay(filled, config).help, [calculated ? labels.pendingValue + labels.pendingHelp :
-    "いま見えているのは以前の入力です。確かめるまで、いまの答えとしては置いていません。"]);
-  assert.deepEqual(fieldDisplay(empty, config).help, [calculated ? labels.pendingHelp : "まだ確かめていません。"]);
+    "いま見えているのは以前の入力です。この項目を開いて決めるまで、いまの答えとしては置いていません。"]);
+  assert.deepEqual(fieldDisplay(empty, config).help, [calculated ? labels.pendingHelp : "この項目を開いて決めるまで、いまの答えとしては置いていません。"]);
   for (const f of [filled, empty]) {
-    assert.deepEqual(warnings(f, config, startDraft(f)), calculated ? ["決めると、計算に入ります。"] : []);
+    assert.deepEqual(warnings(f, config, startDraft(f)), []);
   }
   assert.equal(inspectDraft(filled, config, startDraft(filled)).confirm, true);
   assert.equal(inspectDraft(needs, config, startDraft(needs)).confirm, false);
@@ -159,18 +159,37 @@ for (const currentHomeMonthlyYen of [undefined, 0, 500]) {
     assert.equal(result.value, "今の家に住み続ける" +
       (currentHomeMonthlyYen === undefined ? "" : "・月額" + currentHomeMonthlyYen + "円"));
     assert.equal(result.included, currentHomeMonthlyYen !== undefined);
-    assert.deepEqual(result.previous, [...(budget ? ["前の金額 総額200円"] : []),
-      ...(rent ? ["前の金額 月額300円"] : []), ...(timing ? ["5年以内"] : [])]);
-    assert.deepEqual(result.help, [...(old === "none" ? [] : ["前の金額と時期は残していますが、計算には入れていません。"]),
+    assert.deepEqual(result.previous, [...(budget ? ["以前入れていた金額 総額200円"] : []),
+      ...(rent ? ["以前入れていた金額 月額300円"] : []), ...(timing ? ["5年以内"] : [])]);
+    assert.deepEqual(result.help, [...(old === "none" ? [] : ["以前入れていた金額と時期は残していますが、計算には入れていません。"]),
       ...(currentHomeMonthlyYen === undefined ? [labels.stay] : [])]);
   }
 }
 for (const state of ["unset", "unknown"] as const) {
   const result = display(fields(travel, { ...row, state, own_words: null, origin: null }).wish_travel);
   assert.deepEqual([result.badge, result.value, result.previous, result.help, result.included],
-    [state === "unset" ? "置かないことにした" : "分からない", "", [], [], false]);
+    [state === "unset" ? "まだ答えていない" : "分からない", "", [], [], false]);
 }
 const undecided = display(fields({ wantDetails: { travel: { choice: "決めていない", budgetYen: 100 } } }).wish_travel);
 assert.deepEqual([undecided.badge, undecided.value, undecided.previous, undecided.help, undecided.included],
-  ["決めていない", "", ["前の金額 年100円"], [labels.legacyUndecided, labels.later], false]);
+  ["決めていない", "", ["以前入れていた金額 年100円"], [labels.legacyUndecided, labels.later], false]);
 console.log("fieldDisplay tests passed");
+
+// 言葉だけの住まいは読み取りの印を変えず、表示だけで予算の案内を補う。
+for (const timingCode of [undefined, "within_3y"] as const) {
+  const h = fields({ housingRent: { timingCode } }, { ...row, field_key: "housing" }).housing;
+  const count = (f: typeof h) => display(f).help.filter(s => s === labels.budget).length;
+  assert.equal(count(h), 1);
+  assert.deepEqual(h.marks, []);
+  assert.equal(count({ ...h, marks: ["budget_later"] }), 1);
+  for (const state of ["unconfirmed","auto","legacy","undecided","unset","unknown",null] as const)
+    assert.equal(count({ ...h, state }), 0);
+  for (const budgetYen of [0, 1]) assert.equal(count({ ...h, budgetYen }), 0);
+  for (const ownWords of ["　", "", null]) assert.equal(count({ ...h, ownWords }), 0);
+  assert.equal(count({ ...h, marks: ["needs_confirmation"] }), 0);
+  for (const code of ["rent","stay_current","other"] as const) {
+    const coded = fields({}, { ...row, field_key: "housing", choice_codes: [code] }).housing;
+    assert.equal(count(coded), code === "other" ? 1 : 0);
+    assert.equal(count({ ...coded, marks: [] }), 0);
+  }
+}

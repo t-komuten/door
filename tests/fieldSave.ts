@@ -5,6 +5,7 @@ import {
   expectedSnapshot, saveBasis, impactText, inspectDraft, numberError, numberFields, requestFrom, resolveUncertain, sendChange,
   startDraft, toggleCode, validDefinition, validateNumber, warnings, type Phase, type Services,
 } from "../src/lib/fieldSave";
+import { fieldDefinitions } from "../src/lib/fieldDefinitions";
 import { type Definition, type Field } from "../src/lib/fieldDisplay";
 import { type FieldStateRow } from "../src/lib/fieldStates";
 import { NUMBER_SPECS, WISH_BUDGET_SPECS } from "../src/lib/format";
@@ -48,7 +49,7 @@ for (const state of ["unknown","undecided","unset"] as const) {
   assert.equal(warnings(home, def, d).join(""), {
     unset: "保存すると、この項目の答えは、書いた言葉も含めて消えます。ほかの答えはそのままです。以前の一言は残ります。",
     unknown: "保存すると、いま入っている値は消えます。書いた言葉は残ります。",
-    undecided: "保存しても、前の金額は残ります。決めていない間は、計算に入りません。",
+    undecided: "保存しても、以前入れていた金額は残ります。決めていない間は、計算に入りません。",
   }[state]);
 }
 assert.equal(change({ ...initial, codes: ["not_buy"] })?.value, undefined);
@@ -71,7 +72,7 @@ for (const v of [null, 0, 123]) {
     { current_home_monthly_yen: v });
 }
 const later = enter(initial, "budgetYen", null);
-assert.equal(warnings(home, def, later).join(""), "保存すると、前の金額は消えます。希望はそのまま残ります。");
+assert.equal(warnings(home, def, later).join(""), "保存すると、以前入れていた金額は消えます。希望はそのまま残ります。");
 assert.equal(change(enter(initial, "budgetYen", "")), null);
 for (const timing of [null, "timing_undecided", "within_5y"] as const) {
   const result = change({ ...later, timing });
@@ -153,7 +154,7 @@ for (const key of ["income_after_60","education_abroad"] as const) {
 assert.equal(warnings(fields.housing, def, answer(startDraft(fields.housing), "undecided")).join(""),
   "決めていない間は、計算に入りません。");
 assert.equal(warnings(home, def, toggleCode("housing", initial, "not_buy")).join(""),
-  "保存しても、前の金額は残ります。計算には入りません。");
+  "保存しても、以前入れていた金額は残ります。計算には入りません。");
 assert.equal(warnings(home, def, { ...initial, codes: [] }).join(""), "保存すると、月額は消えます。");
 assert.equal(warnings(oldAge, ageDef, answer(startDraft(oldAge), "unset")).join(""),
   "保存すると、入れた年齢は消えます。年齢がない間は、必要な年収は出ません。ほかの答えはそのままです。");
@@ -173,7 +174,7 @@ const family = readPlan({ ...blank, assumptions: { familyChildCount: 2 },
 for (const codes of [["partner"], ["alone"], ["other"], []]) {
   const d = { ...startDraft(family), codes };
   assert.deepEqual(buildChange(family, familyDef, d).change?.value, { child_count: null });
-  assert.equal(warnings(family, familyDef, d).join(""), "保存すると、子どもの人数は消えます。");
+  assert.equal(warnings(family, familyDef, d).join(""), "この内容で保存すると、入れていた子どもの数は消えます。");
   assert.deepEqual(warnings(family, familyDef, toggleCode("family", d, "children")), []);
   assert.deepEqual(warnings({ ...family, childCount: null }, familyDef, d), []);
 }
@@ -193,12 +194,52 @@ for (const message of conflicts) {
   assert.equal(classify(fail(message + "。")).kind, "uncertain");
 }
 assert.equal(classify(fail("ログインが必要です")).kind, "expired");
-assert.deepEqual(classify(fail("値が必要です")), { kind: "rejected", reason: "値が必要です。" });
+assert.deepEqual(classify(fail("値が必要です")), { kind: "rejected", reason: "数字を入れてから保存してください。" });
 assert.equal(classify(fail("TypeError")).kind, "uncertain");
 assert.equal(classify(fail("秘密です")).kind, "uncertain");
+const expectedReasons = new Map([
+  ["選択コードは配列で指定してください", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["選択コードまたは組み合わせが不正です", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["文章の形式・長さ・空白を確認してください", "書いた文章を保存できませんでした。空白だけになっていないか、長さを見直してください。"],
+  ["連絡先を含む文章は保存できません", "電話番号やメールアドレスのような連絡先は、ここには書けません。連絡先を消してから保存してください。"],
+  ["計画の保存先がオブジェクトではありません", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["計画の金額・利率または形式が不正です", "金額を保存できませんでした。数字を見直してください。"],
+  ["計画の項目の形式が不正です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["年収の増減は数値で指定してください", "年収の増減は、数字で入れてください。"],
+  ["年収の増減が範囲外または整数ではありません", "年収の増減を保存できませんでした。数字を見直してください。"],
+  ["子どもの人数が不正です", "子どもの数は、1人、2人、3人以上から選んでください。"],
+  ["家賃または上乗せ額が範囲外または整数ではありません", "金額を保存できませんでした。数字を見直してください。"],
+  ["一歩の年月または本文が不正です", "年月と、書いた内容を見直してください。"],
+  ["大事にしたいことは配列で指定してください", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["大事にしたいことの件数が不正です", "大事にしたいことは、1件から10件までです。"],
+  ["節目の手修正印が不正です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["項目・状態または保存形式が不正です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["出どころまたは確度が不正です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["この項目または出どころでは自動保存できません", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["否定の選択は本人の確定が必要です", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["状態または否定の選択と値が一致しません", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["この項目に値は指定できません", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["子どもが未選択です", "子どもの数を入れるには、「子ども」を選んでください。"],
+  ["今の家の月額は住み続ける場合のみ指定できます", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["住まいの選択と家賃が一致しません", "選んだ内容のままでは保存できません。選び直してください。"],
+  ["方向と条件は配列で指定してください", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["未対応の項目です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["値に未対応のキーがあります", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+  ["この項目に別の言葉は保存できません", "この項目には、言葉を足せません。言葉を消してから保存してください。"],
+  ["値が必要です", "数字を入れてから保存してください。"],
+  ["選択または言葉が必要です", "どれかを選ぶか、言葉で書いてください。"],
+  ["年齢または金額が範囲外または整数ではありません", "数字を保存できませんでした。年齢は18歳から85歳の間で、金額は数字を見直してください。"],
+  ["年齢が範囲外です", "年齢は18歳から85歳の間で入れてください。"],
+  ["保存する値の形式または範囲が不正です", "この内容では保存できませんでした。内容を見直して、もう一度お試しください。"],
+]);
+assert.equal(expectedReasons.size, 33);
+for (const [message, reason] of expectedReasons) {
+  assert.deepEqual(classify(fail(message)), { kind: "rejected", reason });
+  assert.deepEqual(classify(fail(message + "。")), { kind: "rejected", reason });
+}
 for (const [, message] of sql.matchAll(/raise exception '([^']+)'/g)) {
   if (!conflicts.includes(message) && message !== "ログインが必要です")
-    assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: message + "。" }, message);
+    assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: expectedReasons.get(message) }, message);
 }
 // 0007 では現在も参照される3つの補助関数だけを対象にする。
 const helpers = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
@@ -211,10 +252,10 @@ const reasons7 = ["codes", "text", "put"].flatMap(name => {
 assert.equal(reasons7.length, 5);
 assert.equal(reasons7.filter(m => m.startsWith("選択コード")).length, 2);
 for (const reason of reasons7) {
-  const expected = reason.startsWith("選択コード") ? "選んだ内容のままでは保存できません。選び直してください。" : reason + "。";
+  const expected = expectedReasons.get(reason);
   assert.deepEqual(classify(fail(reason)), { kind: "rejected", reason: expected });
 }
-assert.deepEqual(classify(fail("選択または言葉が必要です")), { kind: "rejected", reason: "選択または言葉が必要です。" });
+assert.deepEqual(classify(fail("選択または言葉が必要です")), { kind: "rejected", reason: "どれかを選ぶか、言葉で書いてください。" });
 assert.equal(classify(fail("選択コードの未知のエラー")).kind, "uncertain");
 const ok = { error: null, data: { field_version: 8, profile_version: null, plan_version: null } };
 for (const data of [null, [], [ok.data], {}, { ...ok.data, field_version: "1" }, { ...ok.data, field_version: 0 },
@@ -308,7 +349,7 @@ for (const [field, definition] of [
 ] as const) {
   const model = inspectDraft(field, definition, startDraft(field));
   assert.equal(model.change, null);
-  assert.equal(model.error, hints.select);
+  assert.equal(model.error, hints.reselect);
   assert.equal(model.repairCodes, true);
 }
 assert.deepEqual(classify(fail("選択コードまたは組み合わせが不正です")), { kind: "rejected", reason: hints.reselect });
@@ -697,3 +738,90 @@ for (const path of ["src/lib/fieldSave.ts", "src/lib/fieldDisplay.ts", "src/comp
 }
 assert.equal(/FieldEditSheet|FieldStatus|fieldSave|fieldDisplay/.test(readFileSync("src/App.tsx", "utf8")), false);
 clientTests().then(() => console.log("fieldSave tests passed"), e => { console.error(e); process.exitCode = 1; });
+
+for (const [draft, error] of [
+  [{ ...initial, codes: [], words: "" }, "どれかを選ぶか、言葉で書いてください。"],
+  [{ ...initial, codes: ["rent","buy"] }, "選んだ内容のままでは保存できません。選び直してください。"],
+  [{ ...initial, timing: "bad" as never }, "選んだ内容のままでは保存できません。選び直してください。"],
+  [{ ...initial, words: "　" }, "空白だけでは保存できません。"],
+  [{ ...initial, words: "字".repeat(501) }, "500文字までで書いてください。"],
+] as [typeof initial, string][]) assert.equal(buildChange(home, def, draft).error, error);
+for (const [items, error] of [
+  [[], "1つ以上書いてください。"], [Array(11).fill("値"), "大事にしたいことは10件までです。"],
+  [["　"], "空白だけの行は保存できません。"], [["字".repeat(201)], "1件は200文字までで書いてください。"],
+] as [string[], string][]) assert.equal(buildChange(fields.values, valuesDef, { ...startDraft(fields.values), items }).error, error);
+assert.equal(buildChange(family, familyDef, { ...startDraft(family), childCount: 4 as never }).error,
+  "子どもの数は、1人、2人、3人以上から選んでください。");
+assert.equal(buildChange(pair, carDef, startDraft(pair)).error, "2台分の合計を入れてください。");
+assert.equal(buildChange(fields.next_step, { ...def, key: "next_step", kind: "next_step", byCode: undefined,
+  options: undefined, undecided: false, monthLabel: "年月" }, { ...startDraft(fields.next_step), text: "一歩" }).error,
+  "年月を選んでください。");
+for (const remove of [true, false]) {
+  const age = { ...ageDef, remove };
+  const msg = (f: typeof oldAge) => buildChange(f, age, enter(startDraft(f), "value", "")).error;
+  assert.equal(msg(fields.age), "数字を入れてください。");
+  assert.equal(msg(oldAge), remove ?
+    "年齢を入れないでおくときは、下の「年齢を入れないでおく」からできます。外すと、入れた年齢は消えます。" : "数字を入れてください。");
+  assert.equal(buildChange(home, { ...def, remove }, enter(initial, "budgetYen", "")).error,
+    "金額を入れないときは、「予算はあとで」を選んでください。");
+  assert.equal(buildChange(living, { ...livingDef, remove }, enter(draft, "value", "")).error, remove ?
+    "この答えを外すときは、下の「この答えを外す」からできます。外すと、入れていた金額も消えます。" : "数字を入れてください。");
+}
+
+// 実定義の質問文を、消失警告・保存通知の主語に使わない。
+const actual = fieldDefinitions(40);
+const notice = (def: Definition) => controls({ kind: "success" }, def, true).message;
+assert.equal(actual.education_abroad.heading, "留学は、どう考えていますか？");
+assert.equal(notice(actual.education_abroad), "留学を保存しました");
+assert.equal(notice(actual.housing), "これからの家を保存しました");
+for (const item of Object.values(actual)) assert.equal(/[？?]/.test(notice(item)), false);
+
+const housing = actual.housing;
+const forms = [...housing.options!.map(o => o.code), "words", "undecided"];
+const buying = (code: string) => ["buy", "replace", "second_home"].includes(code);
+const total = (code: string) => buying(code) || code === "other" || code === "words";
+for (const from of forms) {
+  const source = readPlan({ ...blank, fieldStates: [{ ...row,
+    state: from === "undecided" ? "undecided" : "confirmed",
+    choice_codes: from === "words" || from === "undecided" ? [] : [from],
+    own_words: from === "words" ? "希望" : null }],
+    assumptions: {
+      wantDetails: total(from) ? { house: { budgetYen: 10000000 } } : {},
+      housingRent: { timingCode: total(from) ? "within_5y" : undefined,
+        monthlyRentYen: from === "rent" ? 100000 : undefined,
+        currentHomeMonthlyYen: from === "stay_current" ? 80000 : undefined,
+        rentUntilPurchaseYen: buying(from) ? 90000 : undefined },
+    } }).fields.housing;
+  for (const to of forms) {
+    const d = { ...startDraft(source), state: to === "undecided" ? "undecided" as const : "confirmed" as const,
+      codes: to === "words" || to === "undecided" ? [] : [to], words: to === "words" ? "希望" : "" };
+    const previous = from !== "not_buy" && from !== "undecided";
+    const lost = to === "stay_current" || from === to ? "" :
+      from === "rent" ? "家賃" : from === "stay_current" ? "今の家の費用" :
+      total(from) && to === "rent" ? (buying(from) ? "家の総額・買うまでの家賃・時期" : "家の総額・時期") :
+      buying(from) && !buying(to) ? "買うまでの家賃" : "";
+    const expected = to === "undecided" ? [(previous ? hints.kept : "") + hints.later] :
+      to === "not_buy" ? (previous ? [hints.kept + hints.negative] : []) :
+      lost ? ["保存すると、" + lost + "は消えます。"] : [];
+    assert.deepEqual(warnings(source, housing, d), expected, from + " → " + to);
+  }
+}
+
+for (const [code, slot, leaf] of [
+  ["buy", "budgetYen", "budget_yen"], ["buy", "rentUntilPurchaseMonthlyYen", "rent_until_purchase_yen"],
+  ["rent", "rentMonthlyYen", "monthly_rent_yen"], ["stay_current", "currentHomeMonthlyYen", "current_home_monthly_yen"],
+] as const) {
+  const save = (raw: string | null) => buildChange(home, housing, enter({ ...initial, codes: [code] }, slot, raw));
+  for (const raw of ["", "　"]) {
+    assert.deepEqual(save(raw), { change: null, error: slot === "budgetYen" ?
+      "金額を入れないときは、「予算はあとで」を選んでください。" : "金額を入れないときは、「入れずに進む」を選んでください。" });
+  }
+  for (const raw of [null, "0"]) {
+    const value = save(raw).change?.value;
+    assert.ok(value && Object.hasOwn(value, leaf) && Reflect.get(value, leaf) === (raw === null ? null : 0));
+  }
+}
+for (const raw of ["", "　", null]) {
+  const d = enter(startDraft(pair), "budgetYen", raw);
+  assert.deepEqual(buildChange(pair, actual.wish_car, d), { change: null, error: "2台分の合計を入れてください。" });
+}
