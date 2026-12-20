@@ -1,5 +1,5 @@
 import { definitions, revisit } from "./entrance";
-import { moneyDefinitions, pensionEnded } from "./fieldDefinitions";
+import { moneyDefinitions, pensionEnded, type EntranceKey } from "./fieldDefinitions";
 import { carPaymentText, fieldDisplay, isNegative, labels, moneyText, timingVisible, type Definition } from "./fieldDisplay";
 import { hasAnswer, previewSnapshot, type Impact } from "./fieldSave";
 import { calculateLifePlan, usesCarPayment, type ActualIncome, type LifePlanInput } from "./lifePlanMapping";
@@ -8,8 +8,7 @@ import { lifePlanInputFrom, readPlan, type ReadField, type ReadPlan } from "./re
 import type { Snapshot } from "./userData";
 
 type Plan = ReturnType<typeof calculateLifePlan>;
-export type MoneyKey = keyof ReturnType<typeof moneyDefinitions> | "monthly_living" | "current_income" |
-  "current_assets" | "housing" | "education_abroad" | "values" | Extract<keyof Fields, `wish_${string}`>;
+export type MoneyKey = keyof ReturnType<typeof moneyDefinitions> | EntranceKey;
 type Definitions = Record<MoneyKey, Definition>;
 export const tapNote = "答えた数字や前提は、触るとその1つだけ直せます。計算で出た数字は、もとの項目を直すと変わります。";
 export const wishKeys = ["housing","wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const;
@@ -379,7 +378,7 @@ function transition(a: MoneySummary, b: MoneySummary, editingIncome: boolean): P
 }
 
 export function moneyImpact(key: MoneyKey, month: string): Impact | undefined {
-  if (["target_assets","values","next_step","education_abroad"].includes(key)) return undefined;
+  if (["age","region","family","work_style","target_assets","values","next_step","education_abroad"].includes(key)) return undefined;
   return (_, change, basis) => {
     if (!change || !basis) return "none";
     const updated = previewSnapshot(basis, key, change);

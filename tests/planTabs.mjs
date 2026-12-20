@@ -1,0 +1,175 @@
+// 実画面と同じ4Eの結果、合成データの新3タブ、単問、項目定義を検査する。
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+
+const server = await createServer({
+  configFile: false, envFile: false, esbuild: { jsx: "automatic" },
+  server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
+});
+try {
+  const load = path => server.ssrLoadModule("/src/" + path);
+  const { Future, Me, Actions } = await load("components/PlanTabs.tsx");
+  const { EntranceQuestions } = await load("components/EntranceQuestions.tsx");
+  const { FieldEditSheet } = await load("components/FieldEditSheet.tsx");
+  const { futureDefinitions, questions, order } = await load("lib/fieldDefinitions.ts");
+  const { moneySummary } = await load("lib/moneySummary.ts");
+  const { validDefinition, startDraft, enter, buildChange } = await load("lib/fieldSave.ts");
+  const { NUMBER_SPECS } = await load("lib/format.ts");
+  const now = new Date(2026, 0, 1);
+  const empty = { profile:null, assumptions:{}, fieldStates:[], profileVersion:null, plan:null };
+  const row = (field_key,choice_codes=[],state="confirmed") => ({ user_id:"synthetic", field_key, choice_codes,
+    state, origin:"direct", version:1, confidence:null, approved_at:null, own_words:null, updated_at:"" });
+  const ordinary = { ...empty, profile:{ age:40, current_income_yen:5000000, current_assets_yen:0 },
+    assumptions:{monthlyLivingYen:200000}, fieldStates:[row("age"),row("monthly_living"),row("current_income")] };
+  const model = s => moneySummary(s,"2026-01");
+  function render(component, initial, extra={}) {
+    const html = renderToStaticMarkup(createElement(component,{initial,client:{},now,careers:[],...extra}));
+    assert.doesNotMatch(html,/準備中|試作・合成データ|試す|今の材料|実績の1枚|書類で確かめる|話しながら決められます|自動の目安|精度|NaN|Infinity|illustrations\//);
+    return html;
+  }
+  for (const key of order) {
+    const html = render(EntranceQuestions,empty,{mode:"review",single:true,startKey:key});
+    for (const other of order) assert.equal(html.includes(questions[other].title),key===other,key);
+    assert.doesNotMatch(html,/progress-count|<nav|大事にしたいこと/);
+  }
+  for (const [key,definition] of Object.entries(model(empty).defs)) {
+    const sheet = render(FieldEditSheet,empty,{definition,snapshot:empty});
+    assert.equal(sheet.includes("直すと、まとめの表示も変わります。"),
+      key==="target_assets" || (definition.kind==="number" && definition.calculated),key);
+  }
+  assert.equal(Object.keys(futureDefinitions).length,12);
+  for (const [key,def] of Object.entries(futureDefinitions)) {
+    assert.ok(validDefinition(def) && def.key===key && def.calculated===false);
+    const f = model(empty).f[key];
+    const sheet = render(FieldEditSheet,empty,{definition:def,snapshot:empty});
+    assert.doesNotMatch(sheet,/直すと、まとめ|fe-impact/);
+    if (key.startsWith("milestone_")) assert.ok(!def.remove && !def.unknown);
+    if (def.kind==="number") {
+      const spec = key.endsWith("income") ? NUMBER_SPECS.annualIncomeYen : NUMBER_SPECS.assetsYen;
+      assert.equal(def.amount.spec,spec);
+      for (const n of [0,spec.max,spec.max+1]) {
+        const {change} = buildChange(f,def,enter(startDraft(f),"value",String(n)));
+        if (n>spec.max) assert.equal(change,null);
+        else assert.deepEqual(change.value,{yen:n});
+      }
+    } else {
+      assert.match(sheet,/この言葉は、必要な年収の計算には入れていません。/);
+      for (const n of [500,501]) assert.equal(!!buildChange(f,def,{...startDraft(f),text:"あ".repeat(n)}).change,n===500);
+    }
+  }
+  for (const s of [empty,ordinary,{...ordinary,assumptions:{}},
+    {...ordinary, fieldStates:[row("monthly_living",[],"unconfirmed")]},
+    {...ordinary, fieldStates:[row("monthly_living",[],"unknown")]},
+    {...ordinary,profile:{...ordinary.profile,current_income_yen:20000000}},
+    {...ordinary,profile:{...ordinary.profile,current_assets_yen:500000000}},
+    ...[null,55,56,64,65,85].map(age=>({...ordinary,profile:{...ordinary.profile,age}}))]) {
+    const m = model(s), html = render(Future,s);
+    if (!m.income) assert.ok(m.reason && html.includes(m.reason));
+    else {
+      for (const text of [m.income.message,m.income.goal,m.income.shortNote,m.income.pill]) if (text) assert.ok(html.includes(text),text);
+      for (const point of m.grid??[]) assert.ok(html.includes(point.text.replace(/万円$/,"万")));
+    }
+    assert.equal(html.includes("<svg"),!!m.income?.chart);
+    assert.equal(html.includes('class="mp-grid"'),!!m.income?.chart);
+    assert.match(html,/自分で置いた10年後の年収/);
+    assert.match(html,/途中の数字は、置きたくなったときで大丈夫です。/);
+    assert.doesNotMatch(html,/[135]年後の(資産|年収)|あなたの言葉/);
+  }
+  const car = {...ordinary, assumptions:{...ordinary.assumptions,carPaymentCode:"cash",
+    wishTiming:{car:"within_1y"},wantDetails:{car:{budgetYen:3000000}}},
+    fieldStates:[...ordinary.fieldStates,row("income_after_60",["keep"]),row("wish_car",["maintain"])]};
+  const manual = { milestones:{1:{incomeYen:6120000,assetsYen:7520000},3:{incomeYen:9750000}},
+    milestonesManual:{1:{income:true,assets:true},3:{income:false}} };
+  const stages = html => [...html.matchAll(/<section data-year="([135])"[^>]*>(.*?)<\/section>/gs)]
+    .map(([,year,body]) => ({year,body}));
+  const stageActions = html => [...html.matchAll(/class="stage-add"[^>]*>(年収を置く|資産を置く)/g)].map(m => m[1]);
+  const blank = stages(render(Future,empty));
+  assert.deepEqual(blank.map(s=>s.year),["1","3","5"]);
+  for (const {body} of blank) {
+    assert.equal(body.match(/class="stage-actions"/g)?.length,1);
+    assert.deepEqual(stageActions(body),["年収を置く","資産を置く"]);
+    assert.doesNotMatch(body,/まだ決めていない|まだ答えていない|残り|未確認|[!！円]|stage-rows|<input|<textarea/);
+  }
+  const withStages = { ...ordinary, assumptions:{...ordinary.assumptions,...manual,targetIncomeYen:9870000,
+    milestones:{...manual.milestones,5:{assetsYen:0}},
+    milestonesManual:{...manual.milestonesManual,5:{assets:true}}} };
+  const stageRows = stages(render(Future,withStages));
+  assert.deepEqual(stageRows.map(s=>stageActions(s.body)),[[],["年収を置く","資産を置く"],["年収を置く"]]);
+  assert.doesNotMatch(stageRows[0].body,/stage-actions/);
+  assert.match(stageRows[0].body,/612万円.*752万円/);
+  assert.doesNotMatch(stageRows[1].body,/975万円|stage-rows/);
+  assert.match(stageRows[2].body,/5年後の資産.*>0円</);
+  const before = model({...ordinary,assumptions:{...ordinary.assumptions,targetIncomeYen:9870000}});
+  const after = model(withStages);
+  assert.ok(before.income.required && before.income.goal && before.income.chart && before.grid.length);
+  assert.deepEqual(after.income,before.income);
+  assert.deepEqual(after.grid,before.grid);
+  assert.equal(after.f.target_income.value,before.f.target_income.value);
+  const edit = (s,key) => render(FieldEditSheet,s,{snapshot:s,definition:futureDefinitions[key] ?? model(s).defs[key]});
+  assert.ok(after.f.milestone_3_income.displayable); // 現在額と目標のある旧自動値
+  for (const s of [withStages,{...withStages,fieldStates:[row("milestone_3_income",[],"auto")]}]) {
+    const html = edit(s,"milestone_3_income");
+    assert.match(html,/この数字は、必要な年収の計算には入れていません。/);
+    assert.match(html,/<input [^>]*value=""/);
+    assert.match(html,/<button [^>]*disabled="">変更を保存/);
+    assert.doesNotMatch(html,/975|外す|分からない|自動の目安|このままで決める|fe-impact/);
+  }
+  assert.match(edit(withStages,"milestone_1_income"),/<input [^>]*value="612万円"/);
+  assert.match(edit(withStages,"target_income"),/<input [^>]*value="987万円"/);
+  assert.match(edit(withStages,"current_income"),/<input [^>]*value="500万円"/);
+  for (const data of [{},{targetIncomeYen:9870000},manual,{targetIncomeYen:0}]) {
+    const s = {...car,assumptions:{...car.assumptions,...data}};
+    const html = render(Future,s);
+    assert.ok(html.includes(model(s).income.funding.question));
+    assert.deepEqual(stageActions(html),Array(data===manual ? 2 : 3).fill("資産を置く"));
+    assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
+    assert.equal(html.includes("自分で置いた数字は、そのまま残しています。"),!!Object.keys(data).length);
+    if (data===manual) assert.match(html,/752万円/);
+  }
+  const tail = "チャットで答えたことが、そのままここに並びます。触るとその1つだけ直せます。決めていないものは、計算に入れていません。";
+  const foot = (fieldStates,assumptions,expected) => {
+    const html = render(Future,{...empty,fieldStates,assumptions});
+    assert.equal(html.split(tail).length,2);
+    assert.doesNotMatch(html,/合計は、金額が決まったものだけです。|答えた数字や前提は、触ると/);
+    assert.deepEqual(html.match(/金額を置いていない希望（.*?）は、希望として残しています。/g) ?? [],
+      expected ? ["金額を置いていない希望（"+expected+"）は、希望として残しています。"] : []);
+    assert.ok(html.includes(tail+"</p>"+(expected ? "<p>金額を置いていない希望（"+expected+"）は、希望として残しています。</p>" : "")+"</section>"));
+  };
+  foot([],{},null);
+  foot([row("housing",[],"undecided"),row("wish_big",["nothing"]),row("wish_car",["no_car"]),
+    row("wish_travel",["no_travel"]),row("wish_education",["not_applicable"]),row("wish_oldage",[],"unset")],{},null);
+  foot([row("wish_oldage",["current_level"]),row("wish_car",["maintain"])],
+    {wantDetails:{oldage:{budgetYen:0},car:{budgetYen:1000000}}},null);
+  foot([row("wish_travel",["yearly_1"]),row("wish_big",["nothing"]),row("housing",["rent"])],
+    {housingRent:{monthlyRentYen:50000}},"旅行");
+  foot([row("wish_big",["learning"]),row("wish_oldage",["hobbies_travel"]),row("wish_education",["public"]),
+    row("wish_travel",["yearly_1"]),row("wish_car",["maintain"]),row("housing",["buy"])],{},
+    "家・車・旅行・子どもの教育・老後・大きなやりたいこと");
+  foot([{...row("housing"),own_words:"合成の希望"},row("wish_car",[],"unconfirmed")],{},"家");
+  const sheet = render(FieldEditSheet,car,{definition:model(car).defs.wish_car,snapshot:car});
+  for (const title of ["現金","3年ローン","5年ローン","7年ローン"]) assert.ok(sheet.includes(">"+title+"</button>"));
+  const long = "空".repeat(500)+"末";
+  const words = {...ordinary,assumptions:{...ordinary.assumptions,...manual,targetIncomeYen:9870000,
+    targetAssetsYen:12340000,scene:"主の文",story:{tenYears:"別の文",origin:long,now:"いまの文",next:"次の文"}}};
+  const future = render(Future,words);
+  for (const t of ["主の文","別の文","いまの文","次の文",long,"612万円","752万円","987万円","1,234万円",
+    "以前の文は500文字より長いため、この画面では直せません。文はそのまま残しています。"]) assert.ok(future.includes(t),t);
+  assert.doesNotMatch(future,/975万円|3年後の年収/);
+  assert.ok(future.indexOf("主の文")<future.indexOf("あなたの言葉") && future.indexOf("別の文")>future.indexOf("あなたの言葉"));
+  assert.ok(!future.match(/<button\b[^>]*>.*?<\/button>/gs).some(b=>b.includes(long)));
+  assert.equal(render(Future,{...words,assumptions:{...words.assumptions,scene:"別の文"}}).split("別の文").length,2);
+  assert.doesNotMatch(render(Me,empty),/0円|ここまでの道|大事にしたいこと/);
+  const me = render(Me,{...ordinary,profile:{...ordinary.profile,current_job_title:"合成の仕事"}},
+    {careers:[{title:"合成の経歴",achievements:[]}]});
+  assert.match(me,/合成の仕事.*ここまでの道.*合成の経歴/s);
+  assert.doesNotMatch(render(Actions,empty),/考え方の方向|大事にしたいこと/);
+  assert.match(render(Actions,empty),/今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。.*自分で書く/s);
+  const previous = render(Actions,{...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
+    nextStep:{month:"2025-12",text:"前月の文"}}});
+  assert.match(previous,/まだ置いていません.*2025年12月の一歩.*前月の文.*合成の言葉.*考え方の方向.*合成の方向/s);
+  assert.doesNotMatch(previous,/決めたくなったとき/);
+  assert.match(render(Actions,{...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
+  console.log("planTabs tests passed");
+} finally { await server.close(); }
