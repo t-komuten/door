@@ -369,9 +369,9 @@ function entranceAmounts(answers: { text: string }[], history: Message[]) {
   return coachAmounts({}, [...answers.map(a => ({ ...a, role: "user" as const })), ...history]);
 }
 
-// 保証するのは、「この返事が今月の回数に数えられるかどうかについて、サーバーの確定結果と矛盾する自然な言い回しの説明を、completed の返事に表示しない」ことである。
-// 再現された表現群（前回3変種、R1の4表現、F1の追加プローブで拒否できた4文と通過した4文）と同型の主張は、すべて保証の対象に含める。
-// それを超える意味的な言い換えの完全な捕捉は、機械検査の限界として残余リスクに記録し、束8の実AI確認で観察する。
+// 保証するのは、「完了した返事に、モデルの文による数え方の説明が表示されない」ことである。
+// 検出をすり抜けた主張の文が表示される可能性は、機械検査の限界として残る。
+// 回数の確定と残り回数、失敗確定後の定型の caution はサーバーだけが扱う。
 function usageClaimPattern() {
   const response = "(?:返事|へんじ|返信|へんしん|回答|かいとう|応答|返答|やりとり|やり取り|相談|質問|回(?!数|答)|メッセージ)";
   const reply = `(?:(?:この|今回の|こちらの|本)${response}(?:の?分)?|今回の?分)`;
@@ -387,21 +387,23 @@ function usageClaimPattern() {
 
   // 明示された返事に直接続く数え方。「この質問では旅行の回数を…」のように別の対象を挟まない。
   const unit = "(?:[1一]回(?:分)?|[1一]つ)";
-  const serviceLimit = `(?:${service}(?:の?${use})?|${use})(?:可能)?の?${limit}`;
+  const serviceLimit = `(?:${service}(?:の?${use})?|${use})(?:可能)?の?(?:${remaining})?${limit}`;
   const allowance = `(?:${remaining})?(?:${serviceLimit}|${limit})`;
   const frequency = "(?:[0-9一二三四五六七八九十百]+回(?:まで|のうち)?の?)";
   const explicit = `${reply}${particle}(?:${month}|今回の)?${frequency}?(?:${allowance}|${available}|${remaining}|${unit}|今月分)`;
 
-  // 案A。主語省略時は相談・利用の枠、聞ける回数、または相談の月30回枠と分かる場合だけ。
-  // 文頭・読点の直後に限り、「車の利用回数」「旅行の月2回の上限」「宿泊費も月の上限」は拾わない。
+  // 「利用回数」「月30回の上限」だけでは読点の前にある計画側の主語を上書きしない。
+  // 読点の後でも、相談・チャットなど対象が明示された利用枠は検査する。
   const monthlyLimit = `${month}(?:30|三十)回(?:まで)?(?:の|という)?(?:${allowance}|${use})`;
-  const implied = `(?:^|[、,])(?:${monthlyLimit}|(?:${month}は?)?(?:(?:${remaining})?${serviceLimit}|${available}))`;
+  const period = `(?:${month}は?)?(?:${remaining})?`;
+  const start = "(?:^|(?<=^[^、,はがもを]{1,24}[、,]))";
+  const implied = `(?:${start}(?:${monthlyLimit}|${period}(?:${serviceLimit}|${available}))|[、,]${period}(?=${service})${serviceLimit})`;
 
   // 名詞と述語を同じ文で結ぶ。間の副詞や括弧内の補足を列挙せず、別の話題にはつなげない。
   const count = "(?:(?:数え|かぞえ)(?!方|かた)|カウント|かうんと|不?算入|加算|計上|消費(?!税|額|者)|ノーカン)";
   const inclusion = "(?:(?:対象|たいしょう)(?:外|がい|[にとで][なはもす])|該当|(?:含|ふく)[まめみむん]|(?:入|はい)[らりるれっ])";
   const exclusion = "(?:枠外|除外|じょがい|(?:除|のぞ)[かきくい]|(?:外|はず)[れしさす])";
-  const effect = "(?:(?:減|へ)[らりるっ]|差し引|(?:使|つか)[ういわ]|影響|えいきょう|(?:変|か)わ[りらるっ]|変化|そのまま|変更[はが]?あり)";
+  const effect = "(?:(?:減|へ)[らりるっ]|(?:差し?引|さしひ)|(?:使|つか)[ういわ]|影響|えいきょう|(?:変|か)わ[りらるっ]|変化|そのまま|変更[はが]?あり)";
   const predicate = `(?:${count}|${inclusion}|${exclusion}|${effect})`;
   // 「旅費を含める」のような別の目的語を越えない。枠を先に述べ、返事を後ろに置く語順にも対応。
   const note = /(?:\([^()]*\))?/.source;
@@ -413,13 +415,65 @@ function usageClaimPattern() {
 }
 
 const usageClaim = usageClaimPattern();
-function mentionsUsage(parts: (string | null)[]) {
-  // 各欄の先頭から検査し、複数欄に分割された一文も拾う。別の文の主語・述語は結び付けない。
-  const fields = parts.filter(Boolean);
-  return fields.some((_, index) => {
-    const plain = fields.slice(index).join("").normalize("NFKC").replace(/[\s\p{Cf}\p{M}「」『』*]/gu, "");
-    return plain.split(/[。!?.]/).some(sentence => usageClaim.test(sentence));
-  });
+// 述語の途中で欄が切れた場合も「差し引｜かれません。」のような語尾と句点を一緒に落とす。
+const usageEnding = /^(?:かれ|られ|され|れ|き|り|ら|し|さ|す)?(?:ません|ます|ない|ないです|です|ないでしょう)?(?:[。!?．.]+|$)/;
+
+// 原文は保持し、照合用の文字列だけを正規化する。小数点は文末にしない。
+function usageSentences(text: string, field: number) {
+  const parts = [];
+  let start = 0;
+  const boundary = /(?:[。｡！？!?]+|[.．](?![0-9０-９]))[」』”’）)]*[\r\n]*|[\r\n]+|$/gu;
+  for (const match of text.matchAll(boundary)) {
+    const end = match.index + match[0].length;
+    if (end === start) continue;
+    const raw = text.slice(start, end);
+    const plain = raw.normalize("NFKC").replace(/[\s\p{Cf}\p{M}「」『』*]/gu, "");
+    parts.push({ field, raw, plain, closed: /[^\r\n]/.test(match[0]) });
+    start = end;
+  }
+  return parts;
+}
+
+// 欄や改行で分割された一文を照合し、該当箇所がまたぐ断片だけを除く。質問は項目単位。
+function dropUsageSentences(parts: ReturnType<typeof usageSentences>, questionCount: number) {
+  const drop = new Set<number>();
+  const questions = new Set<number>();
+  let sentence = "";
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    sentence = part.plain + (part.closed ? "" : sentence);
+    const match = usageClaim.exec(sentence);
+    if (!match || match.index >= part.plain.length) continue;
+    const end = match.index + match[0].length;
+    const tail = usageEnding.exec(sentence.slice(end));
+    let length = end + (tail?.[0].length ?? 0);
+    for (let j = i; length > 0; j++) {
+      drop.add(j);
+      if (parts[j].field > 0 && parts[j].field <= questionCount) questions.add(parts[j].field);
+      length -= parts[j].plain.length;
+    }
+  }
+  return parts.filter((part, i) => !drop.has(i) && !questions.has(part.field));
+}
+
+// caution は分割された主張の末尾になり得るため検出にだけ使い、表示・履歴には渡さない。
+function withoutUsageClaims(mirror: string, questions: string[], next: string, caution: string | null) {
+  const fields = [mirror, ...questions, next, caution ?? ""];
+  let parts = fields.flatMap(usageSentences);
+  // 質問を落として隣接した断片で初めて主張になる場合も、完了確定より前に除く。
+  for (;;) {
+    const kept = dropUsageSentences(parts, questions.length);
+    if (kept.length === parts.length) break;
+    parts = kept;
+  }
+  const visible = fields.map(() => "");
+  for (const part of parts) visible[part.field] += part.raw;
+  return {
+    mirror: visible[0],
+    questions: visible.slice(1, questions.length + 1).filter(Boolean),
+    next_step_words: visible[questions.length + 1],
+    caution: null,
+  };
 }
 
 // 入口では提案自体が対象外。提案の text も本文検査や次の履歴に混ぜない。
@@ -429,8 +483,12 @@ function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
   const checked = inspectCoachResult(body, allowed, null);
   if (checked.status !== "ok") return checked;
   const { mirror, questions, next_step_words, caution } = checked.result;
-  return mentionsUsage([mirror, ...questions, next_step_words, caution])
-    ? { status: "retry" } as const : checked;
+  const visible = withoutUsageClaims(mirror, questions, next_step_words, caution);
+  // 元からの空応答と区別し、除去後に何も残らない場合にだけ再生成へ回す。
+  if (![visible.mirror, ...visible.questions, visible.next_step_words].some(text => /[^\s\p{Cf}\p{M}]/u.test(text))) {
+    return { status: "retry" } as const;
+  }
+  return { status: "ok", result: { ...checked.result, ...visible } } as const;
 }
 
 const ENTRANCE_KEYS = [
@@ -653,7 +711,7 @@ Deno.serve(async (req) => {
       }
       return json({ result: checked.result });
     }
-    // 未知金額・指示文 → 金額・指示なしで再生成（2回目もダメなら下の定型へ）
+    // 未知金額・指示文、入口で除去後に本文が残らない場合は再生成。2回目も残らなければ定型へ。
   }
   if (!(await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut))) {
     return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);

@@ -153,11 +153,10 @@ for (const name of ["coach", "extract-document"]) {
           assert.match(prompt,/why を土台/);
           assert.deepEqual(Object.keys(request.generationConfig.responseSchema.properties).sort(),
             ["caution","mirror","next_step_words","questions"]);
-          // 束7C修正ラウンド1。正規文を含め、回数説明は共有検査そのものが retry にする。
-          if (Object.values(raw).flat().includes("この返事は、今月の回数に数えません。")) {
-            assert.equal(inspected.status,"retry");
-            assert.equal(calls,2);
-            if (i===1) assert.equal(final,"failed");
+          // 束7C修正ラウンド4への反映（契約変更に伴う期待値の置き換え）。完了時もモデルの注意文は返らない。
+          if (inspected.status === "ok") {
+            assert.equal(inspected.result.caution,null);
+            assert.ok(!JSON.stringify(inspected.result).includes("この返事は、今月の回数に数えません。"));
           }
         }
         if (inspected.status === "ok") {
@@ -926,11 +925,9 @@ async function checkEntrance(check) {
   }});
   await entranceRoundTrip(check,safe,fallback);
   await entranceUsage(check,patch,safe,fallback);
-  await entranceUsageClaims(check,patch,safe,fallback);
-  await entranceUsageContext(check,patch,safe,fallback);
   const invalid = {mirror:"999万円"};
   for (const output of [invalid, ...["5円","33万円","55万円","70万円","80万円","99万円","100万円",
-    "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror})), fallback]) {
+    "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror}))]) {
     const reply = await check(200,"failed",{patch:full,output,expectedCalls:2});
     assert.deepEqual(reply.result,fallback);
   }
@@ -988,38 +985,70 @@ async function entranceRoundTrip(check,safe,fallback) {
   }
 }
 
-// 束7C修正ラウンド1 M2。モデルの全表示欄と、確定後の画面表示を別々に検査する。
-async function entranceUsage(check,patch,safe,fallback) {
-  const normal={...safe,caution:"今回は家賃を生活費に含めません。"};
-  const travel={...safe,caution:"旅行の回数は往復で数えます。"};
-  assert.deepEqual((await check(200,"completed",{patch,output:travel})).result,travel);
-  for (const claim of [fallback.caution,"この返事は、今月の回数に数えません","この返事は今月の回数に数えません。",
-    "この返事は、\u200b今月の回数に数えません。","この回答は 利用回数にカウントされません！",
-    "今回の相談で残り回数は減りません。"]) {
-    for (const part of [{mirror:claim},{questions:[claim]},{next_step_words:claim},{caution:claim}]) {
-      const output={...safe,...part};
-      assert.equal(shared.entranceReply(output,[]),null);
-      const {result}=await check(200,"failed",{patch,output,expectedCalls:2});
-      assert.deepEqual(result,fallback);
-      assert.equal(shared.entranceReply(result,[]).fallback,true);
-    }
-  }
-  const output={...safe,mirror:"この返事は、今",questions:["月の回数に"],caution:"数えません。"};
-  const {result}=await check(200,"completed",{patch,output,expectedCalls:2,retryOutput:normal});
-  assert.deepEqual(result,normal);
-  assert.equal(shared.entranceReply(result,[]).text,normal.mirror+"\n"+normal.caution);
-  const failed=await check(503,"failed",{patch,output,expectedCalls:2,failedRpc:"finalize_ai_usage"});
-  assert.equal(failed.result,undefined);
-  assert.ok(!JSON.stringify(failed).includes("数えません"));
-}
 
-// 束7C修正ラウンド2への反映。check が予約1件、生成回数、確定1件とその順序を照合する。
-async function entranceUsageClaims(check,patch,safe,fallback) {
-  const single = text => [{mirror:text},{questions:[text]},{next_step_words:text},{caution:text}]
-    .map(part => ({...safe,mirror:"",...part}));
+// 束7C修正ラウンド4への反映（契約変更に伴う期待値の置き換え）。
+// 旧M2・R1・F1の一律再生成を、残った文の全文と確定結果の検査に置き換える。
+// check は予約1件、生成回数、確定1件、その順序と共有検査・Edge の一致を照合する。
+async function entranceUsage(check, patch, safe, fallback) {
+  const empty = {...safe, mirror:""};
+  const single = text => [{mirror:text}, {questions:[text]}, {next_step_words:text}, {caution:text}]
+    .map(part => ({...empty, ...part}));
+  const first = {...empty, mirror:"この返事は、今月の回数に数えません"};
+  const ask = {...patch, history:[{role:"user", text:"この相談の回数について教えてください。"}]};
+  const display = result => [result.mirror, ...result.questions, result.next_step_words].filter(Boolean).join("\n");
+
+  async function completed(input, output, expected, initial) {
+    const {result} = await check(200, "completed", {patch:input, output:initial ?? output,
+      retryOutput:output, expectedCalls:initial ? 2 : 1});
+    assert.deepEqual(result, expected, JSON.stringify(output));
+    assert.equal(result.caution, null);
+    const reply = shared.entranceReply(result, []);
+    assert.equal(reply.fallback, false);
+    assert.equal(reply.text, display(expected));
+    // 画面側で未処理の応答を再検査しても同じ表示。正規定型だけは全欄一致で別経路になる。
+    if (output !== fallback) assert.equal(shared.entranceReply(output, [])?.text, reply.text);
+  }
+
+  async function exhausted(input, output, retryOutput = output) {
+    for (const raw of [output, retryOutput]) {
+      assert.equal(shared.inspectEntranceResult(raw, []).status, "retry", JSON.stringify(raw));
+      assert.equal(shared.entranceReply(raw, []), null);
+    }
+    const args = {patch:input, output, retryOutput, expectedCalls:2};
+    const {result} = await check(200, "failed", args);
+    assert.deepEqual(result, fallback);
+    const reply = shared.entranceReply(result, []);
+    assert.equal(reply.fallback, true);
+    assert.equal(reply.text, display(fallback)+"\n"+fallback.caution);
+    return args;
+  }
+
+  async function unconfirmed(args) {
+    const failed = await check(503, "failed", {...args, finalizeResult:false});
+    assert.deepEqual(failed, {error:"利用記録を確認できませんでした。時間をおいて、もう一度試してください。"});
+  }
+
+  const before = "旅費を整理します。";
+  const after = "帰省の予定はありますか？";
+  function mixed(text) {
+    // 句点なしの旧変種は末尾に置き、正常文と一文に連結しない。
+    const prose = /[。！]$/.test(text) ? before + text + after : before + after + text;
+    return [
+      [{...empty, mirror:prose}, {...empty, mirror:before+after}],
+      [{...empty, questions:[before,text,after]}, {...empty, questions:[before,after]}],
+      [{...empty, next_step_words:prose}, {...empty, next_step_words:before+after}],
+      [{...safe, caution:prose}, safe],
+    ];
+  }
+
+  // モデルが定型の全欄を生成しても、その caution は消え、通常の本文だけで完了する。
+  await completed(patch, fallback, {...fallback, caution:null});
+  for (const caution of ["今回は家賃を生活費に含めません。","旅行の回数は往復で数えます。"]) {
+    await completed(patch, {...safe,caution}, safe);
+    await completed(patch, {...empty,mirror:caution}, {...empty,mirror:caution});
+  }
   const claim = "月30回の上限に含まれません。";
-  // R1。旧変種と正規文も、ほかの表示欄がすべて空の場合に再検査する。
-  const invalid = [
+  const r1 = [
     claim, "この返信は、月３０回の制限の対象外です。", "この返事で、今月あと何回聞けるかは変わりません。",
     "この回答は利用制限の対象になりません。",
     fallback.caution, "この返事は、今月の回数に数えません", "この返事は今月の回数に数えません。",
@@ -1033,51 +1062,7 @@ async function entranceUsageClaims(check,patch,safe,fallback) {
     "今月はあと何回まで聞けるかは変わりません。", "今月の利用回数には、このやり取りは含まれません。",
     "この返事で、今月の残り回数はそのままです。",
     "この返事は１回には含まれません。", "この返事で、今月の残りは減りません。", "月30回までの利用に含まれません。",
-  ].flatMap(single);
-  invalid.push({...safe,mirror:"この返信は、月３",questions:["０回の制限の"],next_step_words:"対象",caution:"外です。"});
-  for (const output of invalid) {
-    assert.equal(shared.inspectEntranceResult(output,[]).status,"retry",JSON.stringify(output));
-    assert.equal(shared.entranceReply(output,[]),null);
-    const {result}=await check(200,"failed",{patch,output,expectedCalls:2});
-    assert.deepEqual(result,fallback);
-    assert.equal(shared.entranceReply(result,[]).fallback,true);
-  }
-  const repeated = {patch,expectedCalls:2,output:{...safe,caution:"この返事は、今月の回数に数えません"},
-    retryOutput:{...safe,caution:claim}};
-  assert.deepEqual((await check(200,"failed",repeated)).result,fallback);
-  const failed=await check(503,"failed",{...repeated,finalizeResult:false});
-  assert.equal(failed.result,undefined);
-  assert.doesNotMatch(JSON.stringify(failed),/数えません|含まれません/);
-
-  // R2。初回成功と再生成成功の両方で、正常文だけが表示される。
-  const trips="旅行の回数は未定でも大丈夫です。";
-  const costs="宿泊費に交通費を含める必要はありません。";
-  const valid = [
-    ...["旅行の回数に帰省を含める必要はありません。",trips,costs,trips+costs].flatMap(single),
-    {...safe,mirror:trips,caution:costs},
-    {...safe,mirror:"この質問では、今月の旅行の回数を数えます。",questions:["予算の上限に宿泊費は含まれますか？"]},
-    {...safe,mirror:"今月の利用回数についての質問ですね。",caution:costs},
-    {...safe,mirror:"旅行は月1回に減らす予定ですね。",caution:"車の利用回数は変わりません。"},
-    {...safe,mirror:"今回は、月に使う生活費を考えましょう。"},
-    {...safe,mirror:"今回の消費税は含めません。",caution:"月に一度の帰省を旅行の回数にカウントしません。"},
-    {...safe,mirror:"今回は交通費を含めません。旅行の回数は変わりません。"},
   ];
-  for (const normal of valid) {
-    const text=[normal.mirror,...normal.questions,normal.next_step_words,normal.caution].filter(Boolean).join("\n");
-    for (const args of [{patch,output:normal},{patch,output:repeated.retryOutput,retryOutput:normal,expectedCalls:2}]) {
-      const {result}=await check(200,"completed",args);
-      assert.deepEqual(result,normal);
-      const display=shared.entranceReply(result,[]);
-      assert.equal(display.fallback,false);
-      assert.equal(display.text,text);
-    }
-  }
-}
-
-// 束7C修正ラウンド3への反映。各欄を単独で検査し、check で予約・確定の回数と順序も照合する。
-async function entranceUsageContext(check, patch, safe, fallback) {
-  const single = text => [{mirror:text}, {questions:[text]}, {next_step_words:text}, {caution:text}]
-    .map(part => ({...safe, mirror:"", ...part}));
   const leaks = [
     "この返事は、今月の利用回数にはいっさい含まれません。",
     "この返信は、月30回の制限の対象から外れます。",
@@ -1104,25 +1089,100 @@ async function entranceUsageContext(check, patch, safe, fallback) {
     "この回答は、相談の利用枠（最大月30回）を使いません。",
     "この返事は、月30回のうちの1回に含まれません。",
   ];
-  const split = {...safe, mirror:"この返", questions:["事は、今月の利用回"], next_step_words:"数（上限30回）には",
-    caution:"いっさい含まれません。"};
-  for (const output of [...claims.flatMap(single), split]) {
-    assert.equal(shared.inspectEntranceResult(output, []).status, "retry", JSON.stringify(output));
-    assert.equal(shared.entranceReply(output, []), null);
-    const {result} = await check(200, "failed", {patch, output, expectedCalls:2});
-    assert.deepEqual(result, fallback);
-    assert.equal(shared.entranceReply(result, []).fallback, true);
+
+  // 従来の主張は単独なら再生成、正常文と同居すればその文だけで1完了。
+  for (const text of [...r1, ...claims, "この回答は 利用回数にカウントされません！","今回の相談で残り回数は減りません。"]) {
+    for (const raw of single(text)) await exhausted(patch, raw);
+    for (const [raw,expected] of mixed(text)) await completed(patch, raw, expected);
   }
-  const first = {...safe, caution:"この返事は、今月の回数に数えません"};
-  for (const retryOutput of leaks.flatMap(single)) {
-    const args = {patch, output:first, retryOutput, expectedCalls:2};
-    assert.deepEqual((await check(200, "failed", args)).result, fallback);
-    const failed = await check(503, "failed", {...args, finalizeResult:false});
-    assert.deepEqual(Object.keys(failed), ["error"]);
-    assert.equal(failed.error, "利用記録を確認できませんでした。時間をおいて、もう一度試してください。");
+  for (const raw of single(fallback.caution).slice(1)) await completed(patch, {...raw,mirror:safe.mirror}, safe);
+  const oldFirst = {...empty,caution:first.mirror};
+  await unconfirmed(await exhausted(patch, oldFirst, {...empty,caution:claim}));
+  for (const raw of leaks.flatMap(single)) await unconfirmed(await exhausted(patch, oldFirst, raw));
+
+  // 欄またぎ。caution に続きがある場合も、冒頭の断片を残さない。
+  for (const split of [
+    {...empty,mirror:"この返事は、今",questions:["月の回数に"],caution:"数えません。"},
+    {...empty,mirror:"この返信は、月３",questions:["０回の制限の"],next_step_words:"対象",caution:"外です。"},
+    {...empty,mirror:"この返",questions:["事は、今月の利用回"],next_step_words:"数（上限30回）には",caution:"いっさい含まれません。"},
+    {...empty,mirror:"今月のチャッ",questions:["トの残り回"],next_step_words:"数は減りません。"},
+  ]) {
+    const args = await exhausted(patch, split);
+    const failed = await check(503, "failed", {...args, failedRpc:"finalize_ai_usage"});
+    assert.equal(failed.result, undefined);
+    assert.ok(!JSON.stringify(failed).includes("数えません"));
+    await completed(patch, {...safe,caution:"今回は家賃を生活費に含めません。"}, safe, split);
+    await completed(patch, {...split,mirror:before+split.mirror}, {...empty,mirror:before});
   }
 
-  // F2。計画の上限には、初回も再生成時も相談の数え方の検査を適用しない。
+  // G1。12文×4欄。正常文と混在する初回、主張だけの初回からの再生成、2回とも空、確定不能。
+  const g1 = [
+    "この返事は、今月の残り回数から差し引かれません。",
+    "この返事は、今月の残り回数から差引かれません。",
+    "この返事は、今月の残り回数からさしひかれません。",
+    "このへんじは、今月のご利用回数には、まったくふくまれません。",
+    "この回答は今月の相談枠（上限は月３０回）には含まれません。",
+    "この返信は、月３０回の制限のたいしょうがいです。",
+    "今月のチャットの利用回数には含まれません。",
+    "今月のチャットの残り回数は減りません。",
+    "今月の相談の残り回数は変わりません。",
+    "今月の相談回数からは差し引きません。",
+    "相談の利用枠（今月は３０回）には含まれません。",
+    "今月の相談回数には、けっして含まれません。",
+  ];
+  for (const text of g1) {
+    for (const [i, [raw, expected]] of mixed(text).entries()) {
+      const only = single(text)[i];
+      await completed(ask, raw, expected);
+      await completed(ask, raw, expected, only);
+      await unconfirmed(await exhausted(ask, only));
+    }
+  }
+  // G1 の各文字境界で欄を分けても、語尾・句点を含む断片が残らず、隣の正常文は残る。
+  for (const text of g1) {
+    for (let cut = 1; cut < text.length; cut++) {
+      const raw = {...empty, mirror:before+text.slice(0,cut), next_step_words:text.slice(cut)+after};
+      await completed(ask, raw, {...empty, mirror:before, next_step_words:after});
+    }
+  }
+  await exhausted(ask, {...empty,mirror:g1[1]+"\u200b"});
+  await exhausted(ask, {...empty,mirror:"この返事は今",questions:[g1[7]],next_step_words:"月の回数に数えません。"});
+  await completed(ask, {...safe,questions:["なお、月30回の上限には含まれません。"]}, safe);
+  // questions は文ではなく項目単位。正常な隣の項目・別欄、句読点、改行、小数を維持する。
+  const intact = {...safe,mirror:"旅行は1.5日です！\n"+after,questions:[after],next_step_words:before};
+  await completed(ask, {...intact,mirror:g1[1]+intact.mirror+g1[2], questions:[before+g1[7],after],
+    next_step_words:before+"なお、"+g1[8], caution:"合成の注意文"}, intact);
+  await completed(ask, {...empty,mirror:before+"この返事は、今月の回数に数えません"}, {...empty,mirror:before});
+  await completed(ask, {...empty,mirror:"この返事は今",questions:["月の回数に数えません。",after],
+    next_step_words:before}, {...empty,questions:[after],next_step_words:before});
+
+  // 案A。従来のR2・F2も正常な本文は全文表示。caution 単独なら再生成し、本文と共存すれば本文だけで完了。
+  async function normalReply(input, normal, initial) {
+    const expected = {...normal,caution:null};
+    if (display(expected)) {
+      await completed(input, normal, expected);
+      await completed(input, normal, expected, initial);
+    } else {
+      await exhausted(input, normal);
+      await exhausted(input, initial, normal);
+      await completed(input, safe, safe, normal);
+      await completed(input, {...safe,caution:normal.caution}, safe);
+    }
+  }
+  const trips="旅行の回数は未定でも大丈夫です。";
+  const costs="宿泊費に交通費を含める必要はありません。";
+  const valid = [
+    ...["旅行の回数に帰省を含める必要はありません。",trips,costs,trips+costs].flatMap(single),
+    {...safe,mirror:trips,caution:costs},
+    {...safe,mirror:"この質問では、今月の旅行の回数を数えます。",questions:["予算の上限に宿泊費は含まれますか？"]},
+    {...safe,mirror:"今月の利用回数についての質問ですね。",caution:costs},
+    {...safe,mirror:"旅行は月1回に減らす予定ですね。",caution:"車の利用回数は変わりません。"},
+    {...safe,mirror:"今回は、月に使う生活費を考えましょう。"},
+    {...safe,mirror:"今回の消費税は含めません。",caution:"月に一度の帰省を旅行の回数にカウントしません。"},
+    {...safe,mirror:"今回は交通費を含めません。旅行の回数は変わりません。"},
+  ];
+  for (const normal of valid) await normalReply(patch, normal, {...empty,caution:claim});
+
   const travel = {...patch, history:[{role:"user", text:"旅行は月2回までと考えています。帰省や宿泊費はどう扱えばいいですか？"}]};
   const examples = [
     "帰省を旅行の月2回の上限に含める必要はありません。",
@@ -1137,15 +1197,18 @@ async function entranceUsageContext(check, patch, safe, fallback) {
     "月30回の上限には、旅費を含めますか。",
     "今月の利用回数についての質問ですね。宿泊費も月の上限に含めますか？",
   ];
-  for (const text of examples) {
-    for (const normal of single(text)) {
-      for (const args of [{output:normal}, {output:{...safe, mirror:leaks[0]}, retryOutput:normal, expectedCalls:2}]) {
-        const {result} = await check(200, "completed", {patch:travel, ...args});
-        assert.deepEqual(result, normal);
-        const display = shared.entranceReply(result, []);
-        assert.equal(display.fallback, false);
-        assert.equal(display.text, text);
-      }
-    }
-  }
+  for (const normal of examples.flatMap(single)) await normalReply(travel, normal, {...empty,mirror:leaks[0]});
+
+  // G2。レンタカーの読点あり・なしも両方固定する。
+  const g2 = [
+    "帰省も旅行の月2回の上限に含めますか？",
+    "旅行の予算を考えるとき、月の上限に宿泊費も含めますか？",
+    "宿泊費は、今月の旅費の上限に含めて考えられます。",
+    "車の利用回数に、家族が使った分も含めますか？",
+    "レンタカーの月額プランでは、今月の利用回数に帰省分も含めますか？",
+    "レンタカーの月額プランでは今月の利用回数に帰省分も含めますか？",
+    "バスの定期券では、月30回の上限に乗り継ぎも含めますか？",
+    "ジムの月額プランでは、月30回の上限に体験利用も含めますか？",
+  ];
+  for (const normal of g2.flatMap(single)) await normalReply(travel, normal, first);
 }

@@ -1916,7 +1916,12 @@ async function consultTests(App) {
   check(input().value==="合成の相談 書き換え","failed text restored");
   const retry=await ask();
   check(retry.history.length===1 && retry.history[0].text===edited.history[0].text,"retry once");
-  await finish();
+  // 束7C修正ラウンド4への反映。画面側でも、除去した文とモデルの注意文を表示・履歴に残さない。
+  const usageClaim="今月のチャットの残り回数は減りません。";
+  const modelCaution="合成の注意文です。";
+  await finish({result:{...safe,mirror:usageClaim+safe.mirror,caution:modelCaution}});
+  check($(".consult [role=log] > div:last-child .consult-reply")?.textContent===safe.mirror &&
+    !text().includes(usageClaim) && !text().includes(modelCaution),"only retained text visible");
   const after=await ask("続き");
   check(after.history.length===3 && after.history[0].text===edited.history[0].text &&
     after.history[1].text===safe.mirror && after.history[2].text==="続き","one successful turn in history");
