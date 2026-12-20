@@ -100,3 +100,4 @@ echo "0009 concurrent reservations passed"
   -f tests/postgres/document_confirmation.sql
 
 "${db[@]}" -f supabase/migrations/0018_export_profile.sql -f tests/postgres/export_profile.sql
+"${db[@]}" -f tests/postgres/chat_sentence.sql
