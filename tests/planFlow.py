@@ -11,6 +11,27 @@ with sync_playwright() as playwright:
     # 第二レビュー修正 m2。Playwright 既定の履歴キャッシュ無効化を外す。
     browser = playwright.chromium.launch(executable_path=chromium, ignore_default_args=["--disable-back-forward-cache"])
     print(f"Playwright Chromium {browser.version} ({chromium})")
+    # 束7C。実通信のない合成クライアントで、リロードの前後も同じAppを通す。
+    for width in (340, 768):
+        page = browser.new_page(viewport={"width": width, "height": 830})
+        errors, logs, requests = [], [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda message: logs.append(message.text))
+        page.on("request", lambda request: requests.append(request.url))
+        page.route("**/*", lambda route: route.fulfill(
+            content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
+        page.goto("https://synthetic.invalid/")
+        for mode in ("initial", "reload"):
+            if mode == "reload":
+                page.reload()
+            page.evaluate("mode => window.testConsult = mode", mode)
+            page.add_script_tag(content=bundle)
+            page.wait_for_function("!!document.body.dataset.result", timeout=30000)
+            assert not errors, errors
+            assert page.locator("body").get_attribute("data-result") == "passed", page.locator("body").inner_text()
+            assert "合成の相談" not in str(logs + requests)
+        page.close()
+        print(f"entrance consult browser tests passed at {width}px")
     # 束7B。実通信のない合成クライアントで、リロードの前後も同じAppを通す。
     for width in (340, 768):
         page = browser.new_page(viewport={"width": width, "height": 830})

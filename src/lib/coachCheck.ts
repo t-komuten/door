@@ -210,3 +210,21 @@ export function inspectCoachResult(value: unknown, allowed: AllowedYen, itemKey:
   const proposal = checkProposal(raw, allowed, itemKey);
   return { status: "ok", result: { mirror, questions, next_step_words, caution, proposal } } as const;
 }
+
+// 回答は会話の40件枠とは別。表示の末尾で切れた金額も履歴と同じ規則で除く。
+export function entranceAnswer(text: string) {
+  const visible = Array.from(text.slice(0, 1000)).slice(0, 500).join("");
+  return visible.length === text.length ? { text } :
+    { text: visible, [visibleAmounts]: readAmounts(text, visible.length) };
+}
+
+export function entranceAmounts(answers: ReturnType<typeof entranceAnswer>[], history: Message[]) {
+  return coachAmounts({}, [...answers.map(a => ({ ...a, role: "user" as const })), ...history]);
+}
+
+// 入口では提案自体が対象外。提案の text も本文検査や次の履歴に混ぜない。
+export function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
+  const body = value && typeof value === "object" && !Array.isArray(value)
+    ? { ...value, proposal: null } : value;
+  return inspectCoachResult(body, allowed, null);
+}

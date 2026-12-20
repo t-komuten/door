@@ -1,6 +1,6 @@
 import { coachHistory } from "./coachCheck";
 import type { CoachMaterials } from "./coachMaterials";
-import type { Topic } from "./coachPlan";
+import type { CoachTopic } from "./coachPlan";
 import { prepareDocument } from "./documentFile";
 import { aiResponse, type Submit } from "./submission";
 import { supabase } from "./supabase";
@@ -21,13 +21,18 @@ export async function extractDocument(submit: Submit, kind: DocKind, file: File,
   return draft;
 }
 
-export async function coach(
-  submit: Submit, topic: Topic, { numbers, words }: CoachMaterials, history: ReturnType<typeof coachHistory>,
+export async function coach<T extends CoachTopic>(
+  submit: Submit, topic: T, materials: T["topic"] extends "entrance" ? null : CoachMaterials, history: ReturnType<typeof coachHistory>,
   idempotencyKey: string,
 ): Promise<CoachResult> {
   const { result } = await invoke<{ result: CoachResult }>(submit, "coach", {
-    topic: topic.topic, ...(topic.topic === "item" && { item_key: topic.item_key }),
-    numbers, words, consent: true, idempotencyKey,
+    ...(topic.topic === "entrance" ? {
+      topic: topic.topic, item_key: null, entrance: topic.entrance, numbers: {}, words: {},
+    } : {
+      topic: topic.topic, ...(topic.topic === "item" && { item_key: topic.item_key }),
+      numbers: materials?.numbers, words: materials?.words,
+    }),
+    consent: true, idempotencyKey,
     history: coachHistory(history).map(({ role, text }) => ({ role, text })),
   });
   return result;

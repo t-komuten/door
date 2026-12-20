@@ -15,6 +15,8 @@ function sharedModule(name, imports = {}) {
 const fields = sharedModule("fieldStates");
 const shared = sharedModule("coachCheck", { "./fieldStates": fields });
 
+const questionKeys = ["age","family","region","work_style","current_income","current_assets","monthly_living",
+  "housing","wish_car","wish_travel","wish_education","wish_oldage","wish_big"];
 const key = "00000000-0000-4000-8000-000000000001";
 for (const name of ["coach", "extract-document"]) {
   const source = readFileSync(`supabase/functions/${name}/index.ts`, "utf8");
@@ -138,8 +140,25 @@ for (const name of ["coach", "extract-document"]) {
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-        const amounts = shared.coachAmounts(context.numbers, history);
-        const inspected = shared.inspectCoachResult(raw, amounts, context.item_key);
+        const entrance = context.topic === "entrance";
+        const amounts = entrance ? shared.entranceAmounts(input.entrance.answers
+          .filter(row => questionKeys.includes(row?.key) && typeof row.text === "string")
+          .slice(0,15).map(row => shared.entranceAnswer(row.text)), history)
+          : shared.coachAmounts(context.numbers, history);
+        const inspected = entrance ? shared.inspectEntranceResult(raw, amounts)
+          : shared.inspectCoachResult(raw, amounts, context.item_key);
+        if (entrance) {
+          assert.doesNotMatch(prompt,/proposal/);
+          assert.match(prompt,/未来の見込みを実績として扱わない/);
+          assert.match(prompt,/why を土台/);
+          assert.deepEqual(Object.keys(request.generationConfig.responseSchema.properties).sort(),
+            ["caution","mirror","next_step_words","questions"]);
+          if (inspected.status === "ok" && Object.values(inspected.result).flat().includes("この返事は、今月の回数に数えません。")) {
+            assert.equal(calls,2);
+            assert.equal(final,"failed");
+            continue;
+          }
+        }
         if (inspected.status === "ok") {
           assert.equal(final, "completed");
           if (status === 200) assert.deepEqual(reply.result, JSON.parse(JSON.stringify(inspected.result)));
@@ -191,6 +210,7 @@ for (const name of ["coach", "extract-document"]) {
     await check(200, "failed", { output: { mirror: "999円" }, expectedCalls: 2 });
     await check(200, "completed", { output: { mirror: "合成の返事" } });
     await checkConversation(check);
+    await checkEntrance(check);
   } else {
     await check(502, "failed", { output: { unreadable_notes: ["読めません"], careers: [{ confidence: "low" }] } });
     await check(502, "failed", { patch: { kind: "payslip" }, output: { gross_yen: -1 } });
@@ -848,4 +868,66 @@ async function checkConversation(check) {
   await check(503, "completed", { failedRpc: "finalize_ai_usage", output: { ...safe, proposal: step } });
   await check(503, "failed", { failedRpc: "finalize_ai_usage", rpcStatus: 0, expectedCalls: 2,
     output: { ...safe, proposal: { ...step, text: "800万円" } } });
+}
+
+// 束7C。共通の予約・確定・ログ・履歴検査を両話題に通し、入口の例外だけを追加する。
+async function checkEntrance(check) {
+  const ask = { question_key:"age", question_heading:"今の年齢", help:"合成の質問", why:"合成の理由", answers:[] };
+  const patch = { topic:"entrance", item_key:null, entrance:ask, numbers:{}, words:{} };
+  const safe = { mirror:"合成の返事", questions:[], next_step_words:"", caution:null, proposal:null };
+  const fallback = {
+    mirror:"聞かれたことに、うまく答えられませんでした。",
+    questions:["別の聞き方で、もう一度聞いてみますか？"],
+    next_step_words:"分からないところは、分からないままでかまいません。閉じれば、元の画面に戻れます。",
+    caution:"この返事は、今月の回数に数えません。", proposal:null,
+  };
+  for (const item_key of [undefined, "age", false]) await check(400,null,{patch:{...patch,item_key}});
+  for (const entrance of [undefined,null,[],{}, {...ask,question_key:"constructor"}, {...ask,question_key:"education_abroad"},
+    {...ask,question_key:null}, {...ask,question_key:undefined}, {...ask,question_heading:"あ".repeat(101)},
+    {...ask,question_heading:0}, {...ask,help:null}, {...ask,why:[]}, {...ask,answers:{}},
+    {...ask,answers:[{key:"age",heading:null,text:"合成"}]}])
+    await check(400,null,{patch:{...patch,entrance}});
+  for (const result of ["limit","rate","busy"]) await check(result==="busy"?409:429,null,{patch,result});
+  for (const question_key of questionKeys) {
+    const entrance = {...ask,question_key};
+    await check(200,"completed",{patch:{...patch,entrance,numbers:undefined,words:undefined},output:safe,
+      inspectRequest(c) { assert.deepEqual(c.entrance,entrance); assert.deepEqual(c.numbers,{}); assert.deepEqual(c.words,{}); }});
+  }
+  for (const proposal of [{field_key:"family",kind:"choice",choice_codes:["alone"]},
+    {field_key:"next_step",kind:"text",text:"転職すべきです。900万円"}]) {
+    const response = await check(200,"completed",{patch:{...patch,entrance:{question_key:null,answers:[]}},
+      output:{...safe,proposal},inspectRequest(c) {
+        assert.deepEqual(c.entrance,{question_key:null,question_heading:null,why:null,help:null,answers:[]});
+      }});
+    assert.deepEqual(response.result,safe);
+  }
+  const answer = {key:"current_income",heading:"今の年収",text:"年420万円"};
+  const long = "合".repeat(1999)+"🌱";
+  const clipped = "文".repeat(498)+"￥5";
+  const rows = [{...answer,key:"invalid",text:"99万円"},null,{...answer,text:42},
+    {...answer,private:"synthetic-private-text"}, {...answer,text:clipped+"万円"},
+    ...Array.from({length:14},(_,i)=>({...answer,text:String(i)}))];
+  const history = Array.from({length:40},(_,i)=>({role:i%2?"user":"assistant",text:i%2?"月20万円":"70万円"}));
+  history[39].text=long+"100万円";
+  const full = {...patch, history:[{role:"user",text:"80万円"},...history],
+    numbers:{current_income_yen:330000,private:1},words:{scene:"合成",secret:"合成"},
+    entrance:{...ask,why:long+"extra",help:"55万円",answers:rows,private:"合成"}};
+  await check(200,"completed",{patch:full,output:{...safe,mirror:"年420万円、月20万円"},inspectRequest(c) {
+    assert.deepEqual(c.history,[...history.slice(0,39),{role:"user",text:long}]);
+    assert.deepEqual(c.numbers,{current_income_yen:330000});
+    assert.deepEqual(c.words,{scene:"合成"});
+    assert.deepEqual(c.entrance,{...ask,why:long,help:"55万円",answers:[
+      answer,{...answer,text:clipped},...rows.slice(5,18)]});
+  }});
+  const invalid = {mirror:"999万円"};
+  for (const output of [invalid, ...["5円","33万円","55万円","70万円","80万円","99万円","100万円",
+    "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror})), fallback]) {
+    const reply = await check(200,"failed",{patch:full,output,expectedCalls:2});
+    assert.deepEqual(reply.result,fallback);
+  }
+  await check(200,"completed",{patch,output:invalid,retryOutput:safe,expectedCalls:2});
+  const failed = await check(503,"failed",{patch,output:invalid,expectedCalls:2,failedRpc:"finalize_ai_usage"});
+  assert.equal(failed.result,undefined);
+  await check(502,"failed",{patch,output:{proposal:{}}});
+  await check(502,"failed",{patch,upstream:500});
 }
