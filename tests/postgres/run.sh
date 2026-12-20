@@ -30,3 +30,17 @@ grep -F '0007: 保存関数が既に存在します' <<<"$result"
 
 "${db[@]}" -f supabase/migrations/0008_field_candidates_rpc.sql \
   -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql
+
+"${db[@]}" -f tests/postgres/ai_limits.sql
+
+# Separate connections contend for a single user's slot across both kinds.
+user_id=00000000-0000-0000-0000-000000000003
+"${db[@]}" -c "insert into auth.users values ('$user_id')"
+reserve() {
+  "${db[@]}" -qAtc "set role service_role;
+    select reserve_ai_usage_v2('$user_id','$1',gen_random_uuid(),$2)->>'result'"
+}
+results=$(reserve coach null & reserve extract "'resume'" & wait)
+[[ $(sort <<<"$results") == $'busy\nreserved' ]]
+[[ $("${db[@]}" -Atc "select count(*) from ai_usage where user_id='$user_id'") == 1 ]]
+echo "0009 concurrent reservations passed"

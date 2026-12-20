@@ -66,7 +66,7 @@ for (const path of [
 ]) {
   const src = readFileSync(path, "utf8");
   assert.ok(src.includes('rpc("is_allowlisted"'), path);
-  assert.ok(src.includes('rpc("reserve_ai_usage"'), path);
+  assert.ok(src.includes('rpc("reserve_ai_usage_v2"'), path);
   assert.ok(src.includes('rpc("finalize_ai_usage"'), path);
   assert.equal(src.includes("allowlist?select"), false, path);
   assert.equal(src.includes("if (!r.ok) return true"), false, path);
@@ -180,3 +180,10 @@ async function queueTests() {
 queueTests()
   .then(() => console.log("all safety tests passed"))
   .catch((e) => { console.error(e); process.exitCode = 1; });
+
+const login = readFileSync("src/App.tsx", "utf8").split("async function sendLink()")[1].split("async function saveProfile")[0];
+assert.ok(login.includes("shouldCreateUser: false"));
+assert.equal(login.includes("error.message"), false);
+const aiApi = readFileSync("src/lib/api.ts", "utf8");
+assert.ok(aiApi.includes("idempotencyKey: crypto.randomUUID()"));
+assert.equal(/localStorage|sessionStorage/.test(aiApi), false);

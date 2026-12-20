@@ -106,3 +106,11 @@ export interface CoachResult {
   next_step_words: string;
   caution?: string;
 }
+
+// my_ai_usage() の各行。表示にはサーバーの remaining をそのまま使う。
+export interface AiUsageSummary {
+  kind: "coach" | "extract";
+  used: number;
+  monthly_limit: number;
+  remaining: number;
+}
