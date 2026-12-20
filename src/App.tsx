@@ -3,7 +3,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DataHandling from "./components/DataHandling";
 import { documentService, type Documents } from "./lib/documentService";
-import { unknownAmounts } from "./lib/coachCheck";
+import { coachAmounts, inspectCoachResult } from "./lib/coachCheck";
+import { coach } from "./lib/api";
+import { CoachScreen, type Conversation } from "./components/CoachScreen";
+import type { Topic } from "./lib/coachPlan";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
 import { Fold } from "./components/ui";
@@ -17,8 +20,8 @@ import type { Question } from "./lib/fieldDefinitions";
 import { createExportSave, type ExportSave } from "./lib/exportSave";
 import { FieldClient } from "./lib/fieldSave";
 import { readPlan } from "./lib/readAdapter";
-import { supabase } from "./lib/supabase";
-import type { Career, CoachResult } from "./lib/types";
+import { coachEnabled, supabase } from "./lib/supabase";
+import type { Career, AiUsageSummary } from "./lib/types";
 import { loadUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
 
 type DataState = "idle" | "loading" | "ready" | "error";
@@ -40,9 +43,10 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 type Entrance = { first?: boolean; mode: Mode; question?: Question };
-type Loaded = { saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Loaded = { conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ snapshot, client, now, careers, documents, saveText }: Loaded) {
+function Plan({ snapshot, client, now, careers, documents, saveText, conversation }: Loaded) {
+  const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [tab, setTab] = useState<TabId>("summary");
   const [entrance, open] = useState<Entrance | null>(() => {
@@ -56,6 +60,8 @@ function Plan({ snapshot, client, now, careers, documents, saveText }: Loaded) {
     setTab(to);
     if (to === tab) window.scrollTo(0, 0);
   }
+  if (chat) return <CoachScreen {...{ snapshot, client, now, conversation }} topic={chat}
+    close={() => { talk(null); go("summary"); }} />;
   if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
     start={planning === "start"} onSummary={() => go("summary")} />;
   if (entrance) return <EntranceQuestions initial={snapshot} client={client}
@@ -68,7 +74,7 @@ function Plan({ snapshot, client, now, careers, documents, saveText }: Loaded) {
       <TabIcon id={t.id} /><span className="tab-label">{t.label}</span>
     </button>)}
   </nav>;
-  const props: MoneyProps = { initial: snapshot, client, now, tabs, documents };
+  const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
     case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
@@ -83,10 +89,17 @@ function Plan({ snapshot, client, now, careers, documents, saveText }: Loaded) {
   }
 }
 
-// 既存の応答検査。4Fでは壁打ちへの導線を持たない。
-function checkCoachResult(result: CoachResult, allowed: number[]) {
-  const all = [result.mirror, ...result.questions, result.next_step_words, result.caution ?? ""].join("\n");
-  return unknownAmounts(all, allowed).length === 0;
+// 検査には切断前の情報を保持した履歴を使い、表示と次回の履歴には検査済みの本文だけを渡す。
+function checkCoachResult(raw: unknown, allowed: number[], itemKey: string | null) {
+  const checked = inspectCoachResult(raw, allowed, itemKey);
+  if (checked.status !== "ok") return null;
+  const { result } = checked;
+  const text = [result.mirror, ...result.questions, result.next_step_words, result.caution ?? ""].filter(Boolean).join("\n");
+  // 7Aの再生成失敗時のみ返す定型。通常の応答は proposal が null のときもキーがある。
+  const fallback = result.mirror === "数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。" &&
+    result.next_step_words === "決めたことを一つ、「やること」に書いてみてください。" &&
+    !Object.hasOwn(raw as object, "proposal");
+  return { text, proposal: result.proposal, fallback };
 }
 
 export default function App() {
@@ -164,7 +177,22 @@ export default function App() {
       if (current()) setLoaded(previous => previous?.client === client ? {...previous,careers:lists.careers} : previous);
     });
     const saveText = createExportSave(db, guard(userId, generation), client);
-    setLoaded({ snapshot: result.data.snapshot, documents, saveText, careers: result.data.careers, client, now: new Date() });
+    const submit = guard(userId, generation);
+    const conversation: Conversation = {
+      async usage() {
+        const { data, error } = await submit(() => db.rpc("my_ai_usage"));
+        const row = !error && Array.isArray(data) ? data.find((r: AiUsageSummary) => r?.kind === "coach") : null;
+        if (!current() || !row || !Number.isSafeInteger(row.remaining) || !Number.isSafeInteger(row.monthly_limit) ||
+          row.remaining < 0 || row.monthly_limit < row.remaining) return null;
+        return { remaining: row.remaining, monthly_limit: row.monthly_limit };
+      },
+      send: coachEnabled ? async (topic, materials, history, idempotencyKey) => {
+        const raw = await coach(submit, topic, materials, history, idempotencyKey);
+        if (!current()) return null;
+        return checkCoachResult(raw, coachAmounts(materials.numbers, history), topic.topic === "item" ? topic.item_key : null);
+      } : null,
+    };
+    setLoaded({ snapshot: result.data.snapshot, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }

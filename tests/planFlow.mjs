@@ -8,7 +8,7 @@ const bundle = await build({
   jsx: "automatic", minify: true, metafile: true,
   define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "synthetic", setup(b) {
-    b.onLoad({ filter: /\/lib\/supabase\.ts$/ }, () => ({ contents: "export const supabase = window.synthetic;" }));
+    b.onLoad({ filter: /\/lib\/supabase\.ts$/ }, () => ({ contents: "export const supabase = window.synthetic; export const coachEnabled = true;" }));
   }}],
 });
 const js = bundle.outputFiles[0].text;
@@ -17,6 +17,8 @@ assert.ok(inputs.includes("src/App.tsx") && inputs.includes("src/components/Entr
 assert.ok(inputs.includes("src/components/FieldEditSheet.tsx") && inputs.includes("src/lib/fieldSave.ts"));
 assert.deepEqual(inputs.filter(path => /Onboarding|onboardingDraft|DocImport|milestones\.ts|supabase-js/.test(path)), []);
 assert.equal(js.match(/save_own_plan|points-(round|road)-v1|summary-stairs|月の生活費は？|この10年後で決める|VITE_SUPABASE/)?.[0], undefined);
+// 束7B。通常ビルドは送信を閉じ、ここでだけ合成クライアントを使う。
+assert.ok(inputs.includes("src/components/CoachScreen.tsx") && inputs.includes("src/lib/coachPlan.ts"));
 // 6Dで作り替えた出力だけ接続。旧出力の削除に伴い到達性の契約を更新。
 assert.ok(inputs.includes("src/components/ExportDocs.tsx") && inputs.includes("src/lib/exportDocs.ts"));
 assert.match(js, /save_export_profile/);

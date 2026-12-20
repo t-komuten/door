@@ -15,6 +15,7 @@ import { FieldStatus } from "./FieldStatus";
 type Props = {
   definition: Definition; snapshot: Snapshot; client: FieldClient; impact?: Impact;
   onClose: (notice?: string) => void;
+  onTalk?: () => void;
 };
 
 function Chip({ selected, muted, click, children }: {
@@ -70,7 +71,7 @@ export function FieldEditSheet(props: Props) {
   return <Editor key={props.definition.key} {...props} />;
 }
 
-function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
+function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: Props) {
   const [opened] = useState(() => snapshot);
   // 旧自動値は初期入力にも無操作の確定にも使わない。版の照合には元のsnapshotを渡す。
   const [f] = useState(() => {
@@ -259,6 +260,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose }: Props) {
             model.repairCodes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
             <p role="alert">{model.error}</p>}
         </fieldset>
+        {onTalk && phase.kind === "clean" && !model.dirty &&
+          <button type="button" className="coach-link" onClick={onTalk}>この項目について話す</button>}
       </div>
       <div className="fe-footer">
         <div role="status">{ui.message}{warned && <div>{hints.discard}</div>}</div>

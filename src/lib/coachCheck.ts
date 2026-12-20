@@ -95,6 +95,10 @@ const AMOUNT_FIELDS = [
   "target_income", "target_assets", "pension_monthly", "spouse_income",
 ] as const;
 
+export function canDiscuss(key: string): key is Proposal["field_key"] {
+  return key === "next_step" || CHOICE_FIELDS.some(k => k === key) || AMOUNT_FIELDS.some(k => k === key);
+}
+
 export type Proposal =
   | { field_key: typeof CHOICE_FIELDS[number]; kind: "choice"; choice_codes: string[] }
   | { field_key: typeof AMOUNT_FIELDS[number]; kind: "amount"; yen: number }

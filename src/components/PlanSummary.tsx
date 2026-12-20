@@ -11,6 +11,8 @@ import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
 import { DocumentFlow, DocumentInvite } from "./DocumentFlow";
 import type { Documents } from "../lib/documentService";
+import { canDiscuss } from "../lib/coachCheck";
+import type { Topic } from "../lib/coachPlan";
 import { FieldStatus } from "./FieldStatus";
 
 type PageKey = MoneyKey | FutureKey;
@@ -18,6 +20,7 @@ export type MoneyProps = {
   initial: Snapshot;
   client: FieldClient;
   now: Date;
+  talk?: (topic: Topic) => void;
   tabs?: ReactNode; documents?: Documents;
   onPlan?: (snapshot: Snapshot) => void;
   onReview?: (snapshot: Snapshot) => void;
@@ -28,6 +31,7 @@ export type MoneyProps = {
   later?: readonly { label: string; open: (snapshot: Snapshot) => void }[];
 };
 export type MoneyView = {
+  talk?: MoneyProps["talk"];
   documents?: Documents;
   openDocuments?: (restore:boolean)=>void;
   m: MoneySummary;
@@ -75,7 +79,7 @@ export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps;
     }} />;
   return <div className="mp">
     <div className="mp-flow" inert={!!sheet}>
-      {children({ m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
+      {children({ talk: props.talk, m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
       {props.later?.map(link => <button key={link.label} onClick={() => link.open(snapshot)}>{link.label}</button>)}
       {!hideTapNote && <p>{tapNote}</p>}
       {notice && <FieldNotice message={notice} />}
@@ -88,6 +92,7 @@ export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps;
     {!sheet && props.tabs}
     {sheet && def && <FieldEditSheet definition={sheet === "wish_education" ?
       { ...def, related: { ...def.related!, open: () => open("education_abroad") } } : def}
+      onTalk={props.talk && canDiscuss(sheet) ? () => props.talk?.({ topic: "item", item_key: sheet }) : undefined}
       snapshot={snapshot} client={client} impact={sheet in m.defs ? moneyImpact(sheet as MoneyKey, month) : undefined} onClose={message => {
         const latest = client.latest ?? snapshot;
         setSnapshot(latest);
@@ -116,7 +121,6 @@ function Hero({ view }: { view: MoneyView }) {
     {edit("values", <>{m.values.length ? m.values.map((v,i) =>
       <span className={i ? "mp-words" : "mp-lead"} key={i}>「{v}」</span>) : <span className="mp-lead">{m.intro}</span>}
       <Tag text={m.values.length ? fieldDisplay(f.values, defs.values).badge : null} /></>, "mp-quote")}
-    {f.chat_sentence.text && !pending(f.chat_sentence) && <p className="mp-words">「{f.chat_sentence.text}」</p>}
     <div className="mp-chips">
       {edit("monthly_living", <>続けたい暮らし　{livingMonthlyYen === null ? "まだ" : "月" + moneyText(livingMonthlyYen)}
         <Tag text={fieldDisplay(f.monthly_living, defs.monthly_living).badge} /></>, "mp-chip")}
@@ -127,10 +131,11 @@ function Hero({ view }: { view: MoneyView }) {
       {w.words.map((line,i) => <div key={i}>{edit(w.key,
         <span className="mp-words">{defs[w.key].heading}　「{line}」</span>, "mp-quote")}</div>)}
     </div>)}
+    {view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "living" })}>続けたい暮らしについて話す</button>}
   </section>;
 }
 
-export function NextStep({ view }: { view: MoneyView }) {
+export function NextStep({ view, summary }: { view: MoneyView; summary?: boolean }) {
   const { m, edit } = view;
   const { current, other, legacy, partial } = m.step;
   return <section className="mp-next">
@@ -143,6 +148,9 @@ export function NextStep({ view }: { view: MoneyView }) {
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
     {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
+    {summary && m.f.chat_sentence.text && !pending(m.f.chat_sentence) &&
+      <p className="mp-words">残した一文　「{m.f.chat_sentence.text}」</p>}
+    {summary && view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
   </section>;
 }
 
@@ -237,6 +245,7 @@ export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures
       <DocumentInvite documents={view.documents} read={()=>view.openDocuments?.(false)} />}
     {!compact && !future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
     {!compact && !future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {!compact && !future && view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "target_income" })}>この数字について話す</button>}
   </section>;
 }
 
@@ -274,6 +283,7 @@ function Assets({ view }: { view: MoneyView }) {
     <InputRow view={view} field="monthly_saving" />
     {forecast && goal === null && !pending(m.f.target_assets) && <p>目標は、置きたくなったときで大丈夫です。</p>}
     <AssetGoal view={view} />
+    {view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "assets" })}>資産の置き方について話す</button>}
   </section>;
 }
 
@@ -291,7 +301,7 @@ export function PlanSummary(props: MoneyProps) {
       {props.onPlan && <button className="mp-card" onClick={() => props.onPlan!(view.snapshot)}>
         {planTitle}{planDetail && <small>{planDetail}</small>}</button>}
       <Hero view={view} />
-      <NextStep view={view} />
+      <NextStep view={view} summary />
       <IncomeCard view={view} onPlan={props.onPlan} onBreakdown={props.onBreakdown} />
       <Assets view={view} />
     </>;

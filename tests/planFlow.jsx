@@ -1369,7 +1369,406 @@ async function outputTests(App) {
   check(!JSON.stringify([sent,data,location.href,localStorage,sessionStorage,history.state]).includes(name),"name private");
 }
 
+// 束7B。合成の応答と実際の画面操作で、書き込み先と送信本文を別々に検査する。
+async function chatTests(App) {
+  const requests = [], writes = [];
+  // 文言裁定後の表示と、同意・再送・保存の各条件を実画面で固定する。
+  let answer, remaining = 17, limit = 23, reads = 0, uncertain = false, lostReply = false;
+  const safe = {mirror:"いまの考えを受け取りました。", questions:["どこが気になりますか？"],
+    caution:null, next_step_words:"", proposal:null};
+  const living = {kind:"amount", field_key:"monthly_living", yen:350000};
+  const step = {kind:"text", field_key:"next_step", text:"合成の下書き"};
+  const rpc = window.synthetic.rpc;
+  window.synthetic.functions = {invoke: async (fn,{body})=>{
+    check(fn==="coach","coach only");
+    requests.push(body);
+    return new Promise(resolve=>{answer=resolve;});
+  }};
+  window.synthetic.rpc = (name,args)=>{
+    if(name==="document_prompt_available") return rpc(name,args);
+    if(name==="my_ai_usage") {
+      reads++;
+      return Promise.resolve(ok([{kind:"extract",remaining:6,monthly_limit:10},{kind:"coach",remaining,monthly_limit:limit}]));
+    }
+    writes.push({name,...args});
+    if(name!=="apply_field_change") return Promise.resolve(ok(null));
+    if(uncertain) return Promise.resolve(ok(null));
+    const {p_field_key:key,p_change:c}=args;
+    const version=(args.p_expected_field_version??0)+1;
+    const a=data.plans.assumptions;
+    if(key==="monthly_living") a.monthlyLivingYen=c.value.yen;
+    if(key==="chat_sentence") a.chatSentence=c.value.text;
+    if(key==="next_step") a.nextStep=c.value;
+    data.field_states=data.field_states.filter(r=>r.field_key!==key);
+    data.field_states.push({...row(key,c.choice_codes),version,state:c.state,origin:c.origin});
+    const saved={field_version:version,plan_version:++data.plans.version,profile_version:null};
+    // F8。保存済みだが返信だけが届かず、読み直すと same になる場合。
+    return Promise.resolve(ok(lostReply ? null : saved));
+  };
+  const open=async(label="D.O.O.R.と話す")=>{
+    await click(label);
+    await wait(()=>$(".coach-screen") && text().includes("今月の残り　"+remaining+"回"),"server usage");
+    const note=$(".coach-note");
+    check(note.querySelectorAll("p").length===3 && note.querySelectorAll("strong").length===1 &&
+      note.querySelector("p:first-child strong").textContent==="変わるのは、承認カードであなたが1項目ずつ承認したときだけです。" &&
+      note.textContent.includes("別の利用者でログインし直すと消えます。") && !note.textContent.includes("30回"),"consent text");
+    if(remaining && $(".coach-chips")) await wait(()=>!$(".coach-chips button").disabled,"notice presented");
+    check(!$(".tabs") && !$(".coach-screen [aria-label*=閉じる]") && text().includes("55日間") &&
+      text().includes("会話の本文をデータベースに保存しません") && !text().includes("monthly_"),"private chat");
+    // 実画面裁定 F1・F10・F11。チップがある時だけ見出しを出し、下端の案内とフォームは排他。
+    check(!!$(".coach-materials span")===!!$(".coach-material-title") &&
+      (!$(".coach-materials") || $(".coach-materials").previousElementSibling.textContent==="話すたびに、一緒に送るもの"),"materials heading");
+    check(!!$(".coach-input")!==!!$(".coach-guidance") &&
+      $(".coach-input, .coach-guidance").getBoundingClientRect().bottom<=innerHeight+1 &&
+      $(".coach-log").scrollWidth<=$(".coach-log").clientWidth,"chat viewport");
+  };
+  const back=()=>click("‹ まとめに戻る");
+  const send=async value=>{
+    const count=requests.length;
+    type($(".coach-input textarea"),value);
+    await tick();
+    await click("↑");
+    await wait(()=>requests.length===count+1 && $(".coach-typing"),"one send");
+    return requests.at(-1);
+  };
+  const finish=async(result=safe)=>{
+    answer(ok({result}));
+    await wait(()=>!$(".coach-typing") && !text().includes("確認しています…"),"answer");
+  };
+  const tab=label=>click(label,".tabs button");
+  const populated=()=>start(App,{age:36,current_income_yen:7200000,current_assets_yen:6500000,monthly_saving_yen:80000},
+    ["age","current_income","current_assets","monthly_saving","monthly_living","target_income","target_assets","scene","story_origin"].map(k=>row(k)),
+    {monthlyLivingYen:380000,scene:"合成の場面",story:{origin:"合成の原点"},importantValues:["共有しない言葉"],
+      targetIncomeYen:9000000,targetAssetsYen:26000000,decisions:{earn:"合成の決定"}});
+  if(window.testChat==="initial") {
+    await start(App);
+    await click("まとめへ");
+    await open();
+    check(!$(".coach-material-title, .coach-chips, .coach-reply, .coach-screen form") &&
+      $(".coach-guidance").textContent==="話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。" && !requests.length,"empty");
+    await back();
+    await tab("やること");
+    check(!text().includes("話して残したこと"),"no empty card");
+    await start(App,{},[row("monthly_living"),row("scene")],{monthlyLivingYen:200000,scene:"合成の場面"});
+    await open();
+    check($(".coach-materials span").textContent==="10年後の場面" && !$(".coach-screen form, .coach-chips, .coach-reply") &&
+      $(".coach-guidance").textContent==="話を始めるには、年齢が要ります。「いまの私」タブの「今の年齢」で入れると、ここで話せるようになります。","words only");
+    await back();
+  }
+  await populated();
+  const baseline=JSON.stringify(data);
+  if(window.testChat==="reload") {
+    check(!$(".coach-screen") && !text().includes("合成の下書き"),"reload clears chat");
+    await open();
+    check(!$(".coach-turn") && !$(".coach-approval") && !$(".coach-input textarea").value,"fresh chat");
+    return;
+  }
+  // 提供元側の段落がまだ見えていなければ、残数取得済みでもチップ・入力・送信を開けない。
+  const clip=document.createElement("style");
+  clip.textContent=".coach-note p:last-child { margin-top: 100vh; }";
+  document.head.append(clip);
+  await click("D.O.O.R.と話す");
+  await wait(()=>text().includes("今月の残り　17回"),"loaded before notice");
+  await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+  check($(".coach-note p:last-child").getBoundingClientRect().top>innerHeight &&
+    $(".coach-chips button").disabled && $(".coach-input textarea").disabled && $(".coach-input button").disabled,"notice gate");
+  check($(".coach-input textarea").placeholder==="上の説明を下までスクロールすると、書けるようになります","notice placeholder");
+  $(".coach-chips button").click();
+  type($(".coach-input textarea"),"同意前");
+  await tick();
+  $(".coach-input").requestSubmit();
+  await tick();
+  check(!requests.length,"no early send");
+  clip.textContent=".coach-log { flex: 0 0 130px; } .coach-note p { font-size: 20px; max-width: 240px; }";
+  const area=$(".coach-log");
+  check($(".coach-note p:nth-child(2)").offsetHeight>area.clientHeight && $(".coach-chips button").disabled,
+    "large text requires scrolling");
+  for(let i=0;i<25 && $(".coach-chips button").disabled;i++) {
+    area.scrollTop+=50;
+    await new Promise(done=>requestAnimationFrame(done));
+  }
+  await wait(()=>!$(".coach-chips button").disabled,"all paragraphs shown");
+  check($(".coach-input textarea").placeholder==="自由に書いてください","ready placeholder");
+  clip.remove();
+  await back();
+  const links=[
+    ["D.O.O.R.と話す","monthly_step","「合成の場面」——",3],
+    ["この数字について話す","target_income","今の年収は720万円（回答）",3],
+    ["資産の置き方について話す","assets","自分で決めた目標は2,600万円です。",2],
+    ["続けたい暮らしについて話す","living","月38万円（回答）",2],
+  ];
+  for(const [label,topic,opening,n] of links) {
+    await open(label);
+    check(text().includes(opening) && document.querySelectorAll(".coach-chips button").length===n,"start "+topic);
+    const chip=$(".coach-chips button").textContent;
+    await click(chip);
+    await wait(()=>$(".coach-typing") && requests.at(-1)?.topic===topic,"topic "+topic);
+    const body=requests.at(-1);
+    check(body.consent===true && !("item_key" in body) && body.history.length===1 &&
+      body.history[0].role==="user" && body.history[0].text===chip && !$(".coach-chips"),"only selected chip");
+    check(Object.keys(body.numbers).length===9 && body.numbers.current_income_yen===7200000 &&
+      body.numbers.target_income_yen===9000000 && body.numbers.target_assets_yen===26000000 &&
+      JSON.stringify(body.words)===JSON.stringify({scene:"合成の場面",origin:"合成の原点",decision_earn:"合成の決定"}) &&
+      !/380000|38万円|共有しない言葉|living_yen/.test(JSON.stringify(body)),"allowlist");
+    check([...document.querySelectorAll(".coach-materials span")].map(e=>e.textContent).join("/")===
+      "今の年収/必要な年収/10年後の年収目標/年収目標との差/今の資産/毎月の積立/10年後の資産見込み/資産の目標/資産の差/10年後の場面/設計の原点/決めたこと（稼ぎ方）","chip correspondence");
+    await finish({...safe,proposal:{...living,yen:380000}});
+    check(!$(".coach-approval") && text().includes(safe.mirror),"opening doesn't authorize amount");
+    check(!$(".coach-keep"),"no sentence link on a starting chip");
+    if(topic!=="living") await back();
+  }
+  const input=$(".coach-input textarea");
+  type(input,"合成の会話は月35万円");
+  await tick();
+  const enter=opts=>input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true,...opts}));
+  const calls=requests.length;
+  check(enter({isComposing:true}) && enter({shiftKey:true}),"IME and newline");
+  await tick();
+  check(requests.length===calls && !enter({}),"Enter");
+  await wait(()=>requests.length===calls+1 && $(".coach-typing"),"keyboard send");
+  remaining=9;
+  await finish({...safe,proposal:living});
+  check(text().includes("月38万円 → 月35万円") && /承認すると、必要な年収は 約[0-9,万億]+円 → 約[0-9,万億]+円 になります。ほかの項目は変わりません。承認するまで、計画は変わっていません。/.test(text()) &&
+    text().includes("今月の残り　9回") && requests.at(-1).history[1].role==="assistant","card and usage");
+  check(document.querySelectorAll(".coach-keep").length===1 && $(".coach-turn:last-of-type .coach-keep") &&
+    !$(".coach-reply button"),"own sentences only");
+  await click("変えない");
+  check(!$(".coach-approval") && JSON.stringify(data)===baseline && writes.length===0 &&
+    text().includes("変えていません。続けたい暮らしは、月38万円のままです。話の続きは、そのまま書いてください。"),"decline");
+  await send("もう一度");
+  await finish({...safe,proposal:living});
+  await back();
+  check(!text().includes("合成の会話") && JSON.stringify(data)===baseline && !writes.length,"close no save");
+  await click("続けたい暮らし　",".mp-hero button");
+  const talkButton=()=>button("この項目について話す",".fe-body button");
+  check(talkButton() && talkButton().previousElementSibling.matches("fieldset") &&
+    talkButton().parentElement.lastElementChild===talkButton() && $(".fe-body + .fe-footer"),"talk link after fieldset");
+  const amount=$(".fe-body input"), originalValue=amount.value;
+  type(amount,"32万円");
+  await wait(()=>!talkButton(),"hide when dirty");
+  type(amount,originalValue);
+  await wait(talkButton,"restore when clean");
+  await open("この項目について話す");
+  const item=await send("月35万円にする");
+  check(item.topic==="item" && item.item_key==="monthly_living" && item.history.length===1,"item");
+  await finish({...safe,proposal:step});
+  check(!$(".coach-approval") && text().includes(safe.mirror),"wrong item");
+  await send("あ".repeat(1996)+"￥40万円");
+  await finish({...safe,proposal:{...living,yen:400000}});
+  check(!$(".coach-approval"),"truncated amount rejected by client");
+  await send("決めた");
+  await finish({...safe,proposal:living});
+  check(!writes.length && JSON.stringify(data)===baseline,"unchanged before approval");
+  await click("承認して変える");
+  await wait(()=>text().includes("続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。"),"approved");
+  check(writes.length===1 && writes[0].p_field_key==="monthly_living" && writes[0].p_change.value.yen===350000 &&
+    writes[0].p_expected_plan_version===1 && writes[0].p_expected_field_version===1,"single change");
+  const kept=$(".coach-keep");
+  await click("この一文を残す",".coach-turn .coach-keep button");
+  await wait(()=>text().includes("この一文を残しました。まとめと、やることタブに出ます。"),"toast");
+  check(text().includes("残した一文です") && text().includes("この一文に入れ替える"),"replacement notice");
+  const selected="あ".repeat(499)+"🌱";
+  await send(selected);
+  await finish();
+  await click("この一文に入れ替える",".coach-turn:last-of-type .coach-keep button");
+  await wait(()=>data.plans.assumptions.chatSentence===selected && text().includes("前の一文と入れ替えました。まとめと、やることタブに出ます。"),"500 saved");
+  check(writes.length===3 && writes[2].p_expected_field_version===1 && writes[2].p_expected_plan_version===3,"replace");
+  // F6。入れ替える前の位置と新しい位置を両方検査する。
+  check(kept.querySelector("button")?.textContent==="この一文に入れ替える" &&
+    $(".coach-turn:last-of-type .coach-keep").textContent==="残した一文です" &&
+    text().split("残した一文です").length===2,"previous link restored");
+  await send(selected+"い");
+  await finish();
+  check(!$(".coach-turn:last-of-type .coach-keep button"),"501 not saved");
+  await back();
+  check($(".mp-next").textContent.includes(selected) && !$(".mp-hero").textContent.includes(selected),"sentence location");
+  await tab("やること");
+  check(text().includes("話して残したこと") && text().includes("続けたい暮らしを、月35万円に変えた") &&
+    text().includes("ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。") &&
+    text().split(selected).length===2 && !text().includes("月35万円にする"),"only saved summary");
+  await tab("まとめ");
+  await open();
+  await send("合成の会話");
+  check(!$(".coach-keep"),"not selectable before success");
+  await finish({...safe,proposal:step});
+  check(button("この一文に入れ替える") && !text().includes("承認すると、必要な年収は"),"previous sentence and no impact");
+  await click("自分の言葉に直してから決める");
+  type($(".coach-approval textarea"),"自分で直した一歩");
+  await tick();
+  uncertain=true;
+  await click("承認して変える");
+  await wait(()=>button("最新の内容を読み込む"),"uncertain");
+  check(!text().includes("変えました。") && !data.plans.assumptions.nextStep && writes.length===4,"no false success");
+  uncertain=false;
+  await click("最新の内容を読み込む");
+  await wait(()=>text().includes("保存されていませんでした"),"not committed");
+  await click("承認して変える");
+  await wait(()=>text().includes("自分で直した一歩に変えました。"),"step saved");
+  const d=new Date();
+  check(writes[4].p_field_key==="next_step" && writes[4].p_change.value.text==="自分で直した一歩" &&
+    writes[4].p_change.value.month===d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"),"step month");
+  await send("家族について");
+  await finish({...safe,proposal:{kind:"choice",field_key:"family",choice_codes:["partner"]}});
+  await click("承認して変える");
+  await wait(()=>writes.length===6 && !$(".coach-approval"),"choice saved");
+  check(writes[5].p_field_key==="family" && writes[5].p_change.choice_codes[0]==="partner" &&
+    writes.every(w=>w.name==="apply_field_change" && w.p_change.origin==="chat" && w.p_change.state==="confirmed"),"direct only");
+  await send("￥40万 3");
+  await finish({...safe,caution:"400,003円です"});
+  check(!text().includes("400,003円") && text().includes("壁打ちで止まりました。少し待って、もう一度試してください。"),"caution rejected");
+  await send("自分の発言");
+  await finish({...safe,proposal:{...step,text:"転職すべきですから、準備しましょう"}});
+  check(!text().includes("転職すべき") && !$(".coach-approval"),"directive");
+  const fallback={mirror:"数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。",
+    next_step_words:"決めたことを一つ、「やること」に書いてみてください。",questions:[],caution:null};
+  await send("定型の確認");
+  await finish(fallback);
+  check(!text().includes("定型の文") && text().includes("ギャップは事実") &&
+    $(".coach-turn:last-of-type .coach-keep button") && !$(".coach-turn:last-of-type [role=alert]"),"fallback and own sentence");
+  const followup=await send("話の続き");
+  check(JSON.stringify(followup.history.slice(-2))===JSON.stringify([{role:"user",text:"定型の確認"},{role:"user",text:"話の続き"}]) &&
+    !JSON.stringify(followup.history).includes(fallback.mirror),"only user's words from fallback");
+  await finish();
+  for(const msg of ["壁打ちで止まりました。少し待って、もう一度試してください。",
+      "利用記録を確認できませんでした。時間をおいて、もう一度試してください。",
+      "別のAI処理が実行中です。完了までお待ちください。",
+      "短時間に試した回数が多すぎます。時間をおいてください。",null]) {
+    await send("失敗しても見える");
+    answer({error:msg?{context:Response.json({error:msg})}:{}});
+    await wait(()=>!$(".coach-typing") && text().includes(msg??"通信で止まりました"),"failure");
+    check(text().includes("失敗しても見える") && text().includes("今月の残り　9回") &&
+      $(".coach-turn:last-of-type [role=alert]").textContent===(msg??"通信で止まりました。少し待って、もう一度試してください。") &&
+      !$(".coach-turn:last-of-type .coach-keep") && button("もう一度送る",".coach-turn:last-of-type button"),"failure and usage");
+  }
+  await back();
+  await open();
+  for(let i=0;i<20;i++) {
+    await send("会話"+i);
+    await finish();
+  }
+  const long=await send("あ".repeat(1999)+"🌱余分");
+  check(long.history.length===40 && long.history.at(-1).text==="あ".repeat(1999)+"🌱" &&
+    long.history.every(t=>[...t.text].length<=2000) && new Set(requests.map(r=>r.idempotencyKey)).size===requests.length &&
+    requests.every(r=>/^[0-9a-f-]{36}$/.test(r.idempotencyKey)),"history and keys");
+  remaining=0;
+  answer(ok({error:"今月の壁打ち上限に達しました。"}));
+  await wait(()=>!$(".coach-input") && !$(".coach-typing") && text().includes("上限に達しました"),"limit");
+  check(!button("もう一度送る") && $(".coach-top [role=status]").textContent==="今月の残り　0回","no limit retry");
+  check(!JSON.stringify([writes,data,localStorage,sessionStorage,location.href,history.state]).includes("合成の会話"),"no transcript");
+  check($(".coach-guidance").textContent==="今月の返事は、上限の23回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。" &&
+    getComputedStyle($(".coach-guidance p")).color===getComputedStyle($(".coach-screen")).color,"server limit at bottom");
+  await back();
+  await open();
+  check($(".coach-chips button").disabled && !$(".coach-input"),"zero remaining at open");
+  remaining=8;
+  await back();
+  await open();
+  // F4。上限応答の直後に回数の取得が失敗しても、その発言は再送できない。
+  await send("上限エラー");
+  remaining=null;
+  answer({error:{context:Response.json({error:"今月の壁打ち上限に達しました。"},{status:429})}});
+  await wait(()=>text().includes("残りの回数を確かめられませんでした"),"limit without usage");
+  check(text().includes("今月の壁打ち上限に達しました。") && !button("もう一度送る"),"no retry without usage");
+  await back();
+  remaining=8;
+  await open();
+  const originalRequest=await send("再送する発言");
+  remaining=null;
+  answer({error:{}});
+  const unknown="残りの回数を確かめられませんでした";
+  await wait(()=>$(".coach-top [role=status]").textContent===unknown && button("もう一度送る"),"usage unknown");
+  remaining=7;
+  const newer=await send("後の発言");
+  check(newer.history.length===1 && newer.idempotencyKey!==originalRequest.idempotencyKey,"new send");
+  await finish();
+  const beforeRetry=reads;
+  type($(".coach-input textarea"),"送っていない入力");
+  await tick();
+  const retry=async()=>{
+    const count=requests.length;
+    const b=button("もう一度送る");
+    b.click(); b.click();
+    await wait(()=>requests.length===count+1 && $(".coach-typing"),"single retry");
+    check(JSON.stringify(requests.at(-1))===JSON.stringify(originalRequest) &&
+      $(".coach-input textarea").value==="送っていない入力" && document.querySelectorAll(".coach-turn").length===2 &&
+      !$(".coach-typing").closest(".coach-turn").querySelector(".coach-keep"),"same payload/key, no duplicate");
+  };
+  await retry();
+  answer({error:{context:Response.json({error:"この送信は処理中です。"},{status:409})}});
+  await wait(()=>text().includes("この送信は処理中です。") && text().includes("今月の残り　7回"),"existing key");
+  await retry();
+  remaining=6;
+  await finish();
+  check(reads===beforeRetry+2 && text().includes("今月の残り　6回") && !button("もう一度送る") &&
+    document.querySelectorAll(".coach-keep button").length===2,"retried in place");
+  await back();
+  await open();
+  await send("利用者を切り替える");
+  const original=window.synthetic.from;
+  window.synthetic.from=table=>({
+    select(){return this;},eq(key,id){check(id==="other" && key==="user_id","other owner");return this;},
+    order(){return this;},maybeSingle(){return this;},
+    then(resolve){resolve(ok(["plans","profiles"].includes(table)?null:[]));}
+  });
+  authChange("SIGNED_IN",{user:{id:"other"}});
+  await wait(()=>!$(".coach-screen") && $(".entrance"),"owner removed");
+  window.synthetic.from=original;
+  answer(ok({result:{...safe,proposal:step}}));
+  await tick();
+  authChange("SIGNED_IN",session);
+  await wait(()=>$(".tabs"),"owner back");
+  await open();
+  check(!$(".coach-turn") && !$(".coach-approval"),"late answer ignored");
+  await send("ログアウト前の発言");
+  await finish();
+  authChange("SIGNED_OUT",null);
+  await wait(()=>!$(".coach-screen") && !text().includes("ログアウト前の発言"),"logout");
+  await populated();
+  await open();
+  await send("合成の会話");
+  await finish({...safe,proposal:step});
+  check($(".coach-approval") && !writes.slice(6).length,"no unexpected writes");
+  await back();
+  await open();
+  // F7・B。再送でも開始チップ由来を保持。同文を本人が入力した場合とは区別する。
+  const chip=$(".coach-chips button").textContent;
+  await click(chip);
+  await wait(()=>$(".coach-typing"),"chip sending");
+  const firstKey=requests.at(-1).idempotencyKey;
+  answer({error:{}});
+  await wait(()=>button("もう一度送る") && !button("もう一度送る").disabled,"chip failure");
+  await click("もう一度送る");
+  await wait(()=>$(".coach-typing"),"chip retry");
+  await finish(fallback);
+  check(requests.at(-1).idempotencyKey===firstKey && !$(".coach-keep"),"retried chip cannot be saved");
+  await send(chip);
+  await finish(fallback);
+  check(document.querySelectorAll(".coach-keep").length===1,"typed text may be saved");
+  const verifySame=async (label, expected)=>{
+    const n=writes.length;
+    lostReply=true;
+    await click(label);
+    await wait(()=>button("最新の内容を読み込む"),"lost save response");
+    check(!text().includes(expected),"no premature success");
+    lostReply=false;
+    await click("最新の内容を読み込む");
+    await wait(()=>text().includes(expected),"confirmed same");
+    check(writes.length===n+1 && !text().includes("直した内容と同じです"),"no duplicate save or generic message");
+  };
+  await verifySame("この一文を残す","この一文を残しました。まとめと、やることタブに出ます。");
+  check(data.plans.assumptions.chatSentence===chip,"typed fallback sentence saved");
+  await send("月35万円にする");
+  await finish({...safe,proposal:living});
+  await verifySame("この一文に入れ替える","前の一文と入れ替えました。まとめと、やることタブに出ます。");
+  await verifySame("承認して変える","続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。");
+  check(!$(".coach-approval"),"same dismisses card");
+  await send("合成の会話");
+  await finish({...safe,proposal:step});
+  check($(".coach-approval") && writes.length===9,"before reload");
+}
+
 import("../src/App").then(({default:App})=>{
+  if(window.testChat) return chatTests(App);
   if(window.testOutput) return outputTests(App);
   if(window.testPrompt) return promptTab(App,window.testPrompt);
   return window.testDocuments?documentTests(App):exercise(App);

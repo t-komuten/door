@@ -2,14 +2,14 @@ import type { Assumptions, Profile } from "./types";
 
 // AI壁打ちへ実際に送る材料と、画面のチップを同じ一覧から作る（M-02）。
 // - 未入力は0にせず、項目ごと送らない。入力済みの0は事実として送る。
-// - 必要な年収（ルール逆算）と本人の年収目標は、キーも表示名も分ける。
+// - 計算で出た「必要な年収」と本人の「10年後の年収目標」は、キーも表示名も分ける。
 // - 差や見込みは、元になる入力がそろっているときだけ送る。
 // - 内部キーは送信専用。画面にはここの日本語ラベルだけを出す。
 export interface CoachMaterialsInput {
   profile: Profile;
   assumptions: Assumptions;
   requiredIncomeYen: number | null;
-  projectedAssets10yYen: number;
+  projectedAssets10yYen: number | null;
   assetGapYen: number | null;
 }
 
@@ -28,7 +28,7 @@ export function buildCoachMaterials(i: CoachMaterialsInput): CoachMaterials {
   const hasProjection = p.current_assets_yen != null || p.monthly_saving_yen != null;
   const candidates: [string, string, number | null | undefined][] = [
     ["current_income_yen", "今の年収", p.current_income_yen],
-    ["required_income_yen", "必要な年収（逆算）", i.requiredIncomeYen],
+    ["required_income_yen", "必要な年収", i.requiredIncomeYen],
     ["target_income_yen", "10年後の年収目標", a.targetIncomeYen],
     ["income_gap_yen", "年収目標との差",
       p.current_income_yen != null && a.targetIncomeYen != null
@@ -42,7 +42,7 @@ export function buildCoachMaterials(i: CoachMaterialsInput): CoachMaterials {
       hasProjection && a.targetAssetsYen != null ? i.assetGapYen : null],
   ];
   const numberChips = candidates.flatMap(([key, label, value]) =>
-    value != null && Number.isFinite(value) ? [{ key, label, value }] : []);
+    value != null && Number.isFinite(value) && value >= 0 && value <= 10_000_000_000_000 ? [{ key, label, value }] : []);
 
   const decisions = a.decisions ?? {};
   // Edge Function 側の上限（1項目2000字）と空文字の扱いに合わせ、

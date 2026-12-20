@@ -7,6 +7,7 @@ import { futureYears, type StoryKey } from "../lib/fieldDefinitions";
 import { fieldDisplay, labels } from "../lib/fieldDisplay";
 import { hasAnswer } from "../lib/fieldSave";
 import { pending } from "../lib/moneyAmounts";
+import { savedConversation } from "../lib/coachPlan";
 import { wishKeys } from "../lib/moneySummary";
 import { readPlan } from "../lib/readAdapter";
 import type { Career } from "../lib/types";
@@ -191,9 +192,16 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
 
 export function Actions(props: MoneyProps) {
   return <MoneyPage props={props} hideTapNote>{view => {
+    const { sentence, changes } = savedConversation(view.m);
     return <>
       <div className="tab-heading"><h1>やること</h1><p>道の先ではなく、足元の一歩から。</p></div>
       <NextStep view={view} />
+      {(sentence || changes.length > 0) && <section className="mp-card">
+        <h2>話して残したこと</h2>
+        {sentence && <p className="mp-words">「{sentence}」</p>}
+        {changes.length > 0 && <ul>{changes.map(line => <li key={line}>{line}</li>)}</ul>}
+        <small>ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
+      </section>}
       <Values view={view} />
     </>;
   }}</MoneyPage>;

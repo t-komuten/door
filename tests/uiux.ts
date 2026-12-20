@@ -35,7 +35,8 @@ const profile: Profile = {
     m.numberChips.map((c) => [c.key, c.value]),
     Object.entries(m.numbers),
   );
-  assert.ok(m.numberChips.some((c) => c.label === "必要な年収（逆算）"));
+  // 束7B 実画面裁定 F5。表示名をまとめと揃え、年収目標とは引き続き区別する。
+  assert.ok(m.numberChips.some((c) => c.key === "required_income_yen" && c.label === "必要な年収"));
   assert.ok(m.numberChips.some((c) => c.label === "10年後の年収目標"));
   assert.deepEqual(m.words, { scene: "庭のある家", decision_earn: "役割を広げる" });
   assert.deepEqual(m.wordChips.map((c) => c.key), Object.keys(m.words));
@@ -134,6 +135,33 @@ assert.equal(app.includes("#e4572e"), false);
 assert.ok(app.includes('result.caution ?? ""'));
 assert.ok(coach.includes("数字に無い項目は未入力"));
 assert.ok(coach.includes("unknownAmounts(allText, allowed)")); // 金額検査を弱めていない
+
+// 束7B。会話画面は画面内で完結し、承認・一文だけ既存クライアントを経由する。
+const chatScreen = readFileSync("src/components/CoachScreen.tsx", "utf8");
+const chatPlan = readFileSync("src/lib/coachPlan.ts", "utf8");
+const chatApi = readFileSync("src/lib/api.ts", "utf8");
+const chatCode = chatScreen + chatPlan + chatApi;
+assert.equal(/localStorage|sessionStorage|indexedDB|console\.|navigator\.|fetch\(|\.rpc\(|document\.cookie|history\.(push|replace)State|field_candidates?|postMessage/.test(chatCode), false);
+assert.ok(chatScreen.includes('client.save(snapshot, "chat_sentence"') && chatScreen.includes('client.save(snapshot, card'));
+assert.ok(app.includes("inspectCoachResult(raw, allowed, itemKey)") && app.includes("coachAmounts(materials.numbers, history)"));
+assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase.ts","utf8").includes("coachEnabled = false"));
+// 束7Bの文言裁定。会話本文と未承認の提案の扱いを、それぞれの確定文言で固定する。
+const handling = readFileSync("src/components/DataHandling.tsx","utf8");
+assert.ok(chatScreen.includes("D.O.O.R.の側では、会話の本文をデータベースに保存しません。"));
+assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、まとめから自分で変えることもできます。"));
+for (const message of ["今月の壁打ち上限に達しました。", "壁打ちで止まりました。少し待って、もう一度試してください。"])
+  assert.ok(chatScreen.includes(message) && coach.includes(message),message);
+for (const phrase of [
+  "承認していないAI下書きは画面の中だけにあり、再読み込みで消えます",
+  "「D.O.O.R.と話す」の会話について",
+  "話すたびに、あなたが書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。",
+  "D.O.O.R.の側では、会話の本文と、承認していない提案を、データベースに保存しません。",
+  "残るのは、承認カードであなたが承認した変更と、あなたが選んだ一文（1つだけ）です。新しく一文を選ぶと、前の一文と入れ替わります。",
+]) assert.ok(handling.includes(phrase),phrase);
+assert.ok(!handling.includes("壁打ちの結果") && !/数えていません|月30回/.test(chatScreen));
+for (const phrase of ["画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直す", "送った内容が55日間残ります。この分は、D.O.O.R.では消せません。"]) {
+  assert.ok(chatScreen.includes(phrase) && handling.includes(phrase));
+}
 
 // ロゴのみ。旧入口が再接続されても人物入り画像を到達可能にしない。
 assert.ok(app.includes("<Logo size={32}") && readFileSync("src/components/Logo.tsx","utf8").includes("logo-points-road.png"));
