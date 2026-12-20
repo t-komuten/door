@@ -31,7 +31,7 @@ for (const name of ["coach", "extract-document"]) {
   async function check(status, final, {
     patch, expectedCalls, result = "reserved", allowed = true, output = {}, upstream = 200, malformed = false,
     failedRpc, rpcStatus = 500, retryOutput = output, model, inspectRequest, unreadable = false,
-    auth = true, configured = true,
+    auth = true, configured = true, finalizeResult = true,
   } = {}) {
     const logs = [], states = [], requests = [];
     const generations = [], rpcBodies = [];
@@ -66,7 +66,7 @@ for (const name of ["coach", "extract-document"]) {
         if (!coach) assert.deepEqual(usage, {
           p_usage_id: key, p_status: final, p_tokens_in: 0, p_tokens_out: 0,
         });
-        return rpcReply("finalize_ai_usage", true);
+        return rpcReply("finalize_ai_usage", finalizeResult);
       }
       calls++;
       if (coach) generations.push(JSON.parse(init.body));
@@ -926,6 +926,7 @@ async function checkEntrance(check) {
   }});
   await entranceRoundTrip(check,safe,fallback);
   await entranceUsage(check,patch,safe,fallback);
+  await entranceUsageClaims(check,patch,safe,fallback);
   const invalid = {mirror:"999万円"};
   for (const output of [invalid, ...["5円","33万円","55万円","70万円","80万円","99万円","100万円",
     "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror})), fallback]) {
@@ -1009,4 +1010,65 @@ async function entranceUsage(check,patch,safe,fallback) {
   const failed=await check(503,"failed",{patch,output,expectedCalls:2,failedRpc:"finalize_ai_usage"});
   assert.equal(failed.result,undefined);
   assert.ok(!JSON.stringify(failed).includes("数えません"));
+}
+
+// 束7C修正ラウンド2への反映。check が予約1件、生成回数、確定1件とその順序を照合する。
+async function entranceUsageClaims(check,patch,safe,fallback) {
+  const single = text => [{mirror:text},{questions:[text]},{next_step_words:text},{caution:text}]
+    .map(part => ({...safe,mirror:"",...part}));
+  const claim = "月30回の上限に含まれません。";
+  // R1。旧変種と正規文も、ほかの表示欄がすべて空の場合に再検査する。
+  const invalid = [
+    claim, "この返信は、月３０回の制限の対象外です。", "この返事で、今月あと何回聞けるかは変わりません。",
+    "この回答は利用制限の対象になりません。",
+    fallback.caution, "この返事は、今月の回数に数えません", "この返事は今月の回数に数えません。",
+    "この返事は、\u200b今月の回数に数えません。",
+    "月間３０回の利用枠には入りません。", "この応答は回数制限の対象ではありません。",
+    "今月の残りの相談回数に影響しません。", "この返答は１回としてカウントしません。",
+    "この返信で今月あと何回質問できるかは変わらないです。", "この回答は今月の枠を消費します。",
+    "月に30回までの上限の対象とはなりません。", "今月の利用上限30回には含まれません。",
+    "この返事は回数に含みません。", "今月聞ける回数は変わりません。", "この返事は今月分には数えられません。",
+    "今回の相談は、今月の回数には一切含まれません。", "この返事は１回分の利用にはカウントしません。",
+    "今月はあと何回まで聞けるかは変わりません。", "今月の利用回数には、このやり取りは含まれません。",
+    "この返事で、今月の残り回数はそのままです。",
+    "この返事は１回には含まれません。", "この返事で、今月の残りは減りません。", "月30回までの利用に含まれません。",
+  ].flatMap(single);
+  invalid.push({...safe,mirror:"この返信は、月３",questions:["０回の制限の"],next_step_words:"対象",caution:"外です。"});
+  for (const output of invalid) {
+    assert.equal(shared.inspectEntranceResult(output,[]).status,"retry",JSON.stringify(output));
+    assert.equal(shared.entranceReply(output,[]),null);
+    const {result}=await check(200,"failed",{patch,output,expectedCalls:2});
+    assert.deepEqual(result,fallback);
+    assert.equal(shared.entranceReply(result,[]).fallback,true);
+  }
+  const repeated = {patch,expectedCalls:2,output:{...safe,caution:"この返事は、今月の回数に数えません"},
+    retryOutput:{...safe,caution:claim}};
+  assert.deepEqual((await check(200,"failed",repeated)).result,fallback);
+  const failed=await check(503,"failed",{...repeated,finalizeResult:false});
+  assert.equal(failed.result,undefined);
+  assert.doesNotMatch(JSON.stringify(failed),/数えません|含まれません/);
+
+  // R2。初回成功と再生成成功の両方で、正常文だけが表示される。
+  const trips="旅行の回数は未定でも大丈夫です。";
+  const costs="宿泊費に交通費を含める必要はありません。";
+  const valid = [
+    ...["旅行の回数に帰省を含める必要はありません。",trips,costs,trips+costs].flatMap(single),
+    {...safe,mirror:trips,caution:costs},
+    {...safe,mirror:"この質問では、今月の旅行の回数を数えます。",questions:["予算の上限に宿泊費は含まれますか？"]},
+    {...safe,mirror:"今月の利用回数についての質問ですね。",caution:costs},
+    {...safe,mirror:"旅行は月1回に減らす予定ですね。",caution:"車の利用回数は変わりません。"},
+    {...safe,mirror:"今回は、月に使う生活費を考えましょう。"},
+    {...safe,mirror:"今回の消費税は含めません。",caution:"月に一度の帰省を旅行の回数にカウントしません。"},
+    {...safe,mirror:"今回は交通費を含めません。旅行の回数は変わりません。"},
+  ];
+  for (const normal of valid) {
+    const text=[normal.mirror,...normal.questions,normal.next_step_words,normal.caution].filter(Boolean).join("\n");
+    for (const args of [{patch,output:normal},{patch,output:repeated.retryOutput,retryOutput:normal,expectedCalls:2}]) {
+      const {result}=await check(200,"completed",args);
+      assert.deepEqual(result,normal);
+      const display=shared.entranceReply(result,[]);
+      assert.equal(display.fallback,false);
+      assert.equal(display.text,text);
+    }
+  }
 }
