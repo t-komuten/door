@@ -1,7 +1,9 @@
+import { FIELD_KEYS, FIELD_STATES, FIELD_ORIGINS, CONFIDENCES, type FieldStateRow } from "./fieldStates";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Assumptions, Career, Profile, SalaryYear, UserSkill } from "./types";
 
 // 認証・読込・計画保存の安全側の共通部品。
-// ここでは Supabase を呼ばない。応答の判定と直列化だけを持ち、モックで検証できる形にする。
+// 再取得にはクライアントを注入し、応答の検証は初回と同じ純粋関数で行う。
 
 export const EMPTY_PROFILE: Profile = {
   age: null, family_type: null, region: null, current_job_title: null,
@@ -16,6 +18,7 @@ export interface QueryResult<T> {
 type Row = Record<string, unknown>;
 
 export interface LoadedUserData {
+  snapshot: Snapshot;
   profile: Profile;
   careers: Career[];
   skills: UserSkill[];
@@ -24,8 +27,8 @@ export interface LoadedUserData {
   plan: { id: string; version: number } | null;
 }
 
-export type LoadUserDataResult =
-  | { ok: true; data: LoadedUserData }
+export type LoadUserDataResult<T = LoadedUserData> =
+  | { ok: true; data: T }
   | { ok: false; message: string };
 
 const isRow = (v: unknown): v is Row =>
@@ -34,69 +37,96 @@ const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v :
 const numberOrNull = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
-function rowBelongsTo(row: Row, userId: string): boolean {
-  // クエリでも user_id で絞るが、返ってきた行が別利用者のものなら成功扱いしない。
-  return row.user_id === userId;
+export type Snapshot = {
+  profile: Profile | null;
+  profileVersion: number | null;
+  assumptions: Assumptions;
+  plan: LoadedUserData["plan"];
+  fieldStates: FieldStateRow[];
+};
+type CoreResults = Record<"profile" | "plan" | "fieldStates", QueryResult<unknown>>;
+type Lists = Pick<LoadedUserData, "careers" | "skills" | "salary">;
+type ListResults = Record<keyof Lists, QueryResult<unknown>>;
+
+export const validVersion = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+const member = (values: readonly string[], value: unknown) =>
+  typeof value === "string" && values.includes(value);
+const nullableText = (v: unknown) => v === null || typeof v === "string";
+
+function validState(row: unknown, userId: string): row is FieldStateRow {
+  return isRow(row) && row.user_id === userId && member(FIELD_KEYS, row.field_key)
+    && member(FIELD_STATES, row.state) && (row.origin === null || member(FIELD_ORIGINS, row.origin))
+    && (row.confidence === null || member(CONFIDENCES, row.confidence))
+    && Array.isArray(row.choice_codes) && row.choice_codes.every(x => typeof x === "string")
+    && nullableText(row.own_words) && nullableText(row.approved_at)
+    && typeof row.updated_at === "string" && validVersion(row.version);
 }
 
-/**
- * 5クエリすべてが成功し、形も確認できた場合だけ利用者データを返す。
- * プロフィール／計画の「行なし」(null) は明示的な空として扱う。
- * エラー、配列であるべき応答の null、別利用者の行、版番号のない計画は失敗にする。
- */
-export function normalizeLoadedUserData(
-  userId: string,
-  results: {
-    profile: QueryResult<unknown>;
-    careers: QueryResult<unknown>;
-    skills: QueryResult<unknown>;
-    salary: QueryResult<unknown>;
-    plan: QueryResult<unknown>;
-  },
-): LoadUserDataResult {
-  for (const result of Object.values(results)) {
-    if (result.error) return { ok: false, message: result.error.message };
-  }
-  const { profile: p, careers: c, skills: s, salary: sal, plan: pl } = results;
-  if ((p.data !== null && !isRow(p.data)) || !Array.isArray(c.data) || !Array.isArray(s.data)
-    || !Array.isArray(sal.data) || (pl.data !== null && !isRow(pl.data))) {
-    return { ok: false, message: "保存内容の形を確認できませんでした。" };
-  }
-  const profileRow = p.data as Row | null;
-  const careerRows = c.data as unknown[];
-  const skillRows = s.data as unknown[];
-  const salaryRows = sal.data as unknown[];
-  const planRow = pl.data as Row | null;
-  const rows = [profileRow, planRow, ...careerRows, ...skillRows, ...salaryRows];
-  if (rows.some((row) => row !== null && (!isRow(row) || !rowBelongsTo(row, userId)))) {
-    return { ok: false, message: "保存内容の所有者を確認できませんでした。" };
-  }
+const malformed = { ok: false, message: "保存内容の形を確認できませんでした。" } as const;
+const wrongOwner = { ok: false, message: "保存内容の所有者を確認できませんでした。" } as const;
 
-  let plan: LoadedUserData["plan"] = null;
-  let assumptions: Assumptions = {};
-  if (planRow) {
-    if (typeof planRow.id !== "string" || planRow.id === ""
-      || typeof planRow.version !== "number" || !Number.isSafeInteger(planRow.version)
-      || planRow.version < 1
-      || (planRow.assumptions !== null && !isRow(planRow.assumptions))) {
+export function normalizeSnapshot(userId: string, { profile, plan, fieldStates }: CoreResults): LoadUserDataResult<Snapshot> {
+  for (const result of [profile, plan, fieldStates]) {
+    if (!result || result.error !== null) return { ok: false, message: result?.error?.message ?? malformed.message };
+  }
+  const p = profile.data, pl = plan.data, rows = fieldStates.data;
+  if ((p !== null && !isRow(p)) || (pl !== null && !isRow(pl)) || !Array.isArray(rows)) return malformed;
+  if ((p && p.user_id !== userId) || (pl && pl.user_id !== userId)) return wrongOwner;
+  if (p && !validVersion(p.version)) return malformed;
+  if (!rows.every((row): row is FieldStateRow => validState(row, userId))
+    || new Set(rows.map(row => row.field_key)).size !== rows.length) return malformed;
+  let meta: Snapshot["plan"] = null;
+  if (pl) {
+    if (typeof pl.id !== "string" || !pl.id || !validVersion(pl.version)
+      || (pl.assumptions !== null && !isRow(pl.assumptions))) {
       return { ok: false, message: "計画の保存版を確認できませんでした。" };
     }
-    plan = { id: planRow.id, version: planRow.version };
-    assumptions = (planRow.assumptions ?? {}) as Assumptions;
+    meta = { id: pl.id, version: pl.version };
   }
+  return { ok: true, data: structuredClone({
+    profile: p ? {
+      age: numberOrNull(p.age), family_type: stringOrNull(p.family_type),
+      region: stringOrNull(p.region), current_job_title: stringOrNull(p.current_job_title),
+      current_income_yen: numberOrNull(p.current_income_yen),
+      current_assets_yen: numberOrNull(p.current_assets_yen),
+      monthly_saving_yen: numberOrNull(p.monthly_saving_yen),
+    } : null,
+    profileVersion: p ? p.version as number : null,
+    plan: meta, assumptions: (pl?.assumptions ?? {}) as Assumptions, fieldStates: rows,
+  }) };
+}
 
+// 4Dの初回と保存後は、旧画面の編集状態を経由せず正本3点だけを取り直す。
+export async function reloadSnapshot(client: SupabaseClient, userId: string): Promise<LoadUserDataResult<Snapshot>> {
+  const [profile, plan, fieldStates] = await Promise.all([
+    client.from("profiles").select("*").eq("user_id", userId).maybeSingle(),
+    client.from("plans").select("*").eq("user_id", userId).maybeSingle(),
+    client.from("field_states").select("*").eq("user_id", userId),
+  ]);
+  return normalizeSnapshot(userId, { profile, plan, fieldStates });
+}
+
+export function normalizeLoadedUserData(userId: string, results: CoreResults & ListResults): LoadUserDataResult {
+  const core = normalizeSnapshot(userId, results);
+  if (!core.ok) return core;
+  const lists = normalizeLists(userId, results);
+  if (!lists.ok) return lists;
+  const { profile, assumptions, plan } = structuredClone(core.data);
+  return { ok: true, data: { ...lists.data, profile: profile ?? { ...EMPTY_PROFILE },
+    assumptions, plan, snapshot: core.data } };
+}
+
+export function normalizeLists(userId: string, { careers, skills, salary }: ListResults): LoadUserDataResult<Lists> {
+  for (const result of [careers, skills, salary]) {
+    if (result.error) return { ok: false, message: result.error.message };
+    if (!Array.isArray(result.data)) return malformed;
+    if (!result.data.every(row => isRow(row) && row.user_id === userId)) return wrongOwner;
+  }
+  const careerRows = careers.data, skillRows = skills.data, salaryRows = salary.data;
   return {
     ok: true,
     data: {
-      profile: profileRow ? {
-        age: numberOrNull(profileRow.age),
-        family_type: stringOrNull(profileRow.family_type),
-        region: stringOrNull(profileRow.region),
-        current_job_title: stringOrNull(profileRow.current_job_title),
-        current_income_yen: numberOrNull(profileRow.current_income_yen),
-        current_assets_yen: numberOrNull(profileRow.current_assets_yen),
-        monthly_saving_yen: numberOrNull(profileRow.monthly_saving_yen),
-      } : { ...EMPTY_PROFILE },
       careers: (careerRows as Row[]).map((row) => ({
         id: stringOrNull(row.id) ?? undefined,
         company_name: stringOrNull(row.company_name),
@@ -124,8 +154,6 @@ export function normalizeLoadedUserData(
         take_home_yen: numberOrNull(row.take_home_yen),
         source: stringOrNull(row.source) ?? "manual",
       })),
-      assumptions,
-      plan,
     },
   };
 }

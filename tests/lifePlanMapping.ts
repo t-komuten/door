@@ -154,3 +154,28 @@ const funded = plan({ currentAssetsYen: 1_000_000, spouseIncomeYen: 200_000, pen
 assert.equal(funded.cashflow.requiredIncomeYen, Math.ceil(90_000_000 / 17.5));
 assert.equal(funded.calculatedTarget?.grossYen, Math.ceil((900_000_000 - 7 * 22_500_000) / (7 * 20.5)));
 assert.ok(plan({ currentAssetsYen: null }).cashflow.currentAssetsMissing);
+
+{
+  const words = { state: "confirmed", codes: [], confirmedWords: true, budgetYen: 100, timing: "within_3y" } as const;
+  for (const age of [40, 76, 80, 85]) {
+    const result = plan({ age, travel: words, livingMonthlyYen: null });
+    assert.equal(result.cashflow.lifetimeYen, age === 40 ? 4500 : 1000);
+    assert.deepEqual(result, plan({ age, travel: { ...words, codes: ["yearly_1"] }, livingMonthlyYen: null }));
+    assert.equal(plan({ age, retirement: words }).expenses?.oneTime[0].year, age === 40 ? 26 : 1);
+  }
+  for (const timing of [null, "timing_undecided", "within_3y"] as const) {
+    const item = { ...words, timing };
+    const years = plan({ car: { ...item, twoCarTotalConfirmed: true } }).expenses?.oneTime;
+    assert.deepEqual(years?.map(x => x.year), timing === "within_3y" ? [3,13,23,33,43] : [5,15,25,35,45]);
+    assert.ok(years?.every(x => x.yen === 100));
+    const result = plan({ housing: { ...home, ...item }, big: item, education: item });
+    const year = timing === "within_3y" ? 3 : null;
+    assert.deepEqual(result.expenses?.oneTime, [{ key: "housing", yen: 100, year },
+      { key: "education", yen: 100, year: null }, { key: "big", yen: 100, year }]);
+    assert.deepEqual(result.cashflow.unscheduled.map(x => x.key), year ? ["education"] : ["housing","education","big"]);
+  }
+  for (const state of ["auto", "legacy", "unconfirmed", "undecided"] as const) {
+    assert.deepEqual(plan({ travel: { ...words, state } }), standard);
+  }
+  assert.deepEqual(plan({ travel: { ...words, confirmedWords: false } }), standard);
+}
