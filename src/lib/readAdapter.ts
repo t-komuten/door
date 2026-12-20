@@ -404,6 +404,7 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
   const house = readWish("housing", a, byKey.get("housing"), labels.housing);
   const car = readWish("wish_car", a, byKey.get("wish_car"), labels.wish_car);
   const title = profile?.current_job_title;
+  const oldStyle = !byKey.has("current_job_title") && title && Object.hasOwn(labels.work_style, title) ? title : null;
   const abroad = wishNotes("education", a.wantDetails?.education ?? {}).studyAbroadChoice;
   return {
     age: numeric("age", profile?.age), current_income, current_assets, target_income, target_assets,
@@ -414,7 +415,8 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
     spouse_income: numeric("spouse_income", a.spouseIncomeYen),
     annual_return_rate: numeric("annual_return_rate", a.annualReturnRate),
     family: family(), region: selection("region", profile?.region, labels.region),
-    work_style: selection("work_style", title && Object.hasOwn(labels.work_style, title) ? title : null, labels.work_style),
+    work_style: selection("work_style", oldStyle ?? profile?.legacy_work_style, labels.work_style),
+    current_job_title: prose("current_job_title", oldStyle ? null : title),
     education_abroad: selection("education_abroad", abroad, labels.education_abroad),
     income_after_60: selection("income_after_60"),
     housing: { ...house.field, ...house.home },
@@ -451,10 +453,10 @@ export function readPlan(input: {
   const fields = readFields(input.profile, a, input.fieldStates);
   const scene = fields.scene.text;
   const story = fields.story_ten_years.text;
-  const title = body(input.profile?.current_job_title);
+
   const d = a.decisions;
   return {
-    fields, currentJobTitle: title && !Object.hasOwn(labels.work_style, title) ? title : null,
+    fields, currentJobTitle: fields.current_job_title.text,
     legacyDecideFirst: body(a.decideFirst),
     legacyDecisions: { earn: body(d?.earn), use: body(d?.use), time: body(d?.time), goal: body(d?.goal) },
     onboarded: typeof a.onboarded === "boolean" ? a.onboarded : null,

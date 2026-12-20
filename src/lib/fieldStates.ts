@@ -6,7 +6,7 @@ export const FIELD_KEYS = [
   "income_after_60", "target_assets", "target_income", "milestone_1_income",
   "milestone_1_assets", "milestone_3_income", "milestone_3_assets", "milestone_5_income",
   "milestone_5_assets", "route", "next_step", "values", "scene", "story_origin",
-  "story_now", "story_next", "story_ten_years", "chat_sentence", "document_invite",
+  "story_now", "story_next", "story_ten_years", "chat_sentence", "document_invite", "current_job_title",
 ] as const;
 export type FieldKey = typeof FIELD_KEYS[number];
 
@@ -88,6 +88,7 @@ type Code<K extends keyof typeof FIELD_CODE_RULES> = typeof FIELD_CODE_RULES[K][
 type WishValue = { budget_yen: number | null; timing_code: Code<"timing_code"> | null };
 type TextField = "scene" | "chat_sentence" | Extract<FieldKey, `story_${string}`>;
 export type FieldValue<K extends FieldKey> =
+  K extends "current_job_title" ? { title: string } :
   K extends "region" | "work_style" | "education_abroad" | "income_after_60" | "document_invite" ? null :
   K extends "age" ? { age: number } :
   K extends "family" ? { child_count: 1 | 2 | 3 | null } :
@@ -130,25 +131,29 @@ export type CandidateSnapshot<K extends CandidateKey> = K extends CandidateKey ?
     state: Exclude<FieldState, "unset" | "unconfirmed">;
     value?: FieldValue<K> extends null ? null : Partial<FieldValue<K>> | null;
   } : never;
+export type GrowthEvidence = {
+  from_year: number; from_yen: number; to_year: number; to_yen: number; estimated_years?: number[];
+};
 export type CreateFieldCandidate = {
-  [K in CandidateKey]: {
+  [K in CandidateKey]: (K extends "current_job_title" ? never : {
     p_field_key: K;
     p_origin: "draft" | "chat";
     p_confidence: null;
     p_document_id: null;
     p_candidate: CandidateSnapshot<K>;
-  } | (K extends "current_income" | "income_growth" | "work_style" ? {
+  }) | (K extends "current_income" | "income_growth" | "current_job_title" ? {
     p_field_key: K;
     p_origin: "document_actual" | "document_estimate";
     p_confidence: Confidence | null;
     p_document_id: string;
-    p_candidate: CandidateSnapshot<K> & { own_words?: null };
+    p_candidate: K extends "income_growth" ? { state: "confirmed"; value: GrowthEvidence } :
+      CandidateSnapshot<K> & { own_words?: null };
   } : never)
 }[CandidateKey];
 export type CandidateRPCs = {
   create_field_candidate: {
     Args: CreateFieldCandidate;
-    Returns: { candidate_id: string; expires_at: string | null; field_version: number };
+    Returns: { candidate_id: string; expires_at: string | null; field_version: number | null };
   };
   decide_field_candidate: {
     Args: {
@@ -179,12 +184,12 @@ export type FieldStateRow = {
 };
 
 export type ApplyFieldChangeRPC = {
-  Args: { [K in FieldKey]: {
+  Args: { [K in Exclude<FieldKey,"current_job_title">]: {
     p_field_key: K;
     p_expected_field_version: number | null;
     p_expected_profile_version: number | null;
     p_expected_plan_version: number | null;
     p_change: FieldChange<K>;
-  } }[FieldKey];
+  } }[Exclude<FieldKey,"current_job_title">];
   Returns: { field_version: number; profile_version: number | null; plan_version: number | null };
 };

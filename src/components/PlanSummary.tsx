@@ -9,6 +9,8 @@ import { pending } from "../lib/moneyAmounts";
 import { incomeDisplay, localMonth, moneyImpact, moneySummary, offerSaving, tapNote, type MoneyKey, type MoneySummary } from "../lib/moneySummary";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
+import { DocumentFlow, DocumentInvite } from "./DocumentFlow";
+import type { Documents } from "../lib/documentService";
 import { FieldStatus } from "./FieldStatus";
 
 type PageKey = MoneyKey | FutureKey;
@@ -16,7 +18,7 @@ export type MoneyProps = {
   initial: Snapshot;
   client: FieldClient;
   now: Date;
-  tabs?: ReactNode;
+  tabs?: ReactNode; documents?: Documents;
   onPlan?: (snapshot: Snapshot) => void;
   onReview?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
@@ -26,6 +28,8 @@ export type MoneyProps = {
   later?: readonly { label: string; open: (snapshot: Snapshot) => void }[];
 };
 export type MoneyView = {
+  documents?: Documents;
+  openDocuments?: (restore:boolean)=>void;
   m: MoneySummary;
   defs: Record<PageKey, Definition>;
   edit: (key: PageKey, content: ReactNode, style?: string) => ReactNode;
@@ -36,6 +40,7 @@ export type MoneyView = {
 // 4Fでは利用者・世代ごとにマウント。シートが閉じるまで全導線をまとめて遮断する。
 export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps; hideTapNote?: boolean; children: (view: MoneyView) => ReactNode }) {
   const { client, now } = props;
+  const [documentMode, openDocuments] = useState<boolean|null>(null);
   const [snapshot, setSnapshot] = useState(props.initial);
   const [sheet, open] = useState<PageKey | null>(null);
   const [notice, notify] = useState<string>();
@@ -62,9 +67,15 @@ export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps;
     }
   }
   const def = sheet && defs[sheet];
+  if (props.documents && documentMode !== null) return <DocumentFlow documents={props.documents}
+    snapshot={snapshot} client={client} restore={documentMode} close={items=>{
+      setSnapshot(client.latest ?? snapshot);
+      openDocuments(null);
+      notify(items.length ? items.join("・")+"を保存しました" : undefined);
+    }} />;
   return <div className="mp">
     <div className="mp-flow" inert={!!sheet}>
-      {children({ m, defs, edit, snapshot, refresh: setSnapshot })}
+      {children({ m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
       {props.later?.map(link => <button key={link.label} onClick={() => link.open(snapshot)}>{link.label}</button>)}
       {!hideTapNote && <p>{tapNote}</p>}
       {notice && <FieldNotice message={notice} />}
@@ -194,6 +205,8 @@ export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures
       {future && i.goal && <strong>{i.heading}</strong>}
       {(i.goal || i.required) && <div className="mp-amount">{i.goal ?? i.required}</div>}
       <small>{i.targetSource ?? i.source}</small>
+      {!compact && !future && (i.targetSource ?? i.source).includes("推定") &&
+        view.documents && <DocumentInvite documents={view.documents} read={()=>view.openDocuments?.(false)} />}
       {i.pill && <div className="mp-pill">{i.pill}</div>}
       <p>{i.message}</p>
       {i.covered && i.noGoal && <p>{i.noGoal}</p>}
@@ -214,7 +227,14 @@ export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures
       {i.goal && <small>{m.result.actual!.destinationAge}歳の年に到達後も、その水準を保つ前提です。</small>}
     </> : <><p>{m.reason || "必要な年収は、まだ出していません"}</p>{m.shortage && <p>{m.shortage}</p>}</>}
     {onPlan && i?.goal && !m.f.route.codes.length && <button className="mp-link" onClick={() => onPlan(snapshot)}>届き方を考える</button>}
+    {!compact && m.f.income_growth.state==="confirmed" &&
+      ["document_actual","document_estimate"].includes(m.f.income_growth.origin ?? "") &&
+      m.input.incomeGrowthYenPerYear!==null && <p>書類から読み取った伸び　{moneyText(m.input.incomeGrowthYenPerYear)}
+        （{m.f.income_growth.origin==="document_estimate" ? "推定" : "実績"}）</p>}
     {!compact && !future && m.showCurrentIncome && <InputRow view={view} field="current_income" />}
+    {!compact && !future && view.documents && m.f.current_income.origin==="document_estimate" &&
+      !(i?.targetSource ?? i?.source)?.includes("推定") &&
+      <DocumentInvite documents={view.documents} read={()=>view.openDocuments?.(false)} />}
     {!compact && !future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額を置いていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
     {!compact && !future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
   </section>;

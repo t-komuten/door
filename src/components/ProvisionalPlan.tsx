@@ -154,7 +154,9 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     { code:saved.firstYearCode, words:saved.firstYearWords } : undefined);
   const current: Step | undefined = step ?? (m.step.current ?
     { text:m.step.current, ...(m.step.reason && {reason:m.step.reason}) } : m.f.next_step.state === "undecided" ? "undecided" : undefined);
-  const needGrowth = !m.retired && !funding && r.kind !== "unavailable";
+  const fromDocument = m.f.income_growth.state==="confirmed" && m.input.incomeGrowthYenPerYear !== null &&
+    ["document_actual","document_estimate"].includes(m.f.income_growth.origin ?? "");
+  const needGrowth = !fromDocument && !m.retired && !funding && r.kind !== "unavailable";
   const ready = at === "income" ? !needGrowth || g !== undefined || input.incomeGrowthYenPerYear !== null :
     at === "routes" ? !!selected && !error : at === "years" ? !!selected && !!year && yearDraft === undefined :
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
@@ -264,6 +266,8 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         <IncomeCard view={view} compact figures={figures} />
         {m.retired && <p>65歳からの年収のラインは、この計画では置いていません。空けたまま、この先へ進めます。</p>}
       </>}
+      {at === "income" && fromDocument && <p>書類から読み取った伸び　{moneyText(m.input.incomeGrowthYenPerYear)}
+        （{m.f.income_growth.origin==="document_actual" ? "実績" : "推定"}）</p>}
       {at === "income" && needGrowth && <GrowthQuestion value={g} choose={choose} />}
       {(at === "funding" || done) && m.income?.funding && <section className="mp-card">
         {done && <h2>この時期のお金</h2>}

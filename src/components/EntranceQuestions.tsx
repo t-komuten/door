@@ -6,12 +6,14 @@ import { carPayments, moneyText, optionsFor, ruleFor, timings, type Definition, 
 import { controls, enter, hasAnswer, hints, optionalHint, startDraft, textError, validateNumber, type Draft, type FieldClient } from "../lib/fieldSave";
 import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
+import { DocumentGate, DocumentFlow } from "./DocumentFlow";
+import type { Documents } from "../lib/documentService";
 import { FieldStatus } from "./FieldStatus";
 
 type Callback = (snapshot: Snapshot) => void;
 type Props = {
   initial: Snapshot; client: FieldClient; mode: Mode;
-  startKey?: Question; single?: boolean;
+  documents?: Documents; startKey?: Question; single?: boolean;
   onPlan?: Callback; onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
 };
 
@@ -86,8 +88,10 @@ function Values({ def, draft, update, error }: {
 }
 
 // 利用者・世代が変わるときは呼び出し側でシートと一緒に破棄する。
-export function EntranceQuestions({ initial, client, mode, startKey, single = false, onPlan, onComplete, onLeave, onSummary }: Props) {
+export function EntranceQuestions({ documents, initial, client, mode, startKey, single = false, onPlan, onComplete, onLeave, onSummary }: Props) {
   const [s, set] = useState(() => begin(initial, mode, startKey ? order.indexOf(startKey) : 0, single));
+  const [gate, setGate] = useState<"ready"|"read"|"done">("ready");
+  const [placed, setPlaced] = useState<string[]>([]);
   const save = useMemo(() => new EntranceSave(client), [client]);
   const [sheet, open] = useState<EntranceKey | null>(null);
   const [notice, notify] = useState<{ key: EntranceKey; message: string }>();
@@ -104,7 +108,7 @@ export function EntranceQuestions({ initial, client, mode, startKey, single = fa
     setAdding(false);
     top.current?.focus({ preventScroll: true });
     (key === "age" ? top.current?.parentElement : top.current)?.scrollIntoView({ block: "start" });
-  }, [key, s.part]);
+  }, [key, s.part, gate]);
 
   function update(draft: Draft) { set({ ...s, draft, phase: { kind: "dirty" } }); }
   function submit(draft: Draft, study = s.abroad) {
@@ -124,6 +128,16 @@ export function EntranceQuestions({ initial, client, mode, startKey, single = fa
       </button>
       {notice?.key === k && <FieldNotice message={notice.message} />}
     </div>;
+  }
+  if (documents && gate !== "done" && !single && key === "work_style" && mode === "resume") {
+    const proceed = () => setGate("done");
+    return <div className="entrance">{gate === "ready" ?
+      <DocumentGate documents={documents} skip={proceed} read={()=>setGate("read")} /> :
+      <DocumentFlow documents={documents} client={client} snapshot={s.snapshot} close={items=>{
+        setPlaced(items);
+        set(begin(client.latest ?? s.snapshot,mode,order.indexOf("work_style")));
+        proceed();
+      }} />}</div>;
   }
   return <div className="entrance">
     <header>
@@ -145,6 +159,10 @@ export function EntranceQuestions({ initial, client, mode, startKey, single = fa
       {k === "wish_education" && hasAnswer(fields.education_abroad) && bubble("education_abroad")}
     </Fragment>)}
     <section className="card" ref={top} tabIndex={-1}>
+      {!!placed.length && key === "work_style" && <div role="status">
+        <p>書類で確かめて、あなたが承認した分を置きました。読めなかったものは、質問として残っています。</p>
+        {placed.map(name=><p key={name}>{name}　書類から確かめた分です。</p>)}
+      </div>}
       {!single && key === "monthly_living" && <p>{copy.divider}</p>}
       {key && q ? <>
         {!partial && <>
