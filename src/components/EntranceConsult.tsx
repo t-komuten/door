@@ -126,6 +126,7 @@ export function EntranceConsult({ topic, initial, client, close }: Props) {
       turn = { user: input, error: publicMessage(error instanceof Error ? error.message : NETWORK_ERROR) };
     }
     if (!active.current) return;
+    if (turn.error) write(current => current === "" ? input : current);
     setTurns([...turns, turn]);
     setRemaining(undefined);
     busy.current = false;
@@ -150,14 +151,18 @@ export function EntranceConsult({ topic, initial, client, close }: Props) {
             "聞くと、書いた言葉と、ここまでに答えた内容をGoogleに送ります。"}</p>
           <p>D.O.O.R.の側では、相談の本文をデータベースに保存しません。閉じる・再読み込みする・ログアウトする・別の利用者でログインし直すと消えます。Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</p>
         </div>
-        {!turns.length && <p>分からないことだけ聞いてください。計画は、相談では変わりません。</p>}
+        {!turns.length && <p>分からないことを、聞いてください。相談をしても、答えも計画も変わりません。</p>}
         <div role="log">{turns.map((turn, i) => <div key={i}>
           <div className="coach-user">{turn.user}</div>
           {turn.reply ? <p className="consult-reply">{turn.reply.text}</p> : !turn.error &&
             <div className="coach-typing"><i/><i/><i/></div>}
         </div>)}</div>
-        {error && <div role="alert">{error}<p>「質問に戻る」で閉じれば、質問にはこのまま答えていけます。</p></div>}
+        {/* 通信失敗だけは保存も保証できない。エラーコードがないため NETWORK_ERROR の文言と完全一致で判定する。 */}
+        {error && <div role="alert">{error}
+          {error !== NETWORK_ERROR && <p>「質問に戻る」で閉じれば、質問にはこのまま答えていけます。</p>}
+        </div>}
       </div>
+      {!presented && <p className="consult-hint">上の説明を下までスクロールすると、書けるようになります</p>}
       <form className="fe-footer" onSubmit={e => { e.preventDefault(); void send(); }}>
         <input aria-label="質問だけ書けます" placeholder="質問だけ書けます" autoComplete="off"
           value={input} disabled={disabled} onChange={e => write(Array.from(e.target.value).slice(0, 2000).join(""))}

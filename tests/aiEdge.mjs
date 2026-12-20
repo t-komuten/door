@@ -153,10 +153,11 @@ for (const name of ["coach", "extract-document"]) {
           assert.match(prompt,/why を土台/);
           assert.deepEqual(Object.keys(request.generationConfig.responseSchema.properties).sort(),
             ["caution","mirror","next_step_words","questions"]);
-          if (inspected.status === "ok" && Object.values(inspected.result).flat().includes("この返事は、今月の回数に数えません。")) {
+          // 束7C修正ラウンド1。正規文を含め、回数説明は共有検査そのものが retry にする。
+          if (Object.values(raw).flat().includes("この返事は、今月の回数に数えません。")) {
+            assert.equal(inspected.status,"retry");
             assert.equal(calls,2);
-            assert.equal(final,"failed");
-            continue;
+            if (i===1) assert.equal(final,"failed");
           }
         }
         if (inspected.status === "ok") {
@@ -881,6 +882,9 @@ async function checkEntrance(check) {
     next_step_words:"分からないところは、分からないままでかまいません。閉じれば、元の画面に戻れます。",
     caution:"この返事は、今月の回数に数えません。", proposal:null,
   };
+  // 束7C修正ラウンド1 m1。正しい入口文脈を添えても他の話題には数字が必要。check が予約0を検証する。
+  for (const topic of ["monthly_step","target_income","living","assets","item"])
+    await check(400,null,{patch:{...patch,topic,item_key:topic==="item"?"family":null}});
   for (const item_key of [undefined, "age", false]) await check(400,null,{patch:{...patch,item_key}});
   for (const entrance of [undefined,null,[],{}, {...ask,question_key:"constructor"}, {...ask,question_key:"education_abroad"},
     {...ask,question_key:null}, {...ask,question_key:undefined}, {...ask,question_heading:"あ".repeat(101)},
@@ -917,8 +921,11 @@ async function checkEntrance(check) {
     assert.deepEqual(c.numbers,{current_income_yen:330000});
     assert.deepEqual(c.words,{scene:"合成"});
     assert.deepEqual(c.entrance,{...ask,why:long,help:"55万円",answers:[
-      answer,{...answer,text:clipped},...rows.slice(5,18)]});
+      // M1。直接渡された長文も、500文字で切れる金額の開始位置までを厳密に照合する。
+      answer,{...answer,text:"文".repeat(498)},...rows.slice(5,18)]});
   }});
+  await entranceRoundTrip(check,safe,fallback);
+  await entranceUsage(check,patch,safe,fallback);
   const invalid = {mirror:"999万円"};
   for (const output of [invalid, ...["5円","33万円","55万円","70万円","80万円","99万円","100万円",
     "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror})), fallback]) {
@@ -930,4 +937,76 @@ async function checkEntrance(check) {
   assert.equal(failed.result,undefined);
   await check(502,"failed",{patch,output:{proposal:{}}});
   await check(502,"failed",{patch,upstream:500});
+}
+
+// 束7C修正ラウンド1 M1。実際の entranceTopic → coach → JSON → Edge → 表示検査。
+// 合成の吹き出し文を渡す。元のJSオブジェクトや非送信の記号キーをEdgeに渡さない。
+async function entranceRoundTrip(check,safe,fallback) {
+  const plan=sharedModule("coachPlan",{
+    "./coachCheck":shared, "./fieldDisplay":{fieldDisplay:f=>({value:f.display})},
+    "./fieldDefinitions":{questions:{family:{heading:"今の家族"}}},
+  });
+  let sent;
+  const api=sharedModule("api",{
+    "./coachCheck":shared, "./submission":sharedModule("submission"),
+    "./supabase":{supabase:{functions:{invoke:async(name,{body})=>{
+      assert.equal(name,"coach");
+      sent=JSON.parse(JSON.stringify(body));
+      return {data:{result:safe},error:null};
+    }}}},
+  });
+  const prefix="合".repeat(498);
+  for (const [display,visible,spoken,amount,permitted] of [
+    [prefix+"￥5万円",prefix,"質問","5円",false],
+    [prefix+"￥5万円",prefix,"別に5円","5円",true],
+    [prefix+"5円です",prefix+"5円","質問","5円",true],
+    [prefix+"￥5",prefix+"￥5","質問","5円",true],
+    [prefix+"￥5です",prefix+"￥5","質問","5円",true],
+    ["🌱".repeat(496)+"￥5万5,000","🌱".repeat(496),"質問","5万5円",false],
+    ["420万円"+"合".repeat(493)+"￥5万円","420万円"+"合".repeat(493),"質問","420万円",true],
+    ["合".repeat(493)+"￥40万3￥5万円","合".repeat(493)+"￥40万","質問","40万円",true],
+    ["合".repeat(495)+"￥40万3年","合".repeat(495)+"￥40万","質問","40万円",true],
+  ]) {
+    const topic=plan.entranceTopic({key:null,single:false},{log:["family"],defs:{},status:{review:[]},
+      fields:{family:{state:"confirmed",origin:"direct",display}}});
+    const history=shared.coachHistory([{role:"user",text:spoken}]);
+    const allowed=shared.entranceAmounts(topic.entrance.answers,history);
+    await api.coach(send=>send(),topic,null,history,key);
+    assert.deepEqual(sent.entrance.answers,[{key:"family",heading:"今の家族",text:visible}]);
+    assert.deepEqual([...shared.entranceAmounts(sent.entrance.answers,history)],[...allowed]);
+    const output={...safe,mirror:amount};
+    assert.equal(shared.inspectEntranceResult(output,allowed).status,permitted?"ok":"retry");
+    for (const text of new Set([visible,display])) {
+      const entrance={...sent.entrance,answers:[{...sent.entrance.answers[0],text}]};
+      const {result}=await check(200,permitted?"completed":"failed",{patch:{...sent,entrance},output,
+        expectedCalls:permitted?1:2,inspectRequest(c){assert.deepEqual(c.entrance,sent.entrance);}});
+      assert.deepEqual(result,permitted?output:fallback);
+      assert.equal(shared.entranceReply(result,allowed).fallback,!permitted);
+    }
+  }
+}
+
+// 束7C修正ラウンド1 M2。モデルの全表示欄と、確定後の画面表示を別々に検査する。
+async function entranceUsage(check,patch,safe,fallback) {
+  const normal={...safe,caution:"今回は家賃を生活費に含めません。"};
+  const travel={...safe,caution:"旅行の回数は往復で数えます。"};
+  assert.deepEqual((await check(200,"completed",{patch,output:travel})).result,travel);
+  for (const claim of [fallback.caution,"この返事は、今月の回数に数えません","この返事は今月の回数に数えません。",
+    "この返事は、\u200b今月の回数に数えません。","この回答は 利用回数にカウントされません！",
+    "今回の相談で残り回数は減りません。"]) {
+    for (const part of [{mirror:claim},{questions:[claim]},{next_step_words:claim},{caution:claim}]) {
+      const output={...safe,...part};
+      assert.equal(shared.entranceReply(output,[]),null);
+      const {result}=await check(200,"failed",{patch,output,expectedCalls:2});
+      assert.deepEqual(result,fallback);
+      assert.equal(shared.entranceReply(result,[]).fallback,true);
+    }
+  }
+  const output={...safe,mirror:"この返事は、今",questions:["月の回数に"],caution:"数えません。"};
+  const {result}=await check(200,"completed",{patch,output,expectedCalls:2,retryOutput:normal});
+  assert.deepEqual(result,normal);
+  assert.equal(shared.entranceReply(result,[]).text,normal.mirror+"\n"+normal.caution);
+  const failed=await check(503,"failed",{patch,output,expectedCalls:2,failedRpc:"finalize_ai_usage"});
+  assert.equal(failed.result,undefined);
+  assert.ok(!JSON.stringify(failed).includes("数えません"));
 }

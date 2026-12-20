@@ -260,13 +260,13 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
         <button className="fe-link" onClick={() => save.run(s, set, "keep")}>保存されている方にする</button>
         <button className="primary" disabled={!target.change} onClick={() => save.run(s, set)}>直した内容で保存</button>
       </>}
-      {consultation && key && <div className="consult-chips">
+      {consultation?.send && key && <div className="consult-chips">
         <p>聞いてみる</p>
         <div className="fe-chips">{[questions[key].help, "なぜ聞くの？"].map(line =>
           <button key={line} className="fe-chip" disabled={blocked} onClick={() => consult(line)}>{line}</button>)}</div>
       </div>}
     </section>
-    {consultation && !single && <div className="consult-bar">
+    {consultation?.send && !single && <div className="consult-bar">
       <button className="fe-chip" disabled={blocked} onClick={() => consult("")}>分からないことを、D.O.O.R.に質問する</button>
     </div>}
     {sheet && <FieldEditSheet definition={defs[sheet]} snapshot={s.snapshot} client={client} onClose={message => {

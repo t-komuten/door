@@ -1805,7 +1805,7 @@ async function consultTests(App) {
     await wait(()=>input() && !text().includes("確認しています…"),"usage ready");
     check($("dialog[open] .consult") && $(".entrance[inert]") && !$(".tabs,.coach-screen") &&
       $(".consult .coach-note").children.length===3 && text().includes("55日間") &&
-      text().includes("分からないことだけ聞いてください。計画は、相談では変わりません。") &&
+      text().includes("分からないことを、聞いてください。相談をしても、答えも計画も変わりません。") &&
       input().value===(label===bar?"":label) && !$(".coach-user") && requests.length===n,"prefill only");
     await Promise.all($(".consult").getAnimations().map(a=>a.finished));
     if (remaining) await wait(()=>!input().disabled,"notice visible");
@@ -1828,6 +1828,15 @@ async function consultTests(App) {
     await click("質問に戻る");
     check(!$(".entrance[inert],dialog,.coach-user") && !text().includes("合成の返事"),"discard sheet");
   }
+  // 束7C修正ラウンド1 A。4Dの決定どおり、送信口が閉じていればどちらの導線も出さない。
+  const {EntranceQuestions}=await import("../src/components/EntranceQuestions");
+  for(const single of [false,true]) {
+    root.render(<EntranceQuestions key={++id} initial={{profile:null,fieldStates:[],assumptions:{}}}
+      client={{}} mode="resume" single={single} consultation={{send:null,usage:async()=>null}} />);
+    await wait(()=>$(".entrance section input") && !!$(".progress-count")!==single,"closed question");
+    check(!$(".consult-bar,.consult-chips,dialog") && !button(bar) && !button(why) && !button(questions.age.help),
+      "no closed route");
+  }
   await start(App);
   if(window.testConsult==="reload") {
     await open();
@@ -1838,25 +1847,50 @@ async function consultTests(App) {
   const clip=document.createElement("style");
   clip.textContent=".consult .fe-body {flex:0 0 120px} .consult .coach-note p {font-size:20px;max-width:240px}";
   document.head.appendChild(clip);
-  await click(questions.age.help);
-  await wait(()=>text().includes("今月の残り　18回"),"count");
-  check(input().value===questions.age.help && input().disabled && send().disabled &&
-    $(".consult .coach-note p:last-child").getBoundingClientRect().bottom>$(".consult .fe-body").getBoundingClientRect().bottom,
-    "chip blocked until notice");
-  $(".consult form").requestSubmit();
-  await tick();
-  check(!requests.length && !sent.length,"no consent yet");
-  await Promise.all($(".consult").getAnimations().map(a=>a.finished));
-  const log=$(".consult .fe-body");
-  for(let i=0;i<35 && send().disabled;i++) {
-    log.scrollTop+=45;
-    await new Promise(done=>requestAnimationFrame(done));
+  // 束7C修正ラウンド1 A・D。直接とチップの両方で、提示前に送れない理由をフォームの直上に出す。
+  const hint="上の説明を下までスクロールすると、書けるようになります";
+  function keydown(props={}) {
+    input().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true,...props}));
   }
-  await wait(()=>!send().disabled,"all three paragraphs shown");
-  clip.remove();
-  input().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}));
+  async function readNotice(label) {
+    const n=requests.length;
+    await click(label);
+    await wait(()=>text().includes("今月の残り　18回"),"count");
+    await Promise.all($(".consult").getAnimations().map(a=>a.finished));
+    const log=$(".consult .fe-body");
+    check(input().value===(label===bar?"":label) && input().disabled && send().disabled &&
+      $(".consult .coach-note p:last-child").getBoundingClientRect().bottom>log.getBoundingClientRect().bottom &&
+      $(".consult form").previousElementSibling.textContent===hint && text().includes(hint),"blocked until notice");
+    keydown();
+    $(".consult form").requestSubmit();
+    await tick();
+    check(requests.length===n && !sent.length,"no consent yet");
+    for(let i=0;i<35 && input().disabled;i++) {
+      log.scrollTop+=45;
+      await new Promise(done=>requestAnimationFrame(done));
+    }
+    await wait(()=>!input().disabled,"all three paragraphs shown");
+    check(!text().includes(hint) && send().disabled===(label===bar),"hint cleared");
+  }
+  await readNotice(bar);
+  await close();
+  await readNotice(why);
+  keydown({isComposing:true});
   await tick();
-  check(!requests.length,"IME");
+  check(!requests.length,"IME first send");
+  keydown({keyCode:229});
+  await tick();
+  check(!requests.length,"229 first send");
+  const byEnter=await ask(undefined,true);
+  await finish();
+  check(requests.length===1 && byEnter.history.length===1 && byEnter.history[0].role==="user" &&
+    byEnter.history[0].text===why,"unmodified chip sent once by first Enter");
+  await close();
+  await readNotice(questions.age.help);
+  clip.remove();
+  keydown({isComposing:true});
+  await tick();
+  check(requests.length===1,"IME");
   const first=await ask();
   check(first.history.length===1 && first.history[0].text===questions.age.help && first.history[0].role==="user" &&
     first.entrance.question_heading===questions.age.heading && first.entrance.why===questions.age.why &&
@@ -1873,20 +1907,39 @@ async function consultTests(App) {
   check(!sent.length && JSON.stringify(data)===baseline && $(".progress-count").textContent==="1 / 13","unchanged");
   await open(why);
   await close();
-  check(requests.length===2,"unsent chip");
+  check(requests.length===3,"unsent chip");
   await open(why);
   const edited=await ask("合成の相談 書き換え");
   check(edited.history.length===1 && edited.history[0].text==="合成の相談 書き換え","only edited text");
   await finish({result:{mirror:"99万円"}});
   check(!text().includes("99万円") && text().includes(note),"screen rejects unknown");
-  for(const error of ["別のAI処理が実行中です。完了までお待ちください。","短時間に試した回数が多すぎます。時間をおいてください。"]) {
+  check(input().value==="合成の相談 書き換え","failed text restored");
+  const retry=await ask();
+  check(retry.history.length===1 && retry.history[0].text===edited.history[0].text,"retry once");
+  await finish();
+  const after=await ask("続き");
+  check(after.history.length===3 && after.history[0].text===edited.history[0].text &&
+    after.history[1].text===safe.mirror && after.history[2].text==="続き","one successful turn in history");
+  // 通信中に新しい入力が入った場合も、遅れて戻った失敗で上書きしない。
+  type(input(),"次に聞くこと");
+  await tick();
+  await finish({error:"壁打ちで止まりました。少し待って、もう一度試してください。"});
+  check(input().value==="次に聞くこと" && text().includes(note),"new input preserved");
+  for(const error of ["別のAI処理が実行中です。完了までお待ちください。","短時間に試した回数が多すぎます。時間をおいてください。",
+    "壁打ちで止まりました。少し待って、もう一度試してください。"]) {
     await ask("合成の相談");
     await finish({error});
-    check($(".consult [role=alert]").textContent===error+note,"server message and notice");
+    check($(".consult [role=alert]").textContent===error+note && input().value==="合成の相談" &&
+      $(".consult [role=log] > div:last-child .coach-user").textContent==="合成の相談","server message and notice");
+    type(input(),"新しい質問");
+    await tick();
+    check(input().value==="新しい質問","new text after failure");
   }
   await ask("合成の相談");
   resolve({data:null,error:{}});
   await wait(()=>text().includes("通信で止まりました。") && !input().disabled,"network");
+  check(input().value==="合成の相談" && !text().includes(note) &&
+    $(".consult [role=alert]").textContent==="通信で止まりました。少し待って、もう一度試してください。","network only");
   await ask("合成の相談");
   remaining=0;
   await finish({error:"今月の壁打ち上限に達しました。"});
@@ -1939,7 +1992,13 @@ async function consultTests(App) {
   const saved=await ask("合成の相談");
   check(saved.entrance.answers.length===1 && saved.entrance.answers[0].text==="40歳" &&
     !JSON.stringify(saved).includes("未保存の言葉"),"bubble only");
-  await finish({result:{mirror:"聞かれたことに、うまく答えられませんでした。",caution:"この返事は、今月の回数に数えません。"}});
+  // 束7C修正ラウンド1 M2。サーバーの正規定型の全欄を使い、質問1件と不算入説明、履歴を固定する。
+  await finish({result:{mirror:"聞かれたことに、うまく答えられませんでした。",
+    questions:["別の聞き方で、もう一度聞いてみますか？"],
+    next_step_words:"分からないところは、分からないままでかまいません。閉じれば、元の画面に戻れます。",
+    caution:"この返事は、今月の回数に数えません。",proposal:null}});
+  check(text().includes("別の聞き方で、もう一度聞いてみますか？") &&
+    text().includes("この返事は、今月の回数に数えません。"),"server fallback visible");
   const next=await ask("再度");
   check(next.history.length===2 && next.history.every(m=>m.role==="user"),"omit fallback");
   const late=resolve;

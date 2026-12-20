@@ -176,7 +176,7 @@ function continuesAmount(text: string, prev: Part, next: Part): boolean {
   return /^\s*(?:$|[、。！？,!?）」』]|[をとはがのでにへ]|から|まで|ほど|くらい|ぐらい|以上|以下|前後)/.test(text.slice(next.end));
 }
 
-function readAmounts(text: string, limit = text.length): Reading {
+function readAmounts(text: string, limit = text.length, span?: (start: number, end: number) => void): Reading {
   const values: number[] = [], fused: number[] = [];
   const parts = amountParts(text);
   let current: Part | undefined = parts.next().value;
@@ -195,6 +195,7 @@ function readAmounts(text: string, limit = text.length): Reading {
     if (group.some(p => p.unit.includes("千"))) continue;
     const yen = group.reduce((sum, p) => sum + scaledYen(p.digits, p.unit), 0);
     values.push(yen);
+    span?.(group[0].start, last.end);
     // 別の数字を円の端数と誤読した場合の値は、後で概算の対象から除く。
     if (last.unit && !last.suffix && current && !current.prefix && current.end <= limit &&
         !/\S/.test(text.slice(last.end, current.start))) {
@@ -343,22 +344,54 @@ function inspectCoachResult(value: unknown, allowed: AllowedYen, itemKey: string
   return { status: "ok", result: { mirror, questions, next_step_words, caution, proposal } } as const;
 }
 
-// 回答は会話の40件枠とは別。表示の末尾で切れた金額も履歴と同じ規則で除く。
+// 入口回答は JSON を往復できる表示文だけで判定する。切断で新たに金額として
+// 読める末尾が生じたら、その部分を送らない。直前の完結額とその手前の文は残す。
 function entranceAnswer(text: string) {
   const visible = Array.from(text.slice(0, 1000)).slice(0, 500).join("");
-  return visible.length === text.length ? { text } :
-    { text: visible, [visibleAmounts]: readAmounts(text, visible.length) };
+  if (visible.length === text.length) return { text };
+  let completeEnd = 0;
+  readAmounts(text, visible.length, (_, end) => { completeEnd = end; });
+  // 末尾を除くことで、直前の単位なしの数字が新たな端数になる場合も再検査する。
+  let prefix = visible;
+  while (prefix.length > completeEnd) {
+    let cut = prefix.length;
+    readAmounts(prefix, prefix.length, (start, end) => {
+      if (end > completeEnd) cut = Math.min(cut, Math.max(start, completeEnd));
+    });
+    if (cut === prefix.length) break;
+    prefix = prefix.slice(0, cut);
+  }
+  return { text: prefix };
 }
 
-function entranceAmounts(answers: ReturnType<typeof entranceAnswer>[], history: Message[]) {
+// 回答は会話の40件枠とは別。履歴の送信・検査規則は変えない。
+function entranceAmounts(answers: { text: string }[], history: Message[]) {
   return coachAmounts({}, [...answers.map(a => ({ ...a, role: "user" as const })), ...history]);
+}
+
+// 利用枠の説明はサーバー専用。モデルの全表示欄をつないで表記を正規化し、
+// 算入・不算入の別によらず回数の扱いに言及する生成文を再生成に回す。
+function mentionsUsage(text: string) {
+  const plain = text.normalize("NFKC").replace(/[\s\p{P}\p{S}\p{Cf}\p{M}]/gu, "");
+  const quota = /(?:今月|月間|月ごと|利用|使用|残り|残|相談|送信|返信|返答|壁打ち|チャット)の?(?:回数|枠|上限)|残り[0-9一二三四五六七八九十]+回/;
+  const count = /数え|かぞえ|カウント|かうんと|算入|加算|計上|消費|ノーカン/;
+  const reply = /この(?:返事|回答|返信|応答|やりとり|やり取り|相談|質問)|今回(?:の分|分)?(?:は|も|の相談)/;
+  const balance = /回数|回分|利用枠|月枠|一回|1回/;
+  const change = /差し引|減[らりるっ]|含ま|含め|入[られり]|使わ|対象外|影響|変わら/;
+  return quota.test(plain) || /不算入|ノーカウント|ノーカン|カウント(?:しません|されません)/.test(plain) ||
+    (reply.test(plain) && count.test(plain)) || (balance.test(plain) && change.test(plain)) ||
+    /回数(?:に|として|へ)(?:は|も)?(?:数え|かぞえ|カウント|かうんと|算入|加算|計上)/.test(plain);
 }
 
 // 入口では提案自体が対象外。提案の text も本文検査や次の履歴に混ぜない。
 function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
   const body = value && typeof value === "object" && !Array.isArray(value)
     ? { ...value, proposal: null } : value;
-  return inspectCoachResult(body, allowed, null);
+  const checked = inspectCoachResult(body, allowed, null);
+  if (checked.status !== "ok") return checked;
+  const { mirror, questions, next_step_words, caution } = checked.result;
+  return mentionsUsage([mirror, ...questions, next_step_words, caution].join(""))
+    ? { status: "retry" } as const : checked;
 }
 
 const ENTRANCE_KEYS = [
@@ -576,9 +609,6 @@ Deno.serve(async (req) => {
       return json({ error: "壁打ちで止まりました。少し待って、もう一度試してください。" }, 502);
     }
     if (checked.status === "ok") {
-      // 回数に関する定型文はモデルの自己申告では出さず、下の failed 確定後だけ返す。
-      if (entrance && [checked.result.mirror, ...checked.result.questions,
-        checked.result.next_step_words, checked.result.caution].some(t => t?.includes(ENTRANCE_FALLBACK.caution))) continue;
       if (!(await finalizeAiUsage(reservation.id, "completed", tokensIn, tokensOut))) {
         return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);
       }
@@ -589,6 +619,7 @@ Deno.serve(async (req) => {
   if (!(await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut))) {
     return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);
   }
+  // 利用回数に触れる正規定型は failed の確定後だけ返す。
   if (entrance) return json({ result: ENTRANCE_FALLBACK });
   return json({ result: {
     mirror: "数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。",

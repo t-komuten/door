@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DataHandling from "./components/DataHandling";
 import { documentService, type Documents } from "./lib/documentService";
-import { coachAmounts, entranceAmounts, inspectCoachResult, inspectEntranceResult } from "./lib/coachCheck";
+import { coachAmounts, entranceAmounts, entranceReply, inspectCoachResult } from "./lib/coachCheck";
 import { coach } from "./lib/api";
 import { CoachScreen, type Conversation } from "./components/CoachScreen";
 import type { Topic } from "./lib/coachPlan";
@@ -198,11 +198,7 @@ export default function App() {
       send: coachEnabled ? async (topic, history) => {
         const raw = await coach(submit, topic, null, history, crypto.randomUUID());
         if (!current()) return null;
-        const checked = inspectEntranceResult(raw, entranceAmounts(topic.entrance.answers, history));
-        if (checked.status !== "ok") return null;
-        const { mirror, questions, next_step_words, caution } = checked.result;
-        return { text: [mirror, ...questions, next_step_words, caution].filter(Boolean).join("\n"),
-          fallback: caution === "この返事は、今月の回数に数えません。" };
+        return entranceReply(raw, entranceAmounts(topic.entrance.answers, history));
       } : null,
     };
     setLoaded({ snapshot: result.data.snapshot, consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });

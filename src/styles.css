@@ -664,6 +664,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .consult .fe-body { flex: 1; }
 .consult .coach-note p { color: #33496e; }
 .consult .consult-reply { white-space: pre-wrap; color: #1e2a5a; font-size: .95rem; }
+.consult .consult-hint { margin: 0; font-size: .8125rem; color: #33496e; }
 .consult .fe-footer { display: flex; gap: 8px; }
 .consult .fe-footer .primary { margin: 0; width: auto; flex: none; color: white; background: #1e2a5a; }
 .consult [role=alert] { margin-top: 12px; font-size: .9rem; }
