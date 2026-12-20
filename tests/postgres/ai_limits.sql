@@ -122,4 +122,24 @@ begin
   end loop;
   assert (select count(*)=13 from ai_usage where user_id=a and idempotency_key is not null);
 end $$;
+
+-- 束7C。両画面の予約引数は aiEdge.mjs で照合。共通枠が残り1回の実DBで
+-- 生成失敗・検査落ちが枠を消費せず、最終成功後には予約自体が増えないことを確認。
+do $$
+declare
+  person uuid := gen_random_uuid();
+  reservation jsonb;
+begin
+  insert into auth.users values (person);
+  insert into ai_usage(user_id,kind,status,created_at)
+    select person,'coach','completed',ai_clock()-interval '12 minutes' from generate_series(1,29);
+  for i in 1..3 loop
+    reservation := reserve_ai_usage_v2(person,'coach',gen_random_uuid(),null);
+    assert reservation->>'result'='reserved';
+    assert finalize_ai_usage((reservation->>'id')::uuid,case when i=3 then 'completed' else 'failed' end);
+    assert (select remaining=case when i=3 then 0 else 1 end from ai_counts(person,ai_clock()) where kind='coach');
+  end loop;
+  assert reserve_ai_usage_v2(person,'coach',gen_random_uuid(),null)->>'result'='limit';
+  assert (select count(*)=32 from ai_usage where user_id=person);
+end $$;
 rollback;

@@ -3,13 +3,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DataHandling from "./components/DataHandling";
 import { documentService, type Documents } from "./lib/documentService";
-import { coachAmounts, inspectCoachResult } from "./lib/coachCheck";
+import { coachAmounts, entranceAmounts, entranceReply, inspectCoachResult } from "./lib/coachCheck";
 import { coach } from "./lib/api";
 import { CoachScreen, type Conversation } from "./components/CoachScreen";
 import type { Topic } from "./lib/coachPlan";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
 import { Fold } from "./components/ui";
+import type { Consultation } from "./components/EntranceConsult";
 import { EntranceQuestions } from "./components/EntranceQuestions";
 import { ProvisionalPlan } from "./components/ProvisionalPlan";
 import { PlanSummary, type MoneyProps } from "./components/PlanSummary";
@@ -43,9 +44,9 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 type Entrance = { first?: boolean; mode: Mode; question?: Question };
-type Loaded = { conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Loaded = { consultation: Consultation; conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ snapshot, client, now, careers, documents, saveText, conversation }: Loaded) {
+function Plan({ snapshot, client, now, careers, documents, saveText, conversation, consultation }: Loaded) {
   const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [tab, setTab] = useState<TabId>("summary");
@@ -64,7 +65,7 @@ function Plan({ snapshot, client, now, careers, documents, saveText, conversatio
     close={() => { talk(null); go("summary"); }} />;
   if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
     start={planning === "start"} onSummary={() => go("summary")} />;
-  if (entrance) return <EntranceQuestions initial={snapshot} client={client}
+  if (entrance) return <EntranceQuestions consultation={consultation} initial={snapshot} client={client}
     documents={entrance.first ? documents : undefined} mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
     onPlan={() => plan("start")} onSummary={() => go("summary")} />;
 
@@ -192,7 +193,15 @@ export default function App() {
         return checkCoachResult(raw, coachAmounts(materials.numbers, history), topic.topic === "item" ? topic.item_key : null);
       } : null,
     };
-    setLoaded({ snapshot: result.data.snapshot, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
+    const consultation: Consultation = {
+      usage: conversation.usage,
+      send: coachEnabled ? async (topic, history) => {
+        const raw = await coach(submit, topic, null, history, crypto.randomUUID());
+        if (!current()) return null;
+        return entranceReply(raw, entranceAmounts(topic.entrance.answers, history));
+      } : null,
+    };
+    setLoaded({ snapshot: result.data.snapshot, consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }

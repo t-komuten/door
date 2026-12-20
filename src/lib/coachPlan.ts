@@ -1,7 +1,8 @@
-import { canDiscuss, type Proposal } from "./coachCheck";
+import { canDiscuss, entranceAnswer, type Proposal } from "./coachCheck";
 import { buildCoachMaterials, type CoachMaterials } from "./coachMaterials";
 import { fieldDisplay, moneyText, shortName, type Definition } from "./fieldDisplay";
-import { futureDefinitions } from "./fieldDefinitions";
+import { futureDefinitions, questions, type Question } from "./fieldDefinitions";
+import type { entranceView, Session } from "./entrance";
 import { buildChange, enter, previewSnapshot, startDraft, warnings } from "./fieldSave";
 import { minimumText, pending, usable } from "./moneyAmounts";
 import { moneySummary, type MoneySummary } from "./moneySummary";
@@ -11,6 +12,28 @@ import { EMPTY_PROFILE, type Snapshot } from "./userData";
 type Item = Proposal["field_key"];
 export type Topic = { topic: "monthly_step" | "target_income" | "living" | "assets" }
   | { topic: "item"; item_key: Item };
+
+// 自由チャットの開始文・カードには入口の文脈を渡さない。
+export type EntranceTopic = ReturnType<typeof entranceTopic>;
+export type CoachTopic = Topic | EntranceTopic;
+
+export function entranceTopic(s: Session, view: ReturnType<typeof entranceView>) {
+  const q = s.key && questions[s.key];
+  const visible: Question[] = s.single ? [] : [...view.log];
+  if (s.key && (view.review || s.partial)) visible.push(s.key);
+  // 吹き出しの回答部分だけ。下書き、以前の金額、状態の説明や推定を混ぜない。
+  const answers = visible.flatMap(key => {
+    const field = view.fields[key];
+    if (field.state !== "confirmed" || (field.origin !== "direct" && field.origin !== "range") ||
+      view.status.review.includes(key)) return [];
+    const { value } = fieldDisplay(field, view.defs[key]);
+    return value ? [{ key, heading: questions[key].heading, ...entranceAnswer(value) }] : [];
+  });
+  return { topic: "entrance" as const, item_key: null, entrance: {
+    question_key: s.key, question_heading: q?.heading ?? null,
+    help: q?.help ?? null, why: q?.why ?? null, answers,
+  } };
+}
 
 function definition(m: MoneySummary, key: Item): Definition {
   return key === "target_income" ? futureDefinitions[key] : m.defs[key];

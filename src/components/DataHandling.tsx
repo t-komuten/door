@@ -47,6 +47,14 @@ export default function DataHandling() {
         <p className="lead">Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</p>
       </div>
       <div className="row">
+        <strong>「D.O.O.R.に質問する」の相談について</strong>
+        <p className="lead">最初の質問に答える途中で、分からないことを聞くための相談です。</p>
+        <p className="lead">聞くたびに、あなたが書いた言葉、それまでのやりとり、いまの質問（見出しと説明の文）、ここまでに答えた内容（画面に出ている答えの文。金額を答えた質問も含みます）をGoogleに送ります。</p>
+        <p className="lead">D.O.O.R.の側では、相談の本文をデータベースに保存しません。閉じる・再読み込みする・ログアウトする・別の利用者でログインし直す、のどれでも消えます。質問への答えは1問ずつ保存されますが、そこにも相談の内容は入りません。</p>
+        <p className="lead">相談をしても、答えも計画も変わりません。相談で書いた数字も、答えや計画には入りません。</p>
+        <p className="lead">Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</p>
+      </div>
+      <div className="row">
         <strong>消し方</strong>
         <p className="lead">
           経歴・スキル・収入の記録は、「いまの私」の一覧から1件ずつ消せます。

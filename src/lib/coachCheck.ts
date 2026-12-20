@@ -40,7 +40,7 @@ function continuesAmount(text: string, prev: Part, next: Part): boolean {
   return /^\s*(?:$|[、。！？,!?）」』]|[をとはがのでにへ]|から|まで|ほど|くらい|ぐらい|以上|以下|前後)/.test(text.slice(next.end));
 }
 
-function readAmounts(text: string, limit = text.length): Reading {
+function readAmounts(text: string, limit = text.length, span?: (start: number, end: number) => void): Reading {
   const values: number[] = [], fused: number[] = [];
   const parts = amountParts(text);
   let current: Part | undefined = parts.next().value;
@@ -59,6 +59,7 @@ function readAmounts(text: string, limit = text.length): Reading {
     if (group.some(p => p.unit.includes("千"))) continue;
     const yen = group.reduce((sum, p) => sum + scaledYen(p.digits, p.unit), 0);
     values.push(yen);
+    span?.(group[0].start, last.end);
     // 別の数字を円の端数と誤読した場合の値は、後で概算の対象から除く。
     if (last.unit && !last.suffix && current && !current.prefix && current.end <= limit &&
         !/\S/.test(text.slice(last.end, current.start))) {
@@ -209,4 +210,226 @@ export function inspectCoachResult(value: unknown, allowed: AllowedYen, itemKey:
   }
   const proposal = checkProposal(raw, allowed, itemKey);
   return { status: "ok", result: { mirror, questions, next_step_words, caution, proposal } } as const;
+}
+
+// 入口回答は JSON を往復できる表示文だけで判定する。切断で新たに金額として
+// 読める末尾が生じたら、その部分を送らない。直前の完結額とその手前の文は残す。
+export function entranceAnswer(text: string) {
+  const visible = Array.from(text.slice(0, 1000)).slice(0, 500).join("");
+  if (visible.length === text.length) return { text };
+  let completeEnd = 0;
+  readAmounts(text, visible.length, (_, end) => { completeEnd = end; });
+  // 末尾を除くことで、直前の単位なしの数字が新たな端数になる場合も再検査する。
+  let prefix = visible;
+  while (prefix.length > completeEnd) {
+    let cut = prefix.length;
+    readAmounts(prefix, prefix.length, (start, end) => {
+      if (end > completeEnd) cut = Math.min(cut, Math.max(start, completeEnd));
+    });
+    if (cut === prefix.length) break;
+    prefix = prefix.slice(0, cut);
+  }
+  return { text: prefix };
+}
+
+// 回答は会話の40件枠とは別。履歴の送信・検査規則は変えない。
+export function entranceAmounts(answers: { text: string }[], history: Message[]) {
+  return coachAmounts({}, [...answers.map(a => ({ ...a, role: "user" as const })), ...history]);
+}
+
+// 保証するのは、「完了した返事に、モデルの文による数え方の説明が表示されない」ことである。
+// 検出をすり抜けた主張の文が表示される可能性は、機械検査の限界として残る。
+// 回数の確定と残り回数、失敗確定後の定型の caution はサーバーだけが扱う。
+function usageClaimPattern() {
+  const response = "(?:返事|へんじ|返信|へんしん|回答|かいとう|応答|返答|やりとり|やり取り|相談|質問|回(?!数|答)|メッセージ)";
+  const reply = `(?:(?:この|今回の|こちらの|本)${response}(?:の?分)?|今回の?分)`;
+  const particle = "(?:に|で|を|が|の|から|へ|として)?[はも]?[、,]?";
+  const month = "(?:今月|こんげつ|月間|毎月|月ごと|月あたり|月当たり|月|ひと月|[1一][かカヶ]月)(?:分)?[のに]?";
+  const times = "(?:回数|かいすう)";
+  const limit = `(?:${times}|枠|わく|上限|じょうげん|制限|せいげん|限度|カウント|かうんと)`;
+  const service = "(?:ご?相談|そうだん|チャット|壁打ち|送信|返信|ご?質問|返答)";
+  const use = "(?:ご?利用|りよう|使用)";
+  const remaining = "(?:残り|のこり|残)の?";
+  const ask = "(?:聞ける|きける|話せる|(?:相談|質問)できる)";
+  const available = `(?:あと|後|残り)?(?:(?:何回|なんかい)(?:まで)?${ask}か|${ask}${times})`;
+
+  // 明示された返事に直接続く数え方。「この質問では旅行の回数を…」のように別の対象を挟まない。
+  const unit = "(?:[1一]回(?:分)?|[1一]つ)";
+  const serviceLimit = `(?:${service}(?:の?${use})?|${use})(?:可能)?の?(?:${remaining})?${limit}`;
+  const allowance = `(?:${remaining})?(?:${serviceLimit}|${limit})`;
+  const frequency = "(?:[0-9一二三四五六七八九十百]+回(?:まで|のうち)?の?)";
+  const explicit = `${reply}${particle}(?:${month}|今回の)?${frequency}?(?:${allowance}|${available}|${remaining}|${unit}|今月分)`;
+
+  // 相談・チャットの枠は読点の後でも検査する。単なる「利用回数」「月30回の上限」は
+  // 読点前の話題と合わせて判定するため、導入部分も保持する。
+  const monthly = `${month}(?:30|三十)回(?:まで)?(?:の|という)?`;
+  const period = `(?:${month}は?)?(?:${remaining})?`;
+  const named = `(?:^|[、,])(?:${period}(?:${available}|(?=${service})${serviceLimit})|${monthly}(?=${service})${serviceLimit})`;
+  const intro = "(?:^|(?<=^(?<lead>[^、,はがもを]+)[、,]))";
+  const generic = `(?<generic>${intro}(?:${monthly}(?:${allowance}|${use})|${period}${serviceLimit}))`;
+
+  // 名詞と述語を同じ文で結ぶ。間の副詞や括弧内の補足を列挙せず、別の話題にはつなげない。
+  const count = "(?:(?:数え|かぞえ)(?!方|かた)|カウント|かうんと|不?算入|加算|計上|消費(?!税|額|者)|ノーカン)";
+  const inclusion = "(?:(?:対象|たいしょう)(?:外|がい|[にとで][なはもす])|該当|(?:含|ふく)[まめみむん]|(?:入|はい)[らりるれっ])";
+  const exclusion = "(?:枠外|除外|じょがい|(?:除|のぞ)[かきくい]|(?:外|はず)[れしさす])";
+  const effect = "(?:減少|差引|(?:使|つか)[ういわ]|影響|えいきょう|(?:変|か)わ[りらるっ]|変化|そのまま|変更[はが]?あり)";
+  const predicate = `(?:${count}|${inclusion}|${exclusion}|${effect})`;
+  // 「旅費を含める」のような別の目的語を越えない。枠を先に述べ、返事を後ろに置く語順にも対応。
+  const note = /(?:\([^()]*\))?/.source;
+  const claim = `${note}(?!について|に関し)${particle}(?:${reply}${particle})?(?:(?!ですが|ませんが)[^を]){0,48}?${predicate}`;
+  return new RegExp([
+    `(?:${explicit}|${named}|${generic})${claim}`,
+    `${reply}${particle}[^をがのは]{0,24}?${count}`,
+  ].join("|"));
+}
+
+const usageClaim = usageClaimPattern();
+
+// 欄をつないでから照合用に表記を寄せる。括弧が期間等を囲む場合は中身を読む。
+// 枠の後ろの補足（上限等）は元の括弧付きでも照合し、直後の助詞を見失わない。
+function usageForm(text: string) {
+  return text
+    .replace(/(?:差し?|さし)(?:引|ひ)/gu, "差引")
+    .replace(/(この|今回の|こちらの|本)[おご御]/gu, "$1")
+    .replace(/(?:減|げん)(?:少|しょう)|(?:減|へ)[らりるっ]/gu, "減少");
+}
+
+function usageMatch(text: string, first: string) {
+  const plain = usageForm(text);
+  const start = usageForm(first);
+  const match = usageClaim.exec(plain);
+  if (match && match.index < start.length) return match;
+  if (!plain.includes("(")) return null;
+  const unwrapped = usageClaim.exec(plain.replace(/[()]/g, ""));
+  return unwrapped && unwrapped.index < start.replace(/[()]/g, "").length ? unwrapped : null;
+}
+
+// 原文は保持し、照合用の文字列だけを正規化する。小数点は文末にしない。
+function usageSentences(text: string, field: number) {
+  const parts = [];
+  let start = 0;
+  const boundary = /(?:[。｡！？!?]+|[.．](?![0-9０-９]))[」』”’）)]*[\r\n]*|[\r\n]+|$/gu;
+  for (const match of text.matchAll(boundary)) {
+    const end = match.index + match[0].length;
+    if (end === start) continue;
+    const raw = text.slice(start, end);
+    const plain = raw.normalize("NFKC").replace(/[\s\p{Cf}\p{M}「」『』*]/gu, "");
+    parts.push({ field, raw, plain, closed: /[^\r\n]/.test(match[0]) });
+    start = end;
+  }
+  return parts;
+}
+
+// 欄や改行の次で問いが始まるか、独自の主題・主語・目的語を持つ文なら区切る。
+// 名詞化した前の節が助詞を受けているだけなら、その節の続き。名詞化の途中での分割も考慮する。
+function startsIndependentSentence(prefix: string, next: string) {
+  if (/^.+(?:\?|か[。.]?)[」』”’)]*$/u.test(next)) return true;
+  const clause = /^(.+?)[はがを].+/u.exec(next);
+  return !!clause && !/(?:こと|もの)$/u.test(prefix + clause[1]);
+}
+
+// 欄や改行で分割された一文を照合し、該当箇所がまたぐ断片だけを除く。質問は項目単位。
+function dropUsageSentences(parts: ReturnType<typeof usageSentences>, questionCount: number) {
+  const drop = new Set<number>();
+  const questions = new Set<number>();
+  // 文字種と終止形は従来の話題の引き継ぎ判定だけに使い、主張の除去範囲には使わない。
+  const noun = /[\p{Script=Han}\p{Script=Katakana}a-zA-Z0-9]/u;
+  const terminal = /(?:ます|です|ません|ない|でしょう)$/;
+  let topic = false;
+  const continuesTopic = parts.map(part => {
+    const previous = topic;
+    topic = !part.closed && !terminal.test(part.plain)
+      && (previous || noun.test(part.plain));
+    return previous;
+  });
+  let sentence = "";
+  let last = parts.length - 1;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
+    if (part.closed) {
+      sentence = "";
+      last = i;
+    }
+    sentence = part.plain + sentence;
+    const match = usageMatch(sentence, part.plain);
+    if (!match) continue;
+    if (match.groups?.generic) {
+      // 「なお、」のような導入だけで相談枠の主張を通さない。一般の上限について
+      // 前の話題を受けて尋ねる文や、別の対象を含める文は計画側に残す。
+      const hasTopic = continuesTopic[i] || noun.test(match.groups.lead ?? "");
+      const question = /(?:\?|か。)[」』)]*$/.test(sentence);
+      const object = /に[^、,はがもを]+[もがは]/.test(match[0].slice(match.groups.generic.length));
+      if (hasTopic && (question || object)) continue;
+    }
+
+    // 一致した文は原則として句点まで除去。境界の手前だけで主張が成立し、
+    // 続きが独立した文の場合に限り、その手前で止める。
+    let prefix = "";
+    for (let j = i; j <= last; j++) {
+      drop.add(j);
+      if (parts[j].field > 0 && parts[j].field <= questionCount) questions.add(parts[j].field);
+      prefix += parts[j].plain;
+      if (j < last && startsIndependentSentence(prefix, parts[j + 1].plain)
+        && usageMatch(prefix, part.plain)) break;
+    }
+  }
+  return parts.filter((part, i) => !drop.has(i) && !questions.has(part.field));
+}
+
+// caution は分割された主張の末尾になり得るため検出にだけ使い、表示・履歴には渡さない。
+function withoutUsageClaims(mirror: string, questions: string[], next: string, caution: string | null) {
+  const fields = [mirror, ...questions, next, caution ?? ""];
+  let parts = fields.flatMap(usageSentences);
+  // 質問を落として隣接した断片で初めて主張になる場合も、完了確定より前に除く。
+  for (;;) {
+    const kept = dropUsageSentences(parts, questions.length);
+    if (kept.length === parts.length) break;
+    parts = kept;
+  }
+  const visible = fields.map(() => "");
+  for (const part of parts) visible[part.field] += part.raw;
+  return {
+    mirror: visible[0],
+    questions: visible.slice(1, questions.length + 1).filter(Boolean),
+    next_step_words: visible[questions.length + 1],
+    caution: null,
+  };
+}
+
+// 入口では提案自体が対象外。提案の text も本文検査や次の履歴に混ぜない。
+export function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
+  const body = value && typeof value === "object" && !Array.isArray(value)
+    ? { ...value, proposal: null } : value;
+  const checked = inspectCoachResult(body, allowed, null);
+  if (checked.status !== "ok") return checked;
+  const { mirror, questions, next_step_words, caution } = checked.result;
+  const visible = withoutUsageClaims(mirror, questions, next_step_words, caution);
+  // 文字・数字が残らず記号や句読点だけなら再生成。表示する原文自体は変えない。
+  if (![visible.mirror, ...visible.questions, visible.next_step_words].some(text => /[\p{L}\p{N}]/u.test(text))) {
+    return { status: "retry" } as const;
+  }
+  return { status: "ok", result: { ...checked.result, ...visible } } as const;
+}
+
+// Edge の failed 確定後の定型だけを全欄で識別する。caution 単独では信用しない。
+const ENTRANCE_FALLBACK = {
+  mirror: "聞かれたことに、うまく答えられませんでした。",
+  questions: ["別の聞き方で、もう一度聞いてみますか？"],
+  next_step_words: "分からないところは、分からないままでかまいません。閉じれば、元の画面に戻れます。",
+  caution: "この返事は、今月の回数に数えません。",
+  proposal: null,
+};
+
+export function entranceReply(raw: unknown, allowed: AllowedYen) {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as Record<string, unknown>;
+  const f = ENTRANCE_FALLBACK;
+  if (v.mirror === f.mirror && v.next_step_words === f.next_step_words && v.caution === f.caution &&
+    v.proposal === null && Array.isArray(v.questions) && v.questions.length === 1 && v.questions[0] === f.questions[0]) {
+    return { text: [f.mirror, ...f.questions, f.next_step_words, f.caution].join("\n"), fallback: true };
+  }
+  const checked = inspectEntranceResult(raw, allowed);
+  if (checked.status !== "ok") return null;
+  const { mirror, questions, next_step_words } = checked.result;
+  return { text: [mirror, ...questions, next_step_words].filter(Boolean).join("\n"), fallback: false };
 }

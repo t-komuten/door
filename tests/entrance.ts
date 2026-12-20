@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { adjust, askOne, begin, budgetPrompt, choose, copy, draftText, EntranceSave, entranceView, followups, pending, progress, prompt,
   revisit, sequence, skip, skipLabel, step, type Session } from "../src/lib/entrance";
+import { entranceTopic } from "../src/lib/coachPlan";
 import { optionsFor } from "../src/lib/fieldDisplay";
 import { fieldDefinitions, order, type Question } from "../src/lib/fieldDefinitions";
 import { enter, FieldClient, startDraft, type Services } from "../src/lib/fieldSave";
@@ -36,6 +37,26 @@ assert.equal(revisit(readPlan(full).fields).completion, "答えたものは残�
 assert.equal(revisit(readPlan(full).fields).one, null);
 assert.equal(askOne(allSkipped).key, "age");
 assert.equal(skip(askOne(allSkipped)).key, null);
+// 相談は表示された確定回答だけを使う。状態や保存前の数字を送らない。
+const context = (s: Session) => entranceTopic(s, entranceView(s)).entrance;
+assert.deepEqual(context(allSkipped), {question_key:null, question_heading:null, help:null, why:null, answers:[]});
+const populated: Snapshot = { ...empty, profile: { ...EMPTY_PROFILE, age: 40, current_income_yen: 4200000 },
+  fieldStates: [row("age"), {...row("family", ["alone"]),own_words:"合成メモ"},
+    {...row("current_income"),origin:"range"}] };
+const shown = begin(populated, "review", 5);
+const answers = context(shown).answers;
+assert.deepEqual(answers.map(a=>a.key), ["age","family","current_income"]);
+assert.equal(answers[0].text, "40歳");
+assert.ok(answers[1].text.includes("合成メモ"));
+assert.ok(answers[2].text.includes("420"));
+assert.deepEqual(context(begin(populated, "review", 5, true)).answers, []);
+assert.deepEqual(context(begin(populated, "review", 0)).answers, [answers[0]]);
+for (const state of ["unconfirmed","auto","unknown","undecided","unset"] as const) {
+  const snap = {...populated,fieldStates:[{...row("age"),state}]};
+  assert.deepEqual(context(begin(snap,"review",1)).answers, []);
+}
+const invalid = {...populated,fieldStates:[row("family",["invalid"])]};
+assert.deepEqual(context(begin(invalid,"review",2)).answers, []);
 const rent = { ...empty, fieldStates: [row("housing", ["rent"])] };
 const priority = readPlan(rent).fields;
 assert.equal(revisit(priority).banner, copy.resume);
@@ -154,7 +175,9 @@ assert.ok(app.includes("<EntranceQuestions") && app.includes("revisit(readPlan("
 assert.ok(app.includes("startKey={entrance.question}") && app.includes("single={!!entrance.question}"));
 assert.equal(/Onboarding|onbStep|onboarded|finishOnboarding|入力に戻る|結果を見る/.test(app), false);
 const component = source("components/EntranceQuestions.tsx");
-assert.equal(/準備中|聞いてみる|書類で確かめる|href=|navigate\(/.test(component), false);
+// 束7Cの契約変更。「聞いてみる」は非表示から2チップ必須へ。他の禁止条件は維持。
+assert.ok(component.includes("聞いてみる") && component.includes('[questions[key].help, "なぜ聞くの？"]'));
+assert.equal(/準備中|書類で確かめる|href=|navigate\(/.test(component), false);
 assert.ok(component.includes("optionsFor(def).map("));
 assert.ok(source("components/FieldEditSheet.tsx").includes("optionsFor(def).map("));
 const amountUI = component.slice(component.indexOf("{direct ?"), component.indexOf("function Values("));

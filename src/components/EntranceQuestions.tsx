@@ -8,12 +8,14 @@ import type { Snapshot } from "../lib/userData";
 import { FieldEditSheet, FieldNotice } from "./FieldEditSheet";
 import { DocumentGate, DocumentFlow } from "./DocumentFlow";
 import type { Documents } from "../lib/documentService";
+import { entranceTopic } from "../lib/coachPlan";
+import { EntranceConsult, type Consultation } from "./EntranceConsult";
 import { FieldStatus } from "./FieldStatus";
 
 type Callback = (snapshot: Snapshot) => void;
 type Props = {
   initial: Snapshot; client: FieldClient; mode: Mode;
-  documents?: Documents; startKey?: Question; single?: boolean;
+  consultation?: Consultation; documents?: Documents; startKey?: Question; single?: boolean;
   onPlan?: Callback; onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
 };
 
@@ -88,18 +90,19 @@ function Values({ def, draft, update, error }: {
 }
 
 // 利用者・世代が変わるときは呼び出し側でシートと一緒に破棄する。
-export function EntranceQuestions({ documents, initial, client, mode, startKey, single = false, onPlan, onComplete, onLeave, onSummary }: Props) {
+export function EntranceQuestions({ consultation, documents, initial, client, mode, startKey, single = false, onPlan, onComplete, onLeave, onSummary }: Props) {
   const [s, set] = useState(() => begin(initial, mode, startKey ? order.indexOf(startKey) : 0, single));
   const [gate, setGate] = useState<"ready"|"read"|"done">("ready");
   const [placed, setPlaced] = useState<string[]>([]);
   const save = useMemo(() => new EntranceSave(client), [client]);
   const [sheet, open] = useState<EntranceKey | null>(null);
+  const [initialText, consult] = useState<string | null>(null);
   const [notice, notify] = useState<{ key: EntranceKey; message: string }>();
   const [adding, setAdding] = useState(false);
   const top = useRef<HTMLElement>(null);
   const { key, draft: d, partial } = s;
-  const { fields, defs, target, ui: controlsForStep, hasValues, editable, review, q, status, details, canFinish, editBubble, log } =
-    entranceView(s, () => open("education_abroad"));
+  const view = entranceView(s, () => open("education_abroad"));
+  const { fields, defs, target, ui: controlsForStep, hasValues, editable, review, q, status, details, canFinish, editBubble, log } = view;
   const ui = { ...controlsForStep, cancel: controlsForStep.cancel && !controlsForStep.reload && !controlsForStep.compare && !sheet };
   const abroad = s.abroad ?? startDraft(fields.education_abroad);
   const finish = onComplete ?? onSummary;
@@ -139,7 +142,10 @@ export function EntranceQuestions({ documents, initial, client, mode, startKey, 
         proceed();
       }} />}</div>;
   }
-  return <div className="entrance">
+  const consulting = initialText !== null && !sheet;
+  const blocked = !!sheet || !controlsForStep.editable;
+  return <>
+  <div className="entrance" inert={consulting}>
     <header>
       {onLeave && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onLeave)}>‹ まとめに戻る</button>}
       <strong>チャットで答える</strong>
@@ -254,11 +260,22 @@ export function EntranceQuestions({ documents, initial, client, mode, startKey, 
         <button className="fe-link" onClick={() => save.run(s, set, "keep")}>保存されている方にする</button>
         <button className="primary" disabled={!target.change} onClick={() => save.run(s, set)}>直した内容で保存</button>
       </>}
+      {consultation?.send && key && <div className="consult-chips">
+        <p>聞いてみる</p>
+        <div className="fe-chips">{[questions[key].help, "なぜ聞くの？"].map(line =>
+          <button key={line} className="fe-chip" disabled={blocked} onClick={() => consult(line)}>{line}</button>)}</div>
+      </div>}
     </section>
+    {consultation?.send && !single && <div className="consult-bar">
+      <button className="fe-chip" disabled={blocked} onClick={() => consult("")}>分からないことを、D.O.O.R.に質問する</button>
+    </div>}
     {sheet && <FieldEditSheet definition={defs[sheet]} snapshot={s.snapshot} client={client} onClose={message => {
       open(null);
       if (client.latest && client.latest !== s.snapshot) set(afterSheet(s, client.latest, sheet));
       if (message) notify({ key: sheet, message });
     }} />}
-  </div>;
+  </div>
+  {consulting && consultation && <EntranceConsult initial={initialText} topic={entranceTopic(s, view)}
+    client={consultation} close={() => consult(null)} />}
+  </>;
 }

@@ -648,3 +648,24 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
   min-height: 46px; max-height: 22dvh; field-sizing: content; flex: 1; }
 .coach-input button { background: #1e2a5a; color: white; border-radius: 50%; flex: none;
   width: 46px; height: 46px; border: none; font-size: 1.45rem; }
+
+/* 入口相談。質問のスクロール領域の下端に常設し、最後の操作も隠さない。 */
+.plan-main:has(> .entrance .consult-bar) { padding-bottom: 0; }
+.entrance:has(.consult-bar) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 0; }
+.consult-chips { border-top: 1px solid #dce4f0; margin-top: 16px; }
+.consult-chips p { margin: 12px 0 6px; font-weight: 700; }
+.consult-bar { margin-top: auto; position: sticky; bottom: 0; padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  background: #f6f7fa; }
+.entrance .consult-bar button { width: 100%; font-size: .875rem; color: #34519e; border-color: #9bb3df; }
+.consult { height: min(760px,92dvh); gap: 10px; }
+.consult-top { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.consult-top h2 { margin: 0; font-size: 1.0625rem; }
+.consult-top span { flex-basis: 100%; color: #34519e; font-size: .8125rem; }
+.consult .fe-body { flex: 1; }
+.consult .coach-note p { color: #33496e; }
+.consult .consult-reply { white-space: pre-wrap; color: #1e2a5a; font-size: .95rem; }
+.consult .consult-hint { margin: 0; font-size: .8125rem; color: #33496e; }
+.consult .fe-footer { display: flex; gap: 8px; }
+.consult .fe-footer .primary { margin: 0; width: auto; flex: none; color: white; background: #1e2a5a; }
+.consult [role=alert] { margin-top: 12px; font-size: .9rem; }
+.consult [role=alert] p { margin-top: 4px; }
