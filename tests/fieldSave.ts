@@ -185,7 +185,12 @@ for (const slot of ["rentMonthlyYen", "currentHomeMonthlyYen", "rentUntilPurchas
 for (const key of ["wish_education", "wish_car", "wish_big", "wish_oldage", "wish_travel"] as const)
   assert.equal(validDefinition({ ...def, key, monthly: undefined }), true);
 
-const migration = readFileSync("supabase/migrations/0011_car_payment.sql", "utf8");
+const previous = readFileSync("supabase/migrations/0011_car_payment.sql", "utf8");
+const migration = readFileSync("supabase/migrations/0012_provisional_plan.sql", "utf8");
+for (const match of previous.matchAll(/create or replace function [^{]+?returns [^\n]+/g))
+  assert.ok(migration.includes(match[0]));
+assert.deepEqual([...migration.matchAll(/create or replace function public.(\w+)/g)].map(m=>m[1]),
+  ["door7_codes","door7_check_plan","door8_change","door8_value"]);
 // 冒頭の移行時検査は保存 RPC の例外ではない。再定義された door7_codes から照合する。
 const firstFunction = migration.indexOf("create or replace function public.door7_codes(");
 assert.ok(firstFunction >= 0);
@@ -243,6 +248,8 @@ for (const [message, reason] of expectedReasons) {
 }
 const messages = [...sql.matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
 assert.equal(messages.filter(m => m.startsWith("選択コード")).length, 2);
+for (const old of previous.slice(previous.indexOf("create or replace")).matchAll(/raise exception '([^']+)'/g))
+  assert.ok(messages.includes(old[1]));
 for (const message of messages) {
   if (!conflicts.includes(message) && message !== "ログインが必要です")
     assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: expectedReasons.get(message) }, message);
@@ -473,7 +480,7 @@ type Request = Parameters<Services["rpc"]>[1];
 const direct = { state: "confirmed", origin: "direct", value: { yen: 500 } } as const;
 const plan7: Snapshot = { ...blank, plan: { id: "p", version: 7 }, assumptions: { pensionMonthlyYen: 10 } };
 const plan8: Snapshot = { ...plan7, plan: { id: "p", version: 8 }, assumptions: { pensionMonthlyYen: 20 } };
-const updated = (field_key: Field["key"], version = 1): FieldStateRow =>
+const updated = (field_key: Request["p_field_key"], version = 1): FieldStateRow =>
   ({ ...row, field_key, version, choice_codes: [], own_words: null });
 const saved = (field_version = 1, plan_version: number | null = null, profile_version: number | null = null) =>
   ({ error: null, data: { field_version, plan_version, profile_version } });
@@ -910,36 +917,43 @@ import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
   assert.ok(sheetSource.indexOf("{preview &&") < sheetSource.indexOf("{model.warning.map"));
   assert.equal(sheetSource.split('className="fe-impact"').length, 2);
 
-  for (const [key, path] of [["current_assets","current_assets_yen"], ["current_income","current_income_yen"],
-    ["monthly_saving","monthly_saving_yen"]] as const) {
-    assert.ok(sql.includes(path + "=case when k='" + key + "' then n"));
-    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value: { yen: 12 } })?.profile?.[path], 12);
-  }
-  for (const [key,path] of [["monthly_living","monthlyLivingYen"], ["pension_monthly","pensionMonthlyYen"],
-    ["spouse_income","spouseIncomeYen"], ["annual_return_rate","annualReturnRate"]] as const) {
-    assert.ok(sql.includes("when '" + key + "' then '" + path + "'"));
-    const value = key === "annual_return_rate" ? { rate: 0.2 } : { yen: 1 };
-    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value })?.assumptions[path], value.rate ?? 1);
-  }
-  assert.ok(sql.includes("state_only boolean") && sql.includes("'education_abroad','income_after_60'"));
-  assert.deepEqual(previewSnapshot(blank, "income_after_60", { state: "confirmed", choice_codes: ["keep"] })?.assumptions, {});
-  assert.ok(sql.includes("case when k='housing' then 'house' else substr(k,6) end"));
-  assert.ok(sql.includes("array['wantDetails',key_name,'budgetYen'],v->'budget_yen'"));
-  assert.ok(sql.includes("array['wishTiming',key_name],v->'timing_code'"));
   const wish = { budget_yen: 72, timing_code: "within_3y" } as const;
-  assert.ok(sql.includes("public.door7_put(a,'{carPaymentCode}',v->'car_payment_code')"));
-  assert.ok(sql.includes("jsonb_build_object('car_payment_code',a->'carPaymentCode')"));
-  assert.deepEqual(previewSnapshot(blank, "wish_car", { state: "confirmed", choice_codes: ["maintain"],
-    value: { ...wish, car_payment_code: "loan_3y" } })?.assumptions,
-    { wantDetails: { car: { budgetYen: 72 } }, wishTiming: { car: "within_3y" }, carPaymentCode: "loan_3y" });
-  for (const key of ["wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const) {
-    const name = key.slice(5);
-    assert.deepEqual(previewSnapshot(blank, key, { state: "confirmed", value: wish })?.assumptions,
-      { wantDetails: { [name]: { budgetYen: 72 } }, wishTiming: { [name]: "within_3y" } });
+  for (const sql of [previous, migration]) {
+    for (const [key, path] of [["current_assets","current_assets_yen"], ["current_income","current_income_yen"],
+      ["monthly_saving","monthly_saving_yen"]] as const) {
+      assert.ok(sql.includes(path + "=case when k='" + key + "' then n"));
+      assert.equal(previewSnapshot(blank, key, { state: "confirmed", value: { yen: 12 } })?.profile?.[path], 12);
+    }
+    for (const [key,path] of [["monthly_living","monthlyLivingYen"], ["pension_monthly","pensionMonthlyYen"],
+      ["spouse_income","spouseIncomeYen"], ["annual_return_rate","annualReturnRate"]] as const) {
+      assert.ok(sql.includes("when '" + key + "' then '" + path + "'"));
+      const value = key === "annual_return_rate" ? { rate: 0.2 } : { yen: 1 };
+      assert.equal(previewSnapshot(blank, key, { state: "confirmed", value })?.assumptions[path], value.rate ?? 1);
+    }
+    assert.ok(sql.includes("state_only boolean") && sql.includes("'education_abroad','income_after_60'"));
+    assert.deepEqual(previewSnapshot(blank, "income_after_60", { state: "confirmed", choice_codes: ["keep"] })?.assumptions, {});
+    assert.ok(sql.includes("case when k='housing' then 'house' else substr(k,6) end"));
+    assert.ok(sql.includes("array['wantDetails',key_name,'budgetYen'],v->'budget_yen'"));
+    assert.ok(sql.includes("array['wishTiming',key_name],v->'timing_code'"));
+    assert.ok(sql.includes("public.door7_put(a,'{carPaymentCode}',v->'car_payment_code')"));
+    assert.ok(sql.includes("jsonb_build_object('car_payment_code',a->'carPaymentCode')"));
+    assert.deepEqual(previewSnapshot(blank, "wish_car", { state: "confirmed", choice_codes: ["maintain"],
+      value: { ...wish, car_payment_code: "loan_3y" } })?.assumptions,
+      { wantDetails: { car: { budgetYen: 72 } }, wishTiming: { car: "within_3y" }, carPaymentCode: "loan_3y" });
+    for (const key of ["wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const) {
+      const name = key.slice(5);
+      assert.deepEqual(previewSnapshot(blank, key, { state: "confirmed", value: wish })?.assumptions,
+        { wantDetails: { [name]: { budgetYen: 72 } }, wishTiming: { [name]: "within_3y" } });
+    }
+    for (const [path, leaf] of [["timingCode","timing_code"], ["monthlyRentYen","monthly_rent_yen"],
+      ["currentHomeMonthlyYen","current_home_monthly_yen"], ["rentUntilPurchaseYen","rent_until_purchase_yen"]])
+      assert.ok(sql.includes("'{housingRent," + path + "}',v->'" + leaf + "'"));
   }
-  for (const [path, leaf] of [["timingCode","timing_code"], ["monthlyRentYen","monthly_rent_yen"],
-    ["currentHomeMonthlyYen","current_home_monthly_yen"], ["rentUntilPurchaseYen","rent_until_purchase_yen"]])
-    assert.ok(sql.includes("'{housingRent," + path + "}',v->'" + leaf + "'"));
+  for (const [leaf,path] of [["first_year_code","firstYearCode"],["first_year_words","firstYearWords"]]) {
+    assert.ok(migration.includes("('"+leaf+"','"+path+"')"));
+    assert.ok(migration.includes("'"+leaf+"',r->'"+path+"'"));
+  }
+  assert.ok(migration.includes("'{nextStep,reason}',v->'reason'"));
   assert.deepEqual(previewSnapshot(blank, "housing", { state: "confirmed", value: { ...wish,
     monthly_rent_yen: 1, current_home_monthly_yen: 2, rent_until_purchase_yen: 3 } })?.assumptions,
     { wantDetails: { house: { budgetYen: 72 } }, housingRent: { timingCode: "within_3y",

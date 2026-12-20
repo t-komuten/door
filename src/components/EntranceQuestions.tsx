@@ -12,7 +12,7 @@ type Callback = (snapshot: Snapshot) => void;
 type Props = {
   initial: Snapshot; client: FieldClient; mode: Mode;
   startKey?: Question; single?: boolean;
-  onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
+  onPlan?: Callback; onComplete?: Callback; onLeave?: Callback; onSummary?: Callback;
 };
 
 function Choices({ def, draft, pick }: { def: Definition; draft: Draft; pick: (code: string) => void }) {
@@ -86,7 +86,7 @@ function Values({ def, draft, update, error }: {
 }
 
 // 利用者・世代が変わるときは呼び出し側でシートと一緒に破棄する。
-export function EntranceQuestions({ initial, client, mode, startKey, single = false, onComplete, onLeave, onSummary }: Props) {
+export function EntranceQuestions({ initial, client, mode, startKey, single = false, onPlan, onComplete, onLeave, onSummary }: Props) {
   const [s, set] = useState(() => begin(initial, mode, startKey ? order.indexOf(startKey) : 0, single));
   const save = useMemo(() => new EntranceSave(client), [client]);
   const [sheet, open] = useState<EntranceKey | null>(null);
@@ -212,12 +212,17 @@ export function EntranceQuestions({ initial, client, mode, startKey, single = fa
         {finish && <button className="primary" disabled={!ui.cancel}
           onClick={() => save.leave(s, finish)}>まとめを見る</button>}
       </> : <>
-        <h2>{s.reflected ? copy.reflected : copy.thanks}</h2><p>{status.completion}</p>
+        <h2>{s.reflected ? copy.reflected : copy.thanks}</h2>
+        <p>{!onPlan ? status.completion : status.missing.length ?
+          "答えたところまでで、計画の仮案が出せます。飛ばしたものは、あとから1つずつで大丈夫です。" :
+          "全部答えましたね。答えたことから、計画の仮案を置いてみましょう。"}</p>
         {hasValues ? bubble("values") : <fieldset disabled={!editable}>
           <Values def={defs.values} draft={d} update={update} error={target.error} />
-          {!finish && target.change && <button className="primary" onClick={() => complete()}>変更を保存</button>}
+          {!finish && !onPlan && target.change && <button className="primary" onClick={() => complete()}>変更を保存</button>}
         </fieldset>}
-        {finish && <button className="primary" disabled={!editable || !canFinish} onClick={() => complete(finish)}>まとめを見る</button>}
+        {onPlan && <button className="primary" disabled={!editable || !canFinish || !!sheet}
+          onClick={() => complete(onPlan)}>計画の仮案を見る</button>}
+        {finish && <button className={onPlan ? "fe-link" : "primary"} disabled={!editable || !canFinish || !!sheet} onClick={() => complete(finish)}>まとめを見る</button>}
         {status.one && <button className="fe-link" disabled={!editable || !canFinish}
           onClick={() => complete(undefined, true)}>{copy.one[0]}</button>}
       </>}

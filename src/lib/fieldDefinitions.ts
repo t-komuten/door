@@ -226,7 +226,7 @@ function milestone(year: Year, kind: "income" | "assets"): Definition {
   const heading = year + "年後の" + (assets ? "資産" : "年収");
   return {
     key: `milestone_${year}_${kind}`, heading, kind: "number", calculated: false,
-    description: (assets ? year + "年後に置く目安です。10年後の目標とは別に直せます。" : "") +
+    description: (assets ? year + "年後に置く目安です。10年後の資産目標とは別に直せます。" : "") +
       "この数字は、必要な年収の計算には入れていません。",
     amount: { heading, spec: assets ? numbers.assetsYen : numbers.annualIncomeYen,
       step: (assets ? 50 : 10) * man, unit: "", boundary: "" },
@@ -242,7 +242,7 @@ export const futureDefinitions: Record<FutureKey, Definition> = {
   target_income: { key: "target_income", kind: "number", heading: "自分で置いた10年後の年収",
     calculated: false, remove: true, empty: "まだ決めていない",
     description: "10年後に置く、あなたが決める年収です。この数字は、必要な年収の計算には入れていません。",
-    amount: { heading: "10年後の年収", spec: numbers.annualIncomeYen, step: 10 * man, unit: "", boundary: "" } },
+    amount: { heading: "自分で置いた10年後の年収", spec: numbers.annualIncomeYen, step: 10 * man, unit: "", boundary: "" } },
   milestone_1_income: milestone(1, "income"), milestone_1_assets: milestone(1, "assets"),
   milestone_3_income: milestone(3, "income"), milestone_3_assets: milestone(3, "assets"),
   milestone_5_income: milestone(5, "income"), milestone_5_assets: milestone(5, "assets"),

@@ -66,8 +66,8 @@ export interface Assumptions {
   wishTiming?: Partial<Record<"car" | "travel" | "education" | "oldage" | "big", FieldCode<"timing_code">>>;
   familyChildCount?: 1 | 2 | 3;
   incomeGrowthYenPerYear?: number;
-  routePlan?: { upliftYen?: number; jobContentCode?: FieldCode<"job_content_code">; usableTimeCode?: FieldCode<"usable_time_code">; exclusionCodes?: FieldCode<"exclusion_codes">[]; directionCodes?: FieldCode<"direction_codes">[]; directionWords?: string };
-  nextStep?: { month?: string; text?: string };
+  routePlan?: { upliftYen?: number; jobContentCode?: FieldCode<"job_content_code">; usableTimeCode?: FieldCode<"usable_time_code">; exclusionCodes?: FieldCode<"exclusion_codes">[]; directionCodes?: FieldCode<"direction_codes">[]; directionWords?: string; firstYearCode?: FieldCode<"first_year_code">; firstYearWords?: string };
+  nextStep?: { month?: string; text?: string; reason?: string };
   importantValues?: string[];
   chatSentence?: string;
 

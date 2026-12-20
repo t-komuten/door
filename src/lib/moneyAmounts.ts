@@ -38,7 +38,7 @@ export function minimumText(n: number, ...compare: (number | null)[]) {
 // 小さい側の切り上げが大きい側の生値に届かなければ、両者の切り上げ後も順序を保つ。
 // 生値が同じ点は比較先も表示も共有し、
 // 丸めた値と丸める前の同額を比べて円単位まで細かくしない。
-export function incomeFigures(a: ActualIncome, current: number | null) {
+export function incomeFigures(a: ActualIncome, current: number | null, extra: { year: number; actualYen: number }[] = []) {
   const { target, requiredYen, requiredAfter60Yen } = a;
   const comparisons = new Map<number, number[]>();
   function pair(left: number, right: number, exactRight = false) {
@@ -47,7 +47,7 @@ export function incomeFigures(a: ActualIncome, current: number | null) {
     comparisons.set(left, [...(comparisons.get(left) ?? []), right]);
     if (!exactRight) comparisons.set(right, [...(comparisons.get(right) ?? []), left]);
   }
-  const chart = target && !target.enough ? target : null;
+  const chart = target && (!target.enough || extra.length) ? target : null;
   if (a.stepped) {
     pair(requiredYen, requiredAfter60Yen);
     if (target) pair(requiredAfter60Yen, target.actualYen, target.enough);
@@ -59,10 +59,16 @@ export function incomeFigures(a: ActualIncome, current: number | null) {
       pair(point.actualYen, baseline.actualYen);
     }
   }
-  const max = chart ? Math.max(...chart.points.concat(chart.baseline).map(p => p.actualYen)) : 0;
+  const points = chart ? chart.points.concat(chart.baseline, extra) : [];
+  const max = Math.max(0, ...points.map(p => p.actualYen));
+  if (extra.length) {
+    const values = [...new Set([requiredYen, requiredAfter60Yen, ...points.map(p => p.actualYen)])].sort((a,b) => a-b);
+    for (let i = 1; i < values.length; i++) pair(values[i-1], values[i]);
+    if (target?.enough) pair(target.actualYen, target.actualYen, true);
+  }
   const text = (n: number) => minimumText(n, current, ...(comparisons.get(n) ?? []));
   return {
-    required: requiredYen === 0 ? null : text(requiredYen),
+    text, max, required: requiredYen === 0 ? null : text(requiredYen),
     after60: requiredAfter60Yen === 0 ? null : text(requiredAfter60Yen),
     goal: !target ? null : target.enough ? moneyText(target.actualYen) : text(target.actualYen),
     axis: chart ? [moneyText(0), text(max / 2), text(max)] : null,

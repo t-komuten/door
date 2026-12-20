@@ -154,7 +154,7 @@ assert.ok(app.includes("<EntranceQuestions") && app.includes("revisit(readPlan("
 assert.ok(app.includes("startKey={entrance.question}") && app.includes("single={!!entrance.question}"));
 assert.equal(/Onboarding|onbStep|onboarded|finishOnboarding|入力に戻る|結果を見る/.test(app), false);
 const component = source("components/EntranceQuestions.tsx");
-assert.equal(/準備中|聞いてみる|計画の仮案を見る|書類で確かめる|href=|navigate\(/.test(component), false);
+assert.equal(/準備中|聞いてみる|書類で確かめる|href=|navigate\(/.test(component), false);
 assert.ok(component.includes("optionsFor(def).map("));
 assert.ok(source("components/FieldEditSheet.tsx").includes("optionsFor(def).map("));
 const amountUI = component.slice(component.indexOf("{direct ?"), component.indexOf("function Values("));

@@ -73,6 +73,8 @@ export const FIELD_CODE_RULES = {
   "wish_oldage": {"single": false, "codes": ["current_level", "hobbies_travel", "rural_slow", "keep_working", "near_family", "other"], "exclusive": ["other"]},
   "wish_big": {"single": false, "codes": ["nothing", "large_replacement", "hobby", "business_investment", "learning", "other"], "exclusive": ["nothing", "other"]},
   "income_after_60": {"single": true, "codes": ["keep", "seventy_percent", "fifty_percent"], "exclusive": []},
+  "income_growth": {"single": true, "codes": ["declining"], "exclusive": []},
+  "first_year_code": {"single": true, "codes": ["confirmed", "undecided"], "exclusive": []},
   "route": {"single": true, "codes": ["baseline", "internal", "combo", "transfer", "independent", "check"], "exclusive": []},
   "car_payment_code": {"single": true, "codes": ["cash", "loan_3y", "loan_5y", "loan_7y"], "exclusive": []},
   "timing_code": {"single": true, "codes": ["within_1y", "within_3y", "within_5y", "within_10y", "timing_undecided"], "exclusive": []},
@@ -105,8 +107,10 @@ export type FieldValue<K extends FieldKey> =
     exclusion_codes: Code<"exclusion_codes">[];
     direction_codes: Code<"direction_codes">[];
     direction_words: string | null;
+    first_year_code: Code<"first_year_code"> | null;
+    first_year_words: string | null;
   } :
-  K extends "next_step" ? { month: string; text: string } :
+  K extends "next_step" ? { month: string; text: string; reason?: string } :
   K extends "values" ? { items: string[] } :
   K extends TextField ? { text: string } : { yen: number };
 

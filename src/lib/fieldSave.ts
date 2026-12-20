@@ -8,7 +8,9 @@ import {
 } from "./fieldDisplay";
 
 type Answer = "confirmed" | "unknown" | "unset" | "undecided";
-export type Change<K extends EditableKey = EditableKey> = FieldChange<K> |
+export type SavableKey = EditableKey | "route" | "income_growth";
+type SavableField = ReturnType<typeof readPlan>["fields"][SavableKey];
+export type Change<K extends SavableKey = EditableKey> = FieldChange<K> |
   (K extends "housing" ? Omit<FieldChange<"housing">, "value"> & {
     value?: Pick<FieldValue<"housing">, "current_home_monthly_yen">;
   } : never);
@@ -258,7 +260,8 @@ export function buildChange<K extends EditableKey>(f: Field & { key: K }, def: D
     const error = textError(d.text);
     if (error) return invalid(error);
     if (key === "next_step" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month)) return invalid("年月を選んでください。");
-    value = key === "next_step" ? { text: d.text, month: d.month } : { text: d.text };
+    value = key === "next_step" ? { text: d.text, month: d.month,
+      ...("reason" in f && f.text === d.text && f.reason ? { reason: f.reason } : {}) } : { text: d.text };
   } else if (key === "values") {
     if (!d.items.length) return invalid("1つ以上書いてください。");
     if (d.items.length > 10) return invalid("大事にしたいことは10件までです。");
@@ -305,9 +308,9 @@ export const conflicts = [
 ];
 type Versions = ApplyFieldChangeRPC["Returns"];
 type Args = Omit<ApplyFieldChangeRPC["Args"], "p_field_key" | "p_change"> & {
-  p_field_key: EditableKey; p_change: Change;
+  p_field_key: SavableKey; p_change: Change<SavableKey>;
 };
-export function requestFrom(snapshot: Snapshot, key: EditableKey, change: Change, shared = snapshot): Args {
+export function requestFrom(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, shared = snapshot): Args {
   return { p_field_key: key, p_change: change, p_expected_field_version: readPlan(snapshot).fields[key].version,
     p_expected_plan_version: shared.plan?.version ?? null, p_expected_profile_version: shared.profileVersion };
 }
@@ -426,7 +429,14 @@ export async function sendChange(service: Services, args: Args): Promise<Result>
 }
 
 // 同じ値を別の画面で保存した場合も「同じ」とだけ伝える。保持された葉は照合しない。
-function leaves(f: Field): Record<string, unknown> {
+function leaves(f: SavableField): Record<string, unknown> {
+  if (f.key === "income_growth") return { yen_per_year: f.value };
+  if (f.key === "next_step") return { month: f.month, text: f.text, reason: f.reason };
+  if (f.key === "route") return {
+    uplift_yen: f.upliftYen, job_content_code: f.jobContentCode, usable_time_code: f.usableTimeCode,
+    exclusion_codes: f.exclusionCodes, direction_codes: f.directionCodes, direction_words: f.directionWords,
+    first_year_code: f.firstYearCode, first_year_words: f.firstYearWords,
+  };
   if ("value" in f) return { [f.key === "age" ? "age" : f.key === "annual_return_rate" ? "rate" : "yen"]: f.value };
   if (f.key === "family") return { child_count: f.childCount };
   if ("budgetYen" in f) return { budget_yen: f.budgetYen, timing_code: f.timing,
@@ -434,19 +444,19 @@ function leaves(f: Field): Record<string, unknown> {
     ...(f.key === "housing" && { current_home_monthly_yen: f.currentHomeMonthlyYen,
       monthly_rent_yen: f.rentMonthlyYen, rent_until_purchase_yen: f.rentUntilPurchaseMonthlyYen }) };
   if ("items" in f) return { items: f.items };
-  if ("text" in f) return { text: f.text, ...("month" in f && { month: f.month }) };
+  if ("text" in f) return { text: f.text };
   return {};
 }
 // 旧保存は項目版を進めずに値を変更できる。unset/unknown でも全葉を照合する。
 // 節目の displayable は他項目に依存する表示条件なので含めない。
-function fingerprint(f: Field) {
+function fingerprint(f: SavableField) {
   return JSON.stringify([f.source, f.state, f.origin, f.confidence, f.version, f.ownWords,
     f.legacyText, f.marks, f.unreadableCodes, "codes" in f ? f.codes : [], leaves(f),
     "manual" in f ? f.manual : null]);
 }
 
-// 0011 door8_change の profile_item / state_only と同じ分類（編集対象のみ）。
-function sharedKind(key: EditableKey) {
+// 0012 door8_change の profile_item / state_only と同じ分類（編集対象のみ）。
+function sharedKind(key: SavableKey) {
   switch (key) {
     case "age": case "current_income": case "current_assets": case "monthly_saving": return "profile";
     case "region": case "work_style": case "education_abroad": case "income_after_60": return null;
@@ -456,7 +466,7 @@ function sharedKind(key: EditableKey) {
 
 // null は送信せず見比べ。通常は対象の共有版が進んだ場合にだけ全体を照合する。
 // キャンセル後の再取得では項目版だけの項目も照合し、同じ項目は必ず見比べる。
-export function saveBasis(draft: Snapshot, latest: Snapshot | null, before: Field, abandoned: Field | null = null) {
+export function saveBasis(draft: Snapshot, latest: Snapshot | null, before: SavableField, abandoned: SavableField | null = null) {
   if (!latest) return draft;
   if (abandoned?.key === before.key) return null;
   const kind = sharedKind(before.key);
@@ -467,17 +477,23 @@ export function saveBasis(draft: Snapshot, latest: Snapshot | null, before: Fiel
   return newer ? latest : draft;
 }
 
-function keepCarValues(change: Change) {
+function keepCarValues(change: Change<SavableKey>) {
   const codes: readonly string[] = change.choice_codes ?? [];
   return change.state === "undecided" || codes.includes("no_car");
 }
 
-function projection(f: Field, change: Change) {
-  const values = leaves(f);
-  return [f.state, f.origin, f.confidence, f.ownWords, "codes" in f ? f.codes : [],
-    Object.keys(change.value ?? {}).map(k => values[k]), f.unreadableCodes];
+// 全体を書き換える3項目では、省略による削除も結果不明時の照合対象。
+function comparedLeaves(f: SavableField, change: Change<SavableKey>, expected = false) {
+  const actual = leaves(f);
+  const keys = ["route","next_step","income_growth"].includes(f.key) ? Object.keys(actual) : Object.keys(change.value ?? {});
+  const source: Record<string, unknown> = expected ? change.value ?? {} : actual;
+  return keys.map(k => source[k] ?? (k === "direction_codes" || k === "exclusion_codes" ? [] : null));
 }
-export function resolveUncertain(before: Field, now: Field, change: Change): "same" | "unchanged" | "compare" {
+function projection(f: SavableField, change: Change<SavableKey>) {
+  return [f.state, f.origin, f.confidence, f.ownWords, "codes" in f ? f.codes : [],
+    comparedLeaves(f, change), f.unreadableCodes];
+}
+export function resolveUncertain(before: SavableField, now: SavableField, change: Change<SavableKey>): "same" | "unchanged" | "compare" {
   if (before.key === "wish_car" && now.key === "wish_car" &&
       (now.version === before.version || keepCarValues(change)) &&
       JSON.stringify(leaves(before)) !== JSON.stringify(leaves(now))) return "compare";
@@ -485,15 +501,15 @@ export function resolveUncertain(before: Field, now: Field, change: Change): "sa
   if (now.version === before.version)
     return current === JSON.stringify(projection(before, change)) ? "unchanged" : "compare";
   const expected = [change.state, change.origin ?? null, change.confidence ?? null, change.own_words ?? null,
-    change.choice_codes ?? [], Object.values(change.value ?? {}), []];
+    change.choice_codes ?? [], comparedLeaves(now, change, true), []];
   return now.version !== null && !now.marks.includes("needs_confirmation") &&
     current === JSON.stringify(expected) ? "same" : "compare";
 }
 
-type Attempt = { before: Field; change: Change; reason: ReloadReason; versions?: Versions };
+type Attempt = { before: SavableField; change: Change<SavableKey>; reason: ReloadReason; versions?: Versions };
 
 // 読み直しが今回のコミットより古ければ、もう一度取得する。null は照合の下限にしない。
-function reflectsSave(versions: Versions, now: Field, snapshot: Snapshot) {
+function reflectsSave(versions: Versions, now: SavableField, snapshot: Snapshot) {
   return now.version !== null && now.version >= versions.field_version &&
     (versions.profile_version === null ||
       (snapshot.profileVersion !== null && snapshot.profileVersion >= versions.profile_version)) &&
@@ -515,21 +531,21 @@ async function refresh(service: Services) {
 // 利用者・世代ごとに1つ。再取得待ちの間は、別項目も古い版で送らない。
 export class FieldClient {
   private tail = Promise.resolve();
-  private pending = new Set<EditableKey>();
+  private pending = new Set<SavableKey>();
   private blocked: Attempt | null = null;
   private reloading = false;
   latest: Snapshot | null = null;
   // キャンセル後も、結果不明・競合を解消する前に古い版で再送させない。
   // 同一項目は必ず見比べ、別項目は再取得した内容と編集開始時の内容を照合する。
-  private abandoned: Field | null = null;
-  abandon(key: EditableKey) {
+  private abandoned: SavableField | null = null;
+  abandon(key: SavableKey) {
     if (this.blocked?.before.key !== key || this.blocked.reason === "saved") return;
     this.abandoned = this.blocked.before;
     this.blocked = null;
   }
   constructor(private service: Services) {}
 
-  save(snapshot: Snapshot, key: EditableKey, change: Change, loading?: (reason: ReloadReason) => void): Promise<Phase> {
+  save(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, loading?: (reason: ReloadReason) => void): Promise<Phase> {
     if (this.pending.has(key)) return Promise.resolve({ kind: "stale" });
     this.pending.add(key);
     const job = this.tail.then(async (): Promise<Phase> => {
@@ -634,7 +650,7 @@ export function numberError(message: string | null, blurred: boolean, attempted:
 }
 
 // 表示専用。状態行を差し替え、項目の変更を複製へ反映する。
-// 0011 の保存先と対照。旧値を採用するかは readPlan が決める。
+// 0012 の保存先と対照。旧値を採用するかは readPlan が決める。
 export function previewSnapshot(snapshot: Snapshot, key: EditableKey, change: Change): Snapshot | null {
   const wish = (name: string) => ({
     budget_yen: ["assumptions", "wantDetails", name, "budgetYen"],
