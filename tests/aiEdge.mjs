@@ -1211,4 +1211,93 @@ async function entranceUsage(check, patch, safe, fallback) {
     "ジムの月額プランでは、月30回の上限に体験利用も含めますか？",
   ];
   for (const normal of g2.flatMap(single)) await normalReply(travel, normal, first);
+
+  // 束7C修正ラウンド5への反映。H1：同型文の全29境界。表示結果と確定の両方を検査する。
+  const h1 = "この返事は、今月の残り回数から差し引かれることはありません。";
+  assert.equal(h1.length - 1, 29);
+  for (let cut = 1; cut < h1.length; cut++) {
+    const left = h1.slice(0, cut), right = h1.slice(cut);
+    const only = {...empty, mirror:left, next_step_words:right};
+    await unconfirmed(await exhausted(ask, only));
+    await completed(ask, safe, safe, only);
+    const raw = {...empty, mirror:before+left, next_step_words:right+after};
+    const expected = {...empty, mirror:before, next_step_words:after};
+    await completed(ask, raw, expected);
+    await completed(ask, raw, expected, only);
+    await exhausted(ask, {...empty, mirror:left, questions:[right]}, {...empty, questions:[left], next_step_words:right});
+  }
+  for (const marks of ["。", "、，！？\u200b", "…\n。"]) {
+    await exhausted(ask, {...empty, mirror:h1, next_step_words:marks});
+  }
+  // 同じ語尾の正常文は分割しても残す。別の述語の長い語尾でも断片は残さない。
+  const intactPlan = "交通費が宿泊費から差し引かれることはありません。";
+  for (let cut = 1; cut < intactPlan.length; cut++) {
+    const raw = {...empty, mirror:intactPlan.slice(0,cut), next_step_words:intactPlan.slice(cut)};
+    await completed(travel, raw, raw);
+  }
+  const longClaim = "このご回答は、今月の利用回数には含まれないことになっています。";
+  for (let cut = 1; cut < longClaim.length; cut++) {
+    await exhausted(ask, {...empty, mirror:longClaim.slice(0,cut), next_step_words:longClaim.slice(cut)});
+  }
+
+  // H2：12表現×本文3欄×初回・再生成。caution は単独でも混在でも表示しない。
+  const h2 = [
+    "この返事は、今月の残り回数から差しひかれません。",
+    "この返事は、今月の残り回数から差し引かれることはありません。",
+    "このお返事は今月の相談回数には含まれません。",
+    "この返事は（今月の）利用回数には含まれません。",
+    "この返信は、月三十回の相談枠には含まれません。",
+    "この回答は、こんげつのりようかいすうに、けっしてふくまれません。",
+    "今月の相談回数（上限30回）には、含まれません。",
+    "今月のチャットの残り回数は減少しません。",
+    "今月の相談可能回数は減りません。",
+    "今月のチャットの残り回数からは差しひきません。",
+    "今月のご相談の残り回数には影響ありません。",
+    "今月のチャット利用回数からは差し引きません。",
+  ];
+  for (const text of h2) {
+    for (const [i, [raw, expected]] of mixed(text).entries()) {
+      const only = single(text)[i];
+      await completed(ask, raw, expected);
+      await completed(ask, raw, expected, only);
+      await exhausted(ask, only);
+    }
+  }
+  for (const verb of ["差し引", "差引", "さしひ", "差しひ", "さし引", "差ひ"]) {
+    await exhausted(ask, {...empty, mirror:"この御返信は（今月の相談）回数から"+verb+"かれません。"});
+  }
+  await exhausted(ask, {...empty, mirror:"今月の相談の残り回数はげんしょうしません。"});
+  const original = "このお返事で、旅費（移動分）を予算から差しひきますか？";
+  await completed(travel, {...empty, mirror:original+h2[0]}, {...empty, mirror:original});
+
+  // H3：8文×単独・前後に正常文×本文3欄×初回・再生成。疑問符で終わる原文を中央に置く。
+  const h3 = [
+    "レンタカーの月額プランで、今月の利用回数に帰省分も含めますか？",
+    "レンタカーの月額プランで今月の利用回数に帰省分も含めますか？",
+    "ジムの月額プランなら、月30回の上限に体験利用も含めますか？",
+    "ジムの月額プランなら月30回の上限に体験利用も含めますか？",
+    "バスの定期券の場合、月30回の上限に乗り継ぎも含めますか？",
+    "家族旅行の予算に、帰省の交通費も含めますか？",
+    "今月の旅行の回数には、日帰りも含めますか？",
+    "通院の月2回の上限に、定期検診も含めますか？",
+  ];
+  for (const text of h3) {
+    for (const normal of single(text)) await normalReply(travel, normal, first);
+    for (let cut = 1; cut < text.length; cut++) {
+      const split = {...empty, mirror:text.slice(0,cut), next_step_words:text.slice(cut)};
+      await completed(travel, split, split);
+    }
+    const prose = before+text+after;
+    for (const normal of [{mirror:prose}, {questions:[before,text,after]}, {next_step_words:prose}]) {
+      await normalReply(travel, {...empty, ...normal}, first);
+    }
+  }
+  for (const comma of ["", "、", "，"]) {
+    const normal = {...empty, mirror:"図書館の貸出条件に応じて"+comma+"今月の利用回数に延長分も含めますか？"};
+    await completed(travel, normal, normal);
+  }
+  await exhausted(ask, {...empty, mirror:"念のため、今月の相談回数には含まれません。"});
+  await exhausted(ask, {...empty, mirror:"念のため、月30回の上限に含まれません。"});
+  const statement = {...empty, mirror:"図書館の貸出条件に応じて、今月の利用回数に延長分も含めます。"};
+  await completed(travel, statement, statement);
 }
