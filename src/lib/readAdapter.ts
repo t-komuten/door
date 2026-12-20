@@ -125,7 +125,7 @@ const labels = {
 } as const;
 
 export type UnreadableCode = {
-  slot: "choice" | "timing" | "job_content" | "usable_time" | "exclusion" | "direction";
+  slot: "choice" | "timing" | "car_payment" | "job_content" | "usable_time" | "exclusion" | "direction";
   code: string;
 };
 export type AdapterMark = "needs_confirmation" | "living_housing_unconfirmed" |
@@ -266,12 +266,14 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
   };
   const hasMonthly = Object.values(home).some(v => v !== null);
   const hasAmount = budgetYen !== null || hasMonthly;
-  const present = hasAmount || timing !== null || legacyNote !== null;
+  const carPaymentCode = key === "wish_car" && a.carPaymentCode != null ?
+    r.code("car_payment_code", a.carPaymentCode, "car_payment") : null;
+  const present = hasAmount || timing !== null || carPaymentCode !== null || legacyNote !== null;
   const state = r.common(present).state;
   // 許可外コードを落とした結果の空配列や旧一言を、本人の確定と取り違えない。
   const wordsOnly = row?.state === "confirmed" && !row.choice_codes.length && !!body(row.own_words);
   const missingChoice = r.legacy ? !detail.choice : calculable(state) && !codes.length;
-  if (missingChoice && (hasMonthly || (!wordsOnly && (budgetYen !== null || timing !== null)))) r.invalid();
+  if (missingChoice && (hasMonthly || (!wordsOnly && (budgetYen !== null || timing !== null || carPaymentCode !== null)))) r.invalid();
   const has = (value: string) => (codes as readonly string[]).includes(value);
   const twoCarTotalConfirmed = !(r.legacy && has("two_cars"));
   if (!twoCarTotalConfirmed && (budgetYen ?? 0) > 0) r.mark("two_car_total_unconfirmed");
@@ -290,7 +292,7 @@ function readWish<K extends Wish>(key: K, a: Assumptions, row: FieldStateRow | u
     }
   }
   const field = { ...r.common(present), codes, budgetYen, timing, legacyTimingText, legacyNote };
-  return { field, home, twoCarTotalConfirmed };
+  return { field, home, twoCarTotalConfirmed, carPaymentCode };
 }
 
 function readFields(profile: Profile | null, a: Assumptions, rows: readonly FieldStateRow[]) {
@@ -401,7 +403,7 @@ function readFields(profile: Profile | null, a: Assumptions, rows: readonly Fiel
     education_abroad: selection("education_abroad", abroad, labels.education_abroad),
     income_after_60: selection("income_after_60"),
     housing: { ...house.field, ...house.home },
-    wish_car: { ...car.field, twoCarTotalConfirmed: car.twoCarTotalConfirmed },
+    wish_car: { ...car.field, carPaymentCode: car.carPaymentCode, twoCarTotalConfirmed: car.twoCarTotalConfirmed },
     wish_travel: readWish("wish_travel", a, byKey.get("wish_travel"), labels.wish_travel).field,
     wish_education: readWish("wish_education", a, byKey.get("wish_education"), labels.wish_education).field,
     wish_oldage: readWish("wish_oldage", a, byKey.get("wish_oldage"), labels.wish_oldage).field,
@@ -467,7 +469,8 @@ export function lifePlanInputFrom({ fields: f }: ReadPlan): LifePlanInput {
   const { housing, wish_car } = f;
   if (housing.state) input.housing = { ...item(housing), rentMonthlyYen: housing.rentMonthlyYen,
     currentHomeMonthlyYen: housing.currentHomeMonthlyYen, rentUntilPurchaseMonthlyYen: housing.rentUntilPurchaseMonthlyYen };
-  if (wish_car.state) input.car = { ...item(wish_car), twoCarTotalConfirmed: wish_car.twoCarTotalConfirmed };
+  if (wish_car.state) input.car = { ...item(wish_car), carPaymentCode: wish_car.carPaymentCode,
+    twoCarTotalConfirmed: wish_car.twoCarTotalConfirmed };
   if (f.wish_travel.state) input.travel = item(f.wish_travel);
   if (f.wish_education.state) input.education = item(f.wish_education);
   if (f.wish_oldage.state) input.retirement = item(f.wish_oldage);

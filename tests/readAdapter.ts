@@ -232,7 +232,21 @@ for (const code of ["not_buy", "stay_current", "rent", "buy", "undecided"]) {
 const two = read({ wantDetails: { car: detail } }, [row("wish_car", ["two_cars"])]);
 assert.equal(two.fields.wish_car.twoCarTotalConfirmed, true);
 assert.ok(calc(two).expenses!.oneTime.length > 0);
-assert.ok(calc(two).expenses!.oneTime.every(x => x.yen === detail.budgetYen));
+assert.equal(calc(two).expenses!.oneTime.length, 25);
+assert.ok(calc(two).expenses!.oneTime.every(x => x.yen === detail.budgetYen / 5));
+assert.equal(calc(two).cashflow.lifetimeYen, 5 * detail.budgetYen);
+assert.equal(two.fields.wish_car.carPaymentCode, null);
+for (const carPaymentCode of ["cash","loan_3y","loan_5y","loan_7y",null]) {
+  const p = read({ carPaymentCode, wantDetails: { car: detail } }, [row("wish_car",["maintain"])]);
+  assert.equal(input(p).car?.carPaymentCode, carPaymentCode);
+  assert.equal(calc(p).cashflow.lifetimeYen, 5 * detail.budgetYen);
+}
+for (const p of [read({ carPaymentCode: "cash" }), read({ carPaymentCode: "loan_3y" }, [row("wish_car")]),
+  ...["bad",true,5,{}].map(carPaymentCode => read({ carPaymentCode, wantDetails: { car: detail } },
+    [row("wish_car",["maintain"])]))]) {
+  assert.ok(p.fields.wish_car.marks.includes("needs_confirmation"));
+  assert.deepEqual(money(p), baseline);
+}
 assert.equal(two.fields.wish_car.timing, null);
 const edu = { wantDetails: { education: { studyAbroadChoice: "留学させたい", note: "考えていない" } } };
 const eduRows = [row("wish_education", ["no_children"])];
@@ -529,6 +543,7 @@ for (const key of Object.keys(names) as (keyof typeof names)[]) {
     assert.deepEqual(money(excluded), baseline);
   }
   const other = calc(read({ ...budget, ...timed }, [row(key, ["other"])]));
-  assert.deepEqual(other.expenses?.oneTime, [{ key: keys[key], yen: 100, year: 3 }]);
+  assert.deepEqual(other.expenses?.oneTime, name === "car" ?
+    [3,4,5,6,7].map(year => ({ key: "car", yen: 20, year })) : [{ key: keys[key], yen: 100, year: 3 }]);
 }
 assert.deepEqual(money(read(mixed, [{ ...row("housing"), own_words: "家" }])), baseline);

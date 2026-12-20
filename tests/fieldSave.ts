@@ -185,7 +185,11 @@ for (const slot of ["rentMonthlyYen", "currentHomeMonthlyYen", "rentUntilPurchas
 for (const key of ["wish_education", "wish_car", "wish_big", "wish_oldage", "wish_travel"] as const)
   assert.equal(validDefinition({ ...def, key, monthly: undefined }), true);
 
-const sql = readFileSync("supabase/migrations/0010_stay_current_housing_cost.sql", "utf8");
+const migration = readFileSync("supabase/migrations/0011_car_payment.sql", "utf8");
+// 冒頭の移行時検査は保存 RPC の例外ではない。再定義された door7_codes から照合する。
+const firstFunction = migration.indexOf("create or replace function public.door7_codes(");
+assert.ok(firstFunction >= 0);
+const sql = migration.slice(firstFunction);
 const sqlConflicts = [...sql.matchAll(/raise exception '([^']+競合しました)'/g)].map(m => m[1]);
 assert.deepEqual(sqlConflicts.sort(), [...conflicts].sort());
 const fail = (message: string) => ({ error: { message }, data: null });
@@ -237,20 +241,21 @@ for (const [message, reason] of expectedReasons) {
   assert.deepEqual(classify(fail(message)), { kind: "rejected", reason });
   assert.deepEqual(classify(fail(message + "。")), { kind: "rejected", reason });
 }
-for (const [, message] of sql.matchAll(/raise exception '([^']+)'/g)) {
+const messages = [...sql.matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
+assert.equal(messages.filter(m => m.startsWith("選択コード")).length, 2);
+for (const message of messages) {
   if (!conflicts.includes(message) && message !== "ログインが必要です")
     assert.deepEqual(classify(fail(message)), { kind: "rejected", reason: expectedReasons.get(message) }, message);
 }
-// 0007 では現在も参照される3つの補助関数だけを対象にする。
+// 0007 の定義を引き続き使う補助関数だけを対象にする。
 const helpers = readFileSync("supabase/migrations/0007_field_save_rpc.sql", "utf8");
-const reasons7 = ["codes", "text", "put"].flatMap(name => {
+const reasons7 = ["text", "put"].flatMap(name => {
   const start = helpers.indexOf("create function public.door7_" + name + "(");
   const end = helpers.indexOf("end $$;", start);
   assert.ok(start >= 0 && end > start);
   return [...helpers.slice(start, end).matchAll(/raise exception '([^']+)'/g)].map(m => m[1]);
 });
-assert.equal(reasons7.length, 5);
-assert.equal(reasons7.filter(m => m.startsWith("選択コード")).length, 2);
+assert.equal(reasons7.length, 3);
 for (const reason of reasons7) {
   const expected = expectedReasons.get(reason);
   assert.deepEqual(classify(fail(reason)), { kind: "rejected", reason: expected });
@@ -824,4 +829,176 @@ for (const [code, slot, leaf] of [
 for (const raw of ["", "　", null]) {
   const d = enter(startDraft(pair), "budgetYen", raw);
   assert.deepEqual(buildChange(pair, actual.wish_car, d), { change: null, error: "2台分の合計を入れてください。" });
+}
+
+import { previewSnapshot } from "../src/lib/fieldSave";
+import { moneyDefinitions } from "../src/lib/fieldDefinitions";
+import { provisionalPlaceholder } from "../src/lib/fieldDisplay";
+
+{
+  const defs = moneyDefinitions(40, "2026-01");
+  for (const d of Object.values(fieldDefinitions(40))) {
+    const f = fields[d.key];
+    assert.deepEqual(startDraft(f), startDraft(f, d));
+    assert.equal(validDefinition({ ...d, initialMonth: "2026-01" }), false);
+    if (d.amount) assert.equal(provisionalPlaceholder(f, d.amount), undefined);
+  }
+  for (const d of Object.values(defs)) {
+    assert.ok(validDefinition(d));
+    const message = controls({ kind: "success" }, d, true).message;
+    assert.equal(message, d.shortName + "を保存しました");
+    assert.equal(/[？任意]/.test(message), false);
+  }
+  for (const month of ["2026-13","2026-1","2026-00","2026-01-01",""])
+    assert.equal(validDefinition({ ...defs.next_step, initialMonth: month }), false);
+  assert.equal(validDefinition({ ...defs.next_step, key: "scene" }), false);
+  for (const state of [null, "unknown", "unset", "unconfirmed"] as const) {
+    const f = { ...fields.next_step, state };
+    const d = startDraft(f, defs.next_step);
+    assert.equal(d.month, "2026-01");
+    assert.equal(startDraft(f).month, "");
+    const model = inspectDraft(f, defs.next_step, d);
+    assert.equal(model.dirty, false);
+    assert.equal(model.change, null);
+    assert.equal(closeAction(model.dirty, false, "cancel"), "close");
+    assert.deepEqual(inspectDraft(f, defs.next_step, { ...d, state: "confirmed", text: "書く" }).change?.value,
+      { month: "2026-01", text: "書く" });
+  }
+  for (const nextStep of [{ month: "2026-01", text: "今" }, { month: "2025-12", text: "前" },
+    { month: "2027-03", text: "先" }, { month: "不正", text: "旧" }, { text: "文" }, { month: "2024-10" }]) {
+    const f = readPlan({ ...blank, assumptions: { nextStep } }).fields.next_step;
+    assert.deepEqual(startDraft(f, defs.next_step), startDraft(f));
+  }
+  for (const key of ["pension_monthly", "spouse_income"] as const) {
+    const f = fields[key];
+    const result = inspectDraft(f, defs[key], answer(startDraft(f), "unknown"));
+    assert.equal(result.change?.state, "unknown");
+    assert.equal(result.change?.value, undefined);
+  }
+  const rate = defs.annual_return_rate;
+  for (const state of [null, "unset"] as const) {
+    const f = { ...fields.annual_return_rate, state };
+    const d = startDraft(f, rate);
+    const model = inspectDraft(f, rate, d);
+    assert.equal(model.dirty, false);
+    assert.equal(model.change, null);
+    assert.equal(closeAction(model.dirty, false, "cancel"), "close");
+    assert.equal(d.numbers.value.raw, null);
+    assert.equal(provisionalPlaceholder(f, rate.amount!), "年5%（仮案）");
+    const save = inspectDraft(f, rate, enter(d, "value", "5")).change;
+    assert.deepEqual(save?.value, { rate: 0.05 });
+    assert.equal(save?.origin, "direct");
+  }
+  for (const state of ["confirmed", "legacy", "unconfirmed"] as const) {
+    for (const value of [0, -0.03, 0.05]) {
+      for (const marks of [[], ["needs_confirmation"]] as const) {
+        const f = { ...fields.annual_return_rate, value, state, marks };
+        const d = startDraft(f, rate);
+        assert.equal(d.numbers.value.raw, value * 100 + "%");
+        assert.equal(provisionalPlaceholder(f, rate.amount!), undefined);
+        assert.equal(inspectDraft(f, rate, enter(d, "value", "")).change, null);
+      }
+    }
+  }
+  assert.equal(impactText(def, initial, () => "none"), null);
+  assert.equal(impactText(def, initial, () => "保存しても、同じです。"), "保存しても、同じです。");
+  assert.ok(sheetSource.includes("impactText(def, d, impact, model.change, expected.current)"));
+  assert.ok(sheetSource.includes('}</button>}\n          </>}\n          {preview &&'));
+  assert.ok(sheetSource.indexOf("{preview &&") < sheetSource.indexOf("{model.warning.map"));
+  assert.equal(sheetSource.split('className="fe-impact"').length, 2);
+
+  for (const [key, path] of [["current_assets","current_assets_yen"], ["current_income","current_income_yen"],
+    ["monthly_saving","monthly_saving_yen"]] as const) {
+    assert.ok(sql.includes(path + "=case when k='" + key + "' then n"));
+    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value: { yen: 12 } })?.profile?.[path], 12);
+  }
+  for (const [key,path] of [["monthly_living","monthlyLivingYen"], ["pension_monthly","pensionMonthlyYen"],
+    ["spouse_income","spouseIncomeYen"], ["annual_return_rate","annualReturnRate"]] as const) {
+    assert.ok(sql.includes("when '" + key + "' then '" + path + "'"));
+    const value = key === "annual_return_rate" ? { rate: 0.2 } : { yen: 1 };
+    assert.equal(previewSnapshot(blank, key, { state: "confirmed", value })?.assumptions[path], value.rate ?? 1);
+  }
+  assert.ok(sql.includes("state_only boolean") && sql.includes("'education_abroad','income_after_60'"));
+  assert.deepEqual(previewSnapshot(blank, "income_after_60", { state: "confirmed", choice_codes: ["keep"] })?.assumptions, {});
+  assert.ok(sql.includes("case when k='housing' then 'house' else substr(k,6) end"));
+  assert.ok(sql.includes("array['wantDetails',key_name,'budgetYen'],v->'budget_yen'"));
+  assert.ok(sql.includes("array['wishTiming',key_name],v->'timing_code'"));
+  const wish = { budget_yen: 72, timing_code: "within_3y" } as const;
+  assert.ok(sql.includes("public.door7_put(a,'{carPaymentCode}',v->'car_payment_code')"));
+  assert.ok(sql.includes("jsonb_build_object('car_payment_code',a->'carPaymentCode')"));
+  assert.deepEqual(previewSnapshot(blank, "wish_car", { state: "confirmed", choice_codes: ["maintain"],
+    value: { ...wish, car_payment_code: "loan_3y" } })?.assumptions,
+    { wantDetails: { car: { budgetYen: 72 } }, wishTiming: { car: "within_3y" }, carPaymentCode: "loan_3y" });
+  for (const key of ["wish_car","wish_travel","wish_education","wish_oldage","wish_big"] as const) {
+    const name = key.slice(5);
+    assert.deepEqual(previewSnapshot(blank, key, { state: "confirmed", value: wish })?.assumptions,
+      { wantDetails: { [name]: { budgetYen: 72 } }, wishTiming: { [name]: "within_3y" } });
+  }
+  for (const [path, leaf] of [["timingCode","timing_code"], ["monthlyRentYen","monthly_rent_yen"],
+    ["currentHomeMonthlyYen","current_home_monthly_yen"], ["rentUntilPurchaseYen","rent_until_purchase_yen"]])
+    assert.ok(sql.includes("'{housingRent," + path + "}',v->'" + leaf + "'"));
+  assert.deepEqual(previewSnapshot(blank, "housing", { state: "confirmed", value: { ...wish,
+    monthly_rent_yen: 1, current_home_monthly_yen: 2, rent_until_purchase_yen: 3 } })?.assumptions,
+    { wantDetails: { house: { budgetYen: 72 } }, housingRent: { timingCode: "within_3y",
+      monthlyRentYen: 1, currentHomeMonthlyYen: 2, rentUntilPurchaseYen: 3 } });
+  for (const key of ["age", "target_assets", "values", "education_abroad", "next_step"] as const)
+    assert.equal(previewSnapshot(blank, key, { state: "unset" }), null);
+  for (const broken of [null, "壊れた値", [], 1])
+    assert.equal(previewSnapshot({ ...blank, assumptions: { wantDetails: broken as never } }, "wish_car",
+      { state: "confirmed", value: wish }), null);
+}
+for (const housingRent of ["bad", [], null]) {
+  assert.equal(previewSnapshot({ ...blank, assumptions: { housingRent: housingRent as never } }, "housing",
+    { state: "undecided" }), null);
+}
+assert.deepEqual(previewSnapshot(blank, "wish_travel", { state: "confirmed", choice_codes: ["yearly_1"],
+  value: { budget_yen: null, timing_code: null } })?.assumptions, {});
+
+// 支払い方の変更だけでも未保存・競合・結果不明を識別する。
+{
+  const s: Snapshot = { ...snapshot, fieldStates: [{ ...row, field_key: "wish_car", choice_codes: ["maintain"] }],
+    assumptions: { carPaymentCode: "cash", wantDetails: { car: { budgetYen: 123, note: "旧" } },
+      wishTiming: { car: "within_1y" } } };
+  const f = readPlan(s).fields.wish_car;
+  const d = startDraft(f);
+  assert.equal(d.carPaymentCode, "cash");
+  assert.equal(inspectDraft(f,actual.wish_car,d).dirty,false);
+  const def = actual.wish_car;
+  for (const carPaymentCode of ["cash","loan_3y","loan_5y","loan_7y",null] as const) {
+    const draft = { ...d, carPaymentCode };
+    const built = buildChange(f,def,draft).change!;
+    assert.deepEqual(built.value,{ budget_yen:123, timing_code:"within_1y", car_payment_code:carPaymentCode });
+    assert.equal(inspectDraft(f,def,draft).dirty,carPaymentCode !== "cash");
+    const saved = previewSnapshot(s,"wish_car",built)!;
+    assert.equal(saved.assumptions.carPaymentCode,carPaymentCode ?? undefined);
+    assert.equal(Object.hasOwn(saved.assumptions,"carPaymentCode"),carPaymentCode !== null);
+    assert.equal(saved.assumptions.wantDetails!.car!.note,"旧");
+    const next = readPlan(saved).fields.wish_car;
+    assert.equal(startDraft(next).carPaymentCode,carPaymentCode);
+    assert.equal(resolveUncertain(f,{...next,version:8},built),"same");
+    if (carPaymentCode !== "cash") {
+      assert.equal(resolveUncertain(f,{...f,version:8},built),"compare");
+      assert.equal(saveBasis(s,{...saved,plan:{id:"p",version:9}},f),null);
+    }
+  }
+  assert.equal(buildChange(f,def,{...d,carPaymentCode:"bad" as never}).change,null);
+  assert.equal(buildChange(home,housing,{...initial,carPaymentCode:"cash"}).change,null);
+  const change = buildChange(f,def,d).change!;
+  assert.equal(previewSnapshot(s,"wish_travel",change),null);
+  for (const draft of [{...d,codes:["no_car"]},answer(d,"undecided")]) {
+    const hidden = buildChange(f,def,draft).change!;
+    assert.equal(hidden.value,undefined);
+    const after = previewSnapshot(s,"wish_car",hidden)!;
+    assert.deepEqual(after.assumptions,s.assumptions);
+    const field = readPlan(after).fields.wish_car;
+    assert.equal(resolveUncertain(f,{...field,version:8},hidden),"same");
+    assert.equal(resolveUncertain(f,{...field,version:8,carPaymentCode:null},hidden),"compare");
+  }
+  for (const state of ["unset","unknown"] as const) {
+    const clear = buildChange(f,{ ...def,unknown:true },answer(d,state)).change!;
+    assert.equal(clear.value,undefined);
+    assert.deepEqual(previewSnapshot(s,"wish_car",clear)!.assumptions,{wantDetails:{car:{note:"旧"}}});
+  }
+  assert.deepEqual(previewSnapshot(s,"wish_car",{ state:"confirmed", choice_codes:["maintain"] })!.assumptions,
+    {wantDetails:{car:{note:"旧"}}});
 }
