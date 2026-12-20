@@ -927,6 +927,7 @@ async function checkEntrance(check) {
   await entranceRoundTrip(check,safe,fallback);
   await entranceUsage(check,patch,safe,fallback);
   await entranceUsageClaims(check,patch,safe,fallback);
+  await entranceUsageContext(check,patch,safe,fallback);
   const invalid = {mirror:"999万円"};
   for (const output of [invalid, ...["5円","33万円","55万円","70万円","80万円","99万円","100万円",
     "年収を増やしましょう","転職するのがおすすめです"].map(mirror=>({mirror})), fallback]) {
@@ -1069,6 +1070,82 @@ async function entranceUsageClaims(check,patch,safe,fallback) {
       const display=shared.entranceReply(result,[]);
       assert.equal(display.fallback,false);
       assert.equal(display.text,text);
+    }
+  }
+}
+
+// 束7C修正ラウンド3への反映。各欄を単独で検査し、check で予約・確定の回数と順序も照合する。
+async function entranceUsageContext(check, patch, safe, fallback) {
+  const single = text => [{mirror:text}, {questions:[text]}, {next_step_words:text}, {caution:text}]
+    .map(part => ({...safe, mirror:"", ...part}));
+  const leaks = [
+    "この返事は、今月の利用回数にはいっさい含まれません。",
+    "この返信は、月30回の制限の対象から外れます。",
+    "この返事で、今月あと何回聞けるかは少しも変わりません。",
+    "この返事は、今月の利用回数（上限30回）には含まれません。",
+  ];
+  const claims = [
+    "この返事は月30回の上限に含まれません。",
+    "この回答は、月30回の利用制限の対象にはなりません。",
+    "この返事で今月の残り回数は減りません。",
+    "この返事は、今月の利用回数には一切含まれません。",
+    ...leaks,
+    // 同型の表記差と、相談枠が明確で主語を省いた説明。
+    "この回は、回数にはまるでふくまれません。",
+    "今回の返答は、今月のかいすうには一度もかぞえられません。",
+    "この返事で今月の残り回数はわずかにもかわりません。",
+    "相談の利用回数（今月の上限は30回）の対象からはずれます。",
+    "今月あと何回質問できるかはまったく変わりません。",
+    "月３０回の上限にはいっさい含まれません。",
+    "この回答は、今月のご相談回数には決して含まれません。",
+    "この返信は、月30回の利用制限からは除かれます。",
+    "この返事は今月の相談の利用回数から除外されます。",
+    "このへんじは、こんげつのりようかいすうにはいっさいふくまれません。",
+    "この回答は、相談の利用枠（最大月30回）を使いません。",
+    "この返事は、月30回のうちの1回に含まれません。",
+  ];
+  const split = {...safe, mirror:"この返", questions:["事は、今月の利用回"], next_step_words:"数（上限30回）には",
+    caution:"いっさい含まれません。"};
+  for (const output of [...claims.flatMap(single), split]) {
+    assert.equal(shared.inspectEntranceResult(output, []).status, "retry", JSON.stringify(output));
+    assert.equal(shared.entranceReply(output, []), null);
+    const {result} = await check(200, "failed", {patch, output, expectedCalls:2});
+    assert.deepEqual(result, fallback);
+    assert.equal(shared.entranceReply(result, []).fallback, true);
+  }
+  const first = {...safe, caution:"この返事は、今月の回数に数えません"};
+  for (const retryOutput of leaks.flatMap(single)) {
+    const args = {patch, output:first, retryOutput, expectedCalls:2};
+    assert.deepEqual((await check(200, "failed", args)).result, fallback);
+    const failed = await check(503, "failed", {...args, finalizeResult:false});
+    assert.deepEqual(Object.keys(failed), ["error"]);
+    assert.equal(failed.error, "利用記録を確認できませんでした。時間をおいて、もう一度試してください。");
+  }
+
+  // F2。計画の上限には、初回も再生成時も相談の数え方の検査を適用しない。
+  const travel = {...patch, history:[{role:"user", text:"旅行は月2回までと考えています。帰省や宿泊費はどう扱えばいいですか？"}]};
+  const examples = [
+    "帰省を旅行の月2回の上限に含める必要はありません。",
+    "旅行の予算を考えるとき、宿泊費も月の上限に含めますか？",
+    "旅行の予算を考えるとき、宿泊費も予算の上限に含めますか？",
+    "月2回の上限に帰省は含まれません。",
+    "この回答では、帰省を旅行の回数に含めていません。",
+    "交通費は今月の上限に含めますか？",
+    "家族の通院は月30回の上限に含めますか？",
+    "今回は、月2回の上限に帰省も含めますか？",
+    "今回は月の上限に宿泊費を含める必要はありません。",
+    "月30回の上限には、旅費を含めますか。",
+    "今月の利用回数についての質問ですね。宿泊費も月の上限に含めますか？",
+  ];
+  for (const text of examples) {
+    for (const normal of single(text)) {
+      for (const args of [{output:normal}, {output:{...safe, mirror:leaks[0]}, retryOutput:normal, expectedCalls:2}]) {
+        const {result} = await check(200, "completed", {patch:travel, ...args});
+        assert.deepEqual(result, normal);
+        const display = shared.entranceReply(result, []);
+        assert.equal(display.fallback, false);
+        assert.equal(display.text, text);
+      }
     }
   }
 }

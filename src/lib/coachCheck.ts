@@ -238,46 +238,56 @@ export function entranceAmounts(answers: { text: string }[], history: Message[])
 }
 
 // 保証するのは、「この返事が今月の回数に数えられるかどうかについて、サーバーの確定結果と矛盾する自然な言い回しの説明を、completed の返事に表示しない」ことである。
-// 再レビューで再現された表現群（R1の4表現と前回3変種）と同型の主張は、すべて保証の対象に含める。
+// 再現された表現群（前回3変種、R1の4表現、F1の追加プローブで拒否できた4文と通過した4文）と同型の主張は、すべて保証の対象に含める。
 // それを超える意味的な言い換えの完全な捕捉は、機械検査の限界として残余リスクに記録し、束8の実AI確認で観察する。
 function usageClaimPattern() {
-  const reply = "(?:(?:この|今回の|こちらの|本)(?:返事|返信|回答|応答|返答|やりとり|やり取り|相談|質問|メッセージ)(?:の?分)?|今回(?:の?分|(?!の)))";
-  const month = "(?:今月|月間|毎月|月ごと|月あたり|月当たり|月|ひと月|[1一][かカヶ]月)(?:分)?[のに]?";
-  const times = "[0-9一二三四五六七八九十百]+回(?:分)?";
-  const service = "(?:ご?利用|使用|相談|チャット|壁打ち|送信|返信|質問|返答)(?:可能)?の?";
-  const limit = "(?:回数(?:制限|上限)?|枠|上限|制限|限度|カウント)";
-  const remaining = "残り?の?";
-  const ask = "(?:聞ける|きける|話せる|使える|(?:相談|質問|利用)できる)";
-  const available = `${month}は?(?:あと|後|残り)?(?:何回(?:まで)?${ask}か|${ask}回数)`;
-  const allowance = `(?:${remaining})?(?:${service})?${limit}`;
-  const monthly = `${month}(?:${times}(?:まで)?(?:の|という)?)?${allowance}`;
-  // 「車の利用回数」など別の対象に属する回数は、相談の枠とみなさない。
-  const usage = `(?<!の)(?:${service}${limit}|${remaining}${allowance})`;
-  const quota = `(?:${monthly}|${available}|${usage})(?:${times}|の残り)?`;
+  const response = "(?:返事|へんじ|返信|へんしん|回答|かいとう|応答|返答|やりとり|やり取り|相談|質問|回(?!数|答)|メッセージ)";
+  const reply = `(?:(?:この|今回の|こちらの|本)${response}(?:の?分)?|今回の?分)`;
+  const particle = "(?:に|で|を|が|の|から|へ|として)?[はも]?[、,]?";
+  const month = "(?:今月|こんげつ|月間|毎月|月ごと|月あたり|月当たり|月|ひと月|[1一][かカヶ]月)(?:分)?[のに]?";
+  const times = "(?:回数|かいすう)";
+  const limit = `(?:${times}|枠|わく|上限|じょうげん|制限|せいげん|限度|カウント|かうんと)`;
+  const service = "(?:ご?相談|そうだん|チャット|壁打ち|送信|返信|ご?質問|返答)";
+  const use = "(?:ご?利用|りよう|使用)";
+  const remaining = "(?:残り|のこり|残)の?";
+  const ask = "(?:聞ける|きける|話せる|(?:相談|質問)できる)";
+  const available = `(?:あと|後|残り)?(?:(?:何回|なんかい)(?:まで)?${ask}か|${ask}${times})`;
 
-  // 対象から述語までは助詞・回数単位などに限定する。別の話題の「回数」「含める」は結び付けない。
-  const particle = "(?:に|で|を|が|の|から|へ|として|のうちの?)?[はも]?";
-  const one = "(?:[1一]回(?:分)?(?:の利用)?|[1一]つ)";
-  const qualifier = "(?:一切|まったく|全く|特に)?";
-  const count = "(?:数え(?!方)|かぞえ(?!方)|カウント|かうんと|不?算入|加算|計上|消費(?!税|額|者)|ノーカン)";
-  const inclusion = "(?:対象(?:外|[にとで][なはもす])|該当|含[まめみむん]|入[らりるれっ])";
-  const effect = "(?:減[らりるっ]|差し引|使[ういわ]|影響|変わ[りらるっ]|変化|そのまま|変更[はが]?あり)";
-  const claim = `${particle}(?:${one}${particle})?${qualifier}(?:${count}|${inclusion}|${effect})`;
+  // 明示された返事に直接続く数え方。「この質問では旅行の回数を…」のように別の対象を挟まない。
+  const unit = "(?:[1一]回(?:分)?|[1一]つ)";
+  const serviceLimit = `(?:${service}(?:の?${use})?|${use})(?:可能)?の?${limit}`;
+  const allowance = `(?:${remaining})?(?:${serviceLimit}|${limit})`;
+  const frequency = "(?:[0-9一二三四五六七八九十百]+回(?:まで|のうち)?の?)";
+  const explicit = `${reply}${particle}(?:${month}|今回の)?${frequency}?(?:${allowance}|${available}|${remaining}|${unit}|今月分)`;
+
+  // 案A。主語省略時は相談・利用の枠、聞ける回数、または相談の月30回枠と分かる場合だけ。
+  // 文頭・読点の直後に限り、「車の利用回数」「旅行の月2回の上限」「宿泊費も月の上限」は拾わない。
+  const monthlyLimit = `${month}(?:30|三十)回(?:まで)?(?:の|という)?(?:${allowance}|${use})`;
+  const implied = `(?:^|[、,])(?:${monthlyLimit}|(?:${month}は?)?(?:(?:${remaining})?${serviceLimit}|${available}))`;
+
+  // 名詞と述語を同じ文で結ぶ。間の副詞や括弧内の補足を列挙せず、別の話題にはつなげない。
+  const count = "(?:(?:数え|かぞえ)(?!方|かた)|カウント|かうんと|不?算入|加算|計上|消費(?!税|額|者)|ノーカン)";
+  const inclusion = "(?:(?:対象|たいしょう)(?:外|がい|[にとで][なはもす])|該当|(?:含|ふく)[まめみむん]|(?:入|はい)[らりるれっ])";
+  const exclusion = "(?:枠外|除外|じょがい|(?:除|のぞ)[かきくい]|(?:外|はず)[れしさす])";
+  const effect = "(?:(?:減|へ)[らりるっ]|差し引|(?:使|つか)[ういわ]|影響|えいきょう|(?:変|か)わ[りらるっ]|変化|そのまま|変更[はが]?あり)";
+  const predicate = `(?:${count}|${inclusion}|${exclusion}|${effect})`;
+  // 「旅費を含める」のような別の目的語を越えない。枠を先に述べ、返事を後ろに置く語順にも対応。
+  const note = /(?:\([^()]*\))?/.source;
+  const claim = `${note}(?!について|に関し)${particle}(?:${reply}${particle})?(?:(?!ですが|ませんが)[^を]){0,48}?${predicate}`;
   return new RegExp([
-    `${quota}(?:${particle}${reply})?${claim}`,
-    // 「月1回に減らす」など暮らしの頻度だけでは落とさない。
-    `${month}${times}(?:まで)?(?:の${service})?${particle}${qualifier}(?:${count}|含まれ|対象外)`,
-    // 単なる「回数」「上限」「1回」は、返事自身に直接つながる場合に限る。
-    `${reply}${particle}(?:${allowance}|今月の?残り|${one})${claim}`,
-    `${reply}${particle}(?:今月分${particle})?${qualifier}${count}`,
+    `(?:${explicit}|${implied})${claim}`,
+    `${reply}${particle}[^をがのは]{0,24}?${count}`,
   ].join("|"));
 }
 
 const usageClaim = usageClaimPattern();
-function mentionsUsage(text: string) {
-  // 欄の途中で分割された主張も検査する。文末は残し、別の文の述語につなげない。
-  const plain = text.normalize("NFKC").replace(/[\s\p{Cf}\p{M}、,「」『』*]/gu, "");
-  return usageClaim.test(plain);
+function mentionsUsage(parts: (string | null)[]) {
+  // 各欄の先頭から検査し、複数欄に分割された一文も拾う。別の文の主語・述語は結び付けない。
+  const fields = parts.filter(Boolean);
+  return fields.some((_, index) => {
+    const plain = fields.slice(index).join("").normalize("NFKC").replace(/[\s\p{Cf}\p{M}「」『』*]/gu, "");
+    return plain.split(/[。!?.]/).some(sentence => usageClaim.test(sentence));
+  });
 }
 
 // 入口では提案自体が対象外。提案の text も本文検査や次の履歴に混ぜない。
@@ -287,7 +297,7 @@ export function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
   const checked = inspectCoachResult(body, allowed, null);
   if (checked.status !== "ok") return checked;
   const { mirror, questions, next_step_words, caution } = checked.result;
-  return mentionsUsage([mirror, ...questions, next_step_words, caution].join(""))
+  return mentionsUsage([mirror, ...questions, next_step_words, caution])
     ? { status: "retry" } as const : checked;
 }
 
