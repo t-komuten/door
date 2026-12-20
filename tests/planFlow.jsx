@@ -1372,7 +1372,8 @@ async function outputTests(App) {
 // 束7B。合成の応答と実際の画面操作で、書き込み先と送信本文を別々に検査する。
 async function chatTests(App) {
   const requests = [], writes = [];
-  let answer, remaining = 17, uncertain = false;
+  // 文言裁定後の表示と、同意・再送・保存の各条件を実画面で固定する。
+  let answer, remaining = 17, limit = 23, reads = 0, uncertain = false;
   const safe = {mirror:"いまの考えを受け取りました。", questions:["どこが気になりますか？"],
     caution:null, next_step_words:"", proposal:null};
   const living = {kind:"amount", field_key:"monthly_living", yen:350000};
@@ -1385,7 +1386,10 @@ async function chatTests(App) {
   }};
   window.synthetic.rpc = (name,args)=>{
     if(name==="document_prompt_available") return rpc(name,args);
-    if(name==="my_ai_usage") return Promise.resolve(ok([{kind:"extract",remaining:6},{kind:"coach",remaining}]));
+    if(name==="my_ai_usage") {
+      reads++;
+      return Promise.resolve(ok([{kind:"extract",remaining:6,monthly_limit:10},{kind:"coach",remaining,monthly_limit:limit}]));
+    }
     writes.push({name,...args});
     if(name!=="apply_field_change") return Promise.resolve(ok(null));
     if(uncertain) return Promise.resolve(ok(null));
@@ -1401,9 +1405,14 @@ async function chatTests(App) {
   };
   const open=async(label="D.O.O.R.と話す")=>{
     await click(label);
-    await wait(()=>$(".coach-screen") && text().includes("今月はあと"),"server usage");
+    await wait(()=>$(".coach-screen") && text().includes("今月の残り　"+remaining+"回"),"server usage");
+    const note=$(".coach-note");
+    check(note.querySelectorAll("p").length===3 && note.querySelectorAll("strong").length===1 &&
+      note.querySelector("p:first-child strong").textContent==="変わるのは、承認カードであなたが1項目ずつ承認したときだけです。" &&
+      note.textContent.includes("別の利用者でログインし直すと消えます。") && !note.textContent.includes("30回"),"consent text");
+    if($(".coach-chips")) await wait(()=>!$(".coach-chips button").disabled,"notice presented");
     check(!$(".tabs") && !$(".coach-screen [aria-label*=閉じる]") && text().includes("55日間") &&
-      text().includes("データベースに会話本文を保存しません") && !text().includes("monthly_"),"private chat");
+      text().includes("会話の本文をデータベースに保存しません") && !text().includes("monthly_"),"private chat");
     check($(".coach-input").getBoundingClientRect().bottom<=innerHeight+1 &&
       $(".coach-log").scrollWidth<=$(".coach-log").clientWidth,"chat viewport");
   };
@@ -1429,7 +1438,7 @@ async function chatTests(App) {
     await start(App);
     await click("まとめへ");
     await open();
-    check($(".coach-input textarea").disabled && text().includes("材料になる数字") && !requests.length,"empty");
+    check($(".coach-input textarea").disabled && text().includes("話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。") && !requests.length,"empty");
     await back();
     await tab("やること");
     check(!text().includes("話して残したこと"),"no empty card");
@@ -1442,6 +1451,32 @@ async function chatTests(App) {
     check(!$(".coach-turn") && !$(".coach-approval") && !$(".coach-input textarea").value,"fresh chat");
     return;
   }
+  // 提供元側の段落がまだ見えていなければ、残数取得済みでもチップ・入力・送信を開けない。
+  const clip=document.createElement("style");
+  clip.textContent=".coach-note p:last-child { margin-top: 100vh; }";
+  document.head.append(clip);
+  await click("D.O.O.R.と話す");
+  await wait(()=>text().includes("今月の残り　17回"),"loaded before notice");
+  await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+  check($(".coach-note p:last-child").getBoundingClientRect().top>innerHeight &&
+    $(".coach-chips button").disabled && $(".coach-input textarea").disabled && $(".coach-input button").disabled,"notice gate");
+  $(".coach-chips button").click();
+  type($(".coach-input textarea"),"同意前");
+  await tick();
+  $(".coach-input").requestSubmit();
+  await tick();
+  check(!requests.length,"no early send");
+  clip.textContent=".coach-log { flex: 0 0 130px; } .coach-note p { font-size: 20px; max-width: 240px; }";
+  const area=$(".coach-log");
+  check($(".coach-note p:nth-child(2)").offsetHeight>area.clientHeight && $(".coach-chips button").disabled,
+    "large text requires scrolling");
+  for(let i=0;i<25 && $(".coach-chips button").disabled;i++) {
+    area.scrollTop+=50;
+    await new Promise(done=>requestAnimationFrame(done));
+  }
+  await wait(()=>!$(".coach-chips button").disabled,"all paragraphs shown");
+  clip.remove();
+  await back();
   const links=[
     ["D.O.O.R.と話す","monthly_step","「合成の場面」——",3],
     ["この数字について話す","target_income","今の年収は720万円（回答）",3],
@@ -1478,11 +1513,12 @@ async function chatTests(App) {
   await wait(()=>requests.length===calls+1 && $(".coach-typing"),"keyboard send");
   remaining=9;
   await finish({...safe,proposal:living});
-  check(text().includes("月38万円 → 月35万円") && text().includes("計算し直すと") &&
-    text().includes("今月はあと9回") && requests.at(-1).history[1].role==="assistant","card and usage");
+  check(text().includes("月38万円 → 月35万円") && /承認すると、必要な年収は 約[0-9,万億]+円 → 約[0-9,万億]+円 になります。ほかの項目は変わりません。承認するまで、計画は変わっていません。/.test(text()) &&
+    text().includes("今月の残り　9回") && requests.at(-1).history[1].role==="assistant","card and usage");
   check(document.querySelectorAll(".coach-keep").length===2 && !$(".coach-reply button"),"own sentences only");
   await click("変えない");
-  check(!$(".coach-approval") && JSON.stringify(data)===baseline && writes.length===0,"decline");
+  check(!$(".coach-approval") && JSON.stringify(data)===baseline && writes.length===0 &&
+    text().includes("変えていません。続けたい暮らしは、月38万円のままです。話の続きは、そのまま書いてください。"),"decline");
   await send("もう一度");
   await finish({...safe,proposal:living});
   await back();
@@ -1500,18 +1536,17 @@ async function chatTests(App) {
   await finish({...safe,proposal:living});
   check(!writes.length && JSON.stringify(data)===baseline,"unchanged before approval");
   await click("承認して変える");
-  await wait(()=>text().includes("変えました。"),"approved");
+  await wait(()=>text().includes("続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。"),"approved");
   check(writes.length===1 && writes[0].p_field_key==="monthly_living" && writes[0].p_change.value.yen===350000 &&
     writes[0].p_expected_plan_version===1 && writes[0].p_expected_field_version===1,"single change");
-  const approve=(line)=>click("この一文を残す",line+" .coach-keep button");
-  await approve(".coach-turn");
-  await wait(()=>text().includes("この一文だけ残します"),"toast");
-  check(text().includes("残した一文です") && text().includes("前の一文と置き換わります。"),"replacement notice");
+  await click("この一文を残す",".coach-turn .coach-keep button");
+  await wait(()=>text().includes("この一文を残しました。まとめと、やることタブに出ます。"),"toast");
+  check(text().includes("残した一文です") && text().includes("この一文に入れ替える"),"replacement notice");
   const selected="あ".repeat(499)+"🌱";
   await send(selected);
   await finish();
-  await approve(".coach-turn:last-of-type");
-  await wait(()=>data.plans.assumptions.chatSentence===selected,"500 saved");
+  await click("この一文に入れ替える",".coach-turn:last-of-type .coach-keep button");
+  await wait(()=>data.plans.assumptions.chatSentence===selected && text().includes("前の一文と入れ替えました。まとめと、やることタブに出ます。"),"500 saved");
   check(writes.length===3 && writes[2].p_expected_field_version===1 && writes[2].p_expected_plan_version===3,"replace");
   await send(selected+"い");
   await finish();
@@ -1520,11 +1555,14 @@ async function chatTests(App) {
   check($(".mp-next").textContent.includes(selected) && !$(".mp-hero").textContent.includes(selected),"sentence location");
   await tab("やること");
   check(text().includes("話して残したこと") && text().includes("続けたい暮らしを、月35万円に変えた") &&
+    text().includes("ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。") &&
     text().split(selected).length===2 && !text().includes("月35万円にする"),"only saved summary");
   await tab("まとめ");
   await open();
   await send("合成の会話");
+  check(!$(".coach-keep"),"not selectable before success");
   await finish({...safe,proposal:step});
+  check(button("この一文に入れ替える") && !text().includes("承認すると、必要な年収は"),"previous sentence and no impact");
   await click("自分の言葉に直してから決める");
   type($(".coach-approval textarea"),"自分で直した一歩");
   await tick();
@@ -1536,7 +1574,7 @@ async function chatTests(App) {
   await click("最新の内容を読み込む");
   await wait(()=>text().includes("保存されていませんでした"),"not committed");
   await click("承認して変える");
-  await wait(()=>text().includes("変えました。"),"step saved");
+  await wait(()=>text().includes("自分で直した一歩に変えました。"),"step saved");
   const d=new Date();
   check(writes[4].p_field_key==="next_step" && writes[4].p_change.value.text==="自分で直した一歩" &&
     writes[4].p_change.value.month===d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"),"step month");
@@ -1548,20 +1586,25 @@ async function chatTests(App) {
     writes.every(w=>w.name==="apply_field_change" && w.p_change.origin==="chat" && w.p_change.state==="confirmed"),"direct only");
   await send("￥40万 3");
   await finish({...safe,caution:"400,003円です"});
-  check(!text().includes("400,003円") && text().includes("返事の内容を確認"),"caution rejected");
+  check(!text().includes("400,003円") && text().includes("壁打ちで止まりました。少し待って、もう一度試してください。"),"caution rejected");
   await send("自分の発言");
   await finish({...safe,proposal:{...step,text:"転職すべきですから、準備しましょう"}});
   check(!text().includes("転職すべき") && !$(".coach-approval"),"directive");
   await send("定型の確認");
   await finish({mirror:"数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。",
     next_step_words:"決めたことを一つ、「やること」に書いてみてください。",questions:[],caution:null});
-  check(text().includes("定型の文") && text().includes("ギャップは事実"),"fallback");
-  for(const msg of ["別のAI処理が実行中です。完了までお待ちください。",
+  check(!text().includes("定型の文") && text().includes("ギャップは事実") &&
+    !$(".coach-turn:last-of-type button") && !$(".coach-turn:last-of-type [role=alert]"),"fallback unchanged");
+  for(const msg of ["壁打ちで止まりました。少し待って、もう一度試してください。",
+      "利用記録を確認できませんでした。時間をおいて、もう一度試してください。",
+      "別のAI処理が実行中です。完了までお待ちください。",
       "短時間に試した回数が多すぎます。時間をおいてください。",null]) {
     await send("失敗しても見える");
     answer({error:msg?{context:Response.json({error:msg})}:{}});
     await wait(()=>!$(".coach-typing") && text().includes(msg??"通信で止まりました"),"failure");
-    check(text().includes("失敗しても見える") && text().includes("あと9回"),"no local debit");
+    check(text().includes("失敗しても見える") && text().includes("今月の残り　9回") &&
+      $(".coach-turn:last-of-type [role=alert]").textContent===(msg??"通信で止まりました。少し待って、もう一度試してください。") &&
+      !$(".coach-turn:last-of-type .coach-keep") && button("もう一度送る",".coach-turn:last-of-type button"),"failure and usage");
   }
   await back();
   await open();
@@ -1577,7 +1620,39 @@ async function chatTests(App) {
   answer(ok({error:"今月の壁打ち上限に達しました。"}));
   await wait(()=>$(".coach-input textarea").disabled && !$(".coach-typing") && text().includes("上限に達しました"),"limit");
   check(!JSON.stringify([writes,data,localStorage,sessionStorage,location.href,history.state]).includes("合成の会話"),"no transcript");
+  await wait(()=>text().includes("今月の返事は、上限の23回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。"),"server limit");
   remaining=8;
+  await back();
+  await open();
+  const originalRequest=await send("再送する発言");
+  remaining=null;
+  answer({error:{}});
+  const unknown="残りの回数を確かめられませんでした";
+  await wait(()=>$(".coach-top [role=status]").textContent===unknown && button("もう一度送る"),"usage unknown");
+  remaining=7;
+  const newer=await send("後の発言");
+  check(newer.history.length===1 && newer.idempotencyKey!==originalRequest.idempotencyKey,"new send");
+  await finish();
+  const beforeRetry=reads;
+  type($(".coach-input textarea"),"送っていない入力");
+  await tick();
+  const retry=async()=>{
+    const count=requests.length;
+    const b=button("もう一度送る");
+    b.click(); b.click();
+    await wait(()=>requests.length===count+1 && $(".coach-typing"),"single retry");
+    check(JSON.stringify(requests.at(-1))===JSON.stringify(originalRequest) &&
+      $(".coach-input textarea").value==="送っていない入力" && document.querySelectorAll(".coach-turn").length===2 &&
+      !$(".coach-typing").closest(".coach-turn").querySelector(".coach-keep"),"same payload/key, no duplicate");
+  };
+  await retry();
+  answer({error:{context:Response.json({error:"この送信は処理中です。"},{status:409})}});
+  await wait(()=>text().includes("この送信は処理中です。") && text().includes("今月の残り　7回"),"existing key");
+  await retry();
+  remaining=6;
+  await finish();
+  check(reads===beforeRetry+2 && text().includes("今月の残り　6回") && !button("もう一度送る") &&
+    document.querySelectorAll(".coach-keep button").length===2,"retried in place");
   await back();
   await open();
   await send("利用者を切り替える");

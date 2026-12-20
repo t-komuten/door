@@ -3,7 +3,7 @@ import { buildCoachMaterials, type CoachMaterials } from "./coachMaterials";
 import { fieldDisplay, moneyText, shortName, type Definition } from "./fieldDisplay";
 import { futureDefinitions } from "./fieldDefinitions";
 import { buildChange, enter, previewSnapshot, startDraft, warnings } from "./fieldSave";
-import { pending, usable } from "./moneyAmounts";
+import { minimumText, pending, usable } from "./moneyAmounts";
 import { moneySummary, type MoneySummary } from "./moneySummary";
 import { readPlan } from "./readAdapter";
 import { EMPTY_PROFILE, type Snapshot } from "./userData";
@@ -79,6 +79,17 @@ export function opening(topic: Topic, m: MoneySummary, materials: CoachMaterials
   }
 }
 
+// moneySummary の不足判定と同じ正本を使う。複数の不足や逆算の対象外では一つに絞らない。
+export function emptyConversation(m: MoneySummary) {
+  if (!m.retired && !m.emptyExpenses) {
+    if (m.age === null && m.livingMonthlyYen !== null)
+      return "話を始めるには、年齢が要ります。いまの私の「" + m.defs.age.heading + "」で入れると、ここで話せるようになります。";
+    if (m.age !== null && m.livingMonthlyYen === null)
+      return "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。";
+  }
+  return "話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。";
+}
+
 function currentValue(m: MoneySummary, key: Item) {
   const display = fieldDisplay(m.f[key], definition(m, key));
   return display.value || display.badge || "まだ";
@@ -117,8 +128,12 @@ export function approval(snapshot: Snapshot, m: MoneySummary, month: string, pro
   const change = built.change && { ...built.change, origin: "chat" as const, state: "confirmed" as const };
   const preview = change && def.calculated && previewSnapshot(snapshot, key, change);
   const after = preview ? moneySummary(preview, month) : null;
-  const required = after?.income?.required && after.result.actual?.requiredYen !== m.result.actual?.requiredYen
-    ? after.income.required : null;
+  const beforeYen = m.income?.required && m.result.actual?.requiredYen;
+  const afterYen = after?.income?.required && after.result.actual?.requiredYen;
+  // 切り上げで前後が同額に見えないよう、互いの実額とも比較する。
+  const required = beforeYen && afterYen && beforeYen !== afterYen
+    ? { before: minimumText(beforeYen, afterYen, m.input.currentIncomeYen),
+        after: minimumText(afterYen, beforeYen, after.input.currentIncomeYen) } : null;
   return { key, title: name(m, key), current: currentValue(m, key), candidate,
     notes: warnings(f, def, draft), required, change, error: built.error };
 }

@@ -200,7 +200,7 @@ export function Actions(props: MoneyProps) {
         <h2>話して残したこと</h2>
         {sentence && <p className="mp-words">「{sentence}」</p>}
         {changes.length > 0 && <ul>{changes.map(line => <li key={line}>{line}</li>)}</ul>}
-        <small>会話の本文は残していません。承認した変更と、選んだ一文だけです。</small>
+        <small>ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
       </section>}
       <Values view={view} />
     </>;

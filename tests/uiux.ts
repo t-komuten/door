@@ -144,8 +144,19 @@ assert.equal(/localStorage|sessionStorage|indexedDB|console\.|navigator\.|fetch\
 assert.ok(chatScreen.includes('client.save(snapshot, "chat_sentence"') && chatScreen.includes('client.save(snapshot, card'));
 assert.ok(app.includes("inspectCoachResult(raw, allowed, itemKey)") && app.includes("coachAmounts(materials.numbers, history)"));
 assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase.ts","utf8").includes("coachEnabled = false"));
-for (const phrase of ["データベースに会話本文を保存しません", "送った内容が55日間残ります。この分は、D.O.O.R.では消せません。"]) {
-  assert.ok(chatScreen.includes(phrase) && readFileSync("src/components/DataHandling.tsx","utf8").includes(phrase));
+// 束7Bの文言裁定。会話本文と未承認の提案の扱いを、それぞれの確定文言で固定する。
+const handling = readFileSync("src/components/DataHandling.tsx","utf8");
+assert.ok(chatScreen.includes("D.O.O.R.の側では、会話の本文をデータベースに保存しません。"));
+for (const phrase of [
+  "承認していないAI下書きは画面の中だけにあり、再読み込みで消えます",
+  "「D.O.O.R.と話す」の会話について",
+  "話すたびに、あなたが書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。",
+  "D.O.O.R.の側では、会話の本文と、承認していない提案を、データベースに保存しません。",
+  "残るのは、承認カードであなたが承認した変更と、あなたが選んだ一文（1つだけ）です。新しく一文を選ぶと、前の一文と入れ替わります。",
+]) assert.ok(handling.includes(phrase),phrase);
+assert.ok(!handling.includes("壁打ちの結果") && !/数えていません|月30回/.test(chatScreen));
+for (const phrase of ["画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直す", "送った内容が55日間残ります。この分は、D.O.O.R.では消せません。"]) {
+  assert.ok(chatScreen.includes(phrase) && handling.includes(phrase));
 }
 
 // ロゴのみ。旧入口が再接続されても人物入り画像を到達可能にしない。

@@ -23,10 +23,11 @@ export async function extractDocument(submit: Submit, kind: DocKind, file: File,
 
 export async function coach(
   submit: Submit, topic: Topic, { numbers, words }: CoachMaterials, history: ReturnType<typeof coachHistory>,
+  idempotencyKey: string,
 ): Promise<CoachResult> {
   const { result } = await invoke<{ result: CoachResult }>(submit, "coach", {
     topic: topic.topic, ...(topic.topic === "item" && { item_key: topic.item_key }),
-    numbers, words, consent: true, idempotencyKey: crypto.randomUUID(),
+    numbers, words, consent: true, idempotencyKey,
     history: coachHistory(history).map(({ role, text }) => ({ role, text })),
   });
   return result;

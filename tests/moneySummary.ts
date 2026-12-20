@@ -3,7 +3,7 @@ import { NUMBER_SPECS, parseNumberInput } from "../src/lib/format";
 import { projectAssetsBreakdown } from "../src/lib/calc";
 import { answer, controls, enter, inspectDraft, previewSnapshot, startDraft, type Draft } from "../src/lib/fieldSave";
 import { canDiscuss } from "../src/lib/coachCheck";
-import { approval, materialsFor, opening, savedConversation } from "../src/lib/coachPlan";
+import { approval, emptyConversation, materialsFor, opening, savedConversation } from "../src/lib/coachPlan";
 import { FIELD_KEYS, FIELD_CODE_RULES, type FieldStateRow } from "../src/lib/fieldStates";
 import { calculateLifePlan } from "../src/lib/lifePlanMapping";
 import { incomeFigures, minimumText, usable } from "../src/lib/moneyAmounts";
@@ -618,6 +618,21 @@ for (const state of ["undecided","unset"] as const) {
   const materials = materialsFor(noAge,view(noAge));
   assert.deepEqual(materials.numbers,{current_income_yen:5000000});
   assert.equal(approval(noAge,view(noAge),month,{kind:"amount",field_key:"monthly_living",yen:350000}).required,null);
+  // 文言裁定。単一の不足だけ入力先を示し、年齢と暮らしの両方が無い時や逆算対象外は絞らない。
+  const generic = "話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。";
+  assert.equal(emptyConversation(view(empty)),generic);
+  assert.equal(emptyConversation(view(sample(null,null,null))),
+    "話を始めるには、年齢が要ります。いまの私の「今の年齢」で入れると、ここで話せるようになります。");
+  assert.equal(emptyConversation(view({...sample(45,null,null),assumptions:{}})),
+    "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。");
+  assert.equal(emptyConversation(view({...sample(65,null,null),assumptions:{}})),generic);
+  const living = (yen:number) => approval(s,m,month,{kind:"amount",field_key:"monthly_living",yen}).required;
+  assert.equal(living(200000),null);
+  assert.equal(living(0),null);
+  const beforeYen = m.result.actual!.requiredYen;
+  const afterYen = view({...s,assumptions:{monthlyLivingYen:200001}}).result.actual!.requiredYen;
+  assert.ok(beforeYen !== afterYen && minimumText(beforeYen) === minimumText(afterYen));
+  assert.deepEqual(living(200001),{before:minimumText(beforeYen,afterYen),after:minimumText(afterYen,beforeYen)});
   const blank = materialsFor(empty,view(empty));
   assert.deepEqual(blank.numbers,{});
   assert.deepEqual(blank.words,{});

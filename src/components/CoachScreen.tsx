@@ -1,22 +1,30 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { coachHistory, type Proposal } from "../lib/coachCheck";
 import type { CoachMaterials } from "../lib/coachMaterials";
-import { approval, materialsFor, opening, type Topic } from "../lib/coachPlan";
+import { approval, emptyConversation, materialsFor, opening, type Topic } from "../lib/coachPlan";
 import { controls, textError, type FieldClient, type Phase } from "../lib/fieldSave";
 import { pending } from "../lib/moneyAmounts";
 import { localMonth, moneySummary } from "../lib/moneySummary";
 import { NETWORK_ERROR, publicMessage } from "../lib/submission";
+import type { AiUsageSummary } from "../lib/types";
 import type { Snapshot } from "../lib/userData";
 
 type Answer = { text: string; proposal: Proposal | null; fallback: boolean };
+type Usage = Pick<AiUsageSummary, "remaining" | "monthly_limit">;
+type CoachRequest = { materials: CoachMaterials; history: ReturnType<typeof coachHistory>; idempotencyKey: string };
 export type Conversation = {
-  remaining: () => Promise<number | null>;
-  send: null | ((topic: Topic, materials: CoachMaterials, history: ReturnType<typeof coachHistory>) => Promise<Answer | null>);
+  usage: () => Promise<Usage | null>;
+  send: null | ((topic: Topic, materials: CoachMaterials, history: CoachRequest["history"], idempotencyKey: string) => Promise<Answer | null>);
 };
 type Props = {
   snapshot: Snapshot; client: FieldClient; now: Date; conversation: Conversation; topic: Topic; close: () => void;
 };
-type Turn = { user: string; reply?: string; failure?: string; notice?: string };
+type Turn = { user: string; idempotencyKey: string; notice?: string } & (
+  | { status: "sending" }
+  | { status: "failed"; failure: string; retry: CoachRequest }
+  | { status: "success"; reply: string }
+  | { status: "fallback"; reply: string }
+);
 type Saving = { phase: Phase; sentence?: number };
 
 function Bubble({ children }: { children: ReactNode }) {
@@ -40,11 +48,12 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [remaining, setRemaining] = useState<number | null>();
+  const [usage, setUsage] = useState<Usage | null>();
+  const [presented, setPresented] = useState(false);
   const [proposal, propose] = useState<Proposal | null>(null);
   const [editing, edit] = useState(false);
   const [saving, setSaving] = useState<Saving | null>(null);
-  const [toast, notify] = useState(false);
+  const [toast, notify] = useState("");
   const [cardIndex, placeCard] = useState<number>();
   const [selected, select] = useState<number>();
   const active = useRef(false);
@@ -52,17 +61,19 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   const usageRequest = useRef(0);
   const composing = useRef(false);
   const log = useRef<HTMLDivElement>(null);
+  const retrying = useRef<number | undefined>(undefined);
   const card = useMemo(() => proposal && approval(snapshot, m, month, proposal), [proposal, snapshot, m, month]);
   const ui = saving && controls(saving.phase, card?.title ?? "残した一文", true);
   const locked = !!ui?.reload || saving?.phase.kind === "saving" || saving?.phase.kind === "stale";
   const empty = !materials.numberChips.length;
-  const disabled = sending || locked || empty || remaining === undefined || remaining === 0 || !conversation.send;
+  const limit = usage?.remaining === 0;
+  const disabled = !presented || sending || locked || empty || usage === undefined || limit || !conversation.send;
   const sentence = pending(m.f.chat_sentence) ? null : m.f.chat_sentence.text;
 
   async function readRemaining() {
     const request = ++usageRequest.current;
-    const n = await conversation.remaining().catch(() => null);
-    if (active.current && usageRequest.current === request) setRemaining(n);
+    const n = await conversation.usage().catch(() => null);
+    if (active.current && usageRequest.current === request) setUsage(n);
   }
   useLayoutEffect(() => {
     active.current = true;
@@ -70,41 +81,91 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     void readRemaining();
     return () => { active.current = false; };
   }, []);
+  useEffect(() => {
+    // 同意は最初の送信操作。拡大表示で1段落が画面を超えても、スクロールで順に提示できるようにする。
+    if (presented) return;
+    const area = log.current!;
+    const paragraphs = [...area.querySelectorAll(".coach-note p")];
+    const shown = paragraphs.map(() => 0);
+    function measure() {
+      const viewport = area.getBoundingClientRect();
+      const top = Math.max(viewport.top, 0);
+      const bottom = Math.min(viewport.bottom, window.innerHeight);
+      if (top >= bottom || document.hidden) return;
+      paragraphs.forEach((p, i) => {
+        const rect = p.getBoundingClientRect();
+        if (rect.height && rect.top + shown[i] >= top - 1)
+          shown[i] = Math.max(shown[i], Math.min(bottom, rect.bottom) - rect.top);
+      });
+      if (paragraphs.length === 3 && paragraphs.every((p, i) => shown[i] > 0 && shown[i] >= p.getBoundingClientRect().height))
+        setPresented(true);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    paragraphs.forEach(p => observer.observe(p));
+    area.addEventListener("scroll", measure);
+    document.addEventListener("visibilitychange", measure);
+    return () => {
+      observer.disconnect();
+      area.removeEventListener("scroll", measure);
+      document.removeEventListener("visibilitychange", measure);
+    };
+  }, [presented]);
   useLayoutEffect(() => {
-    if (log.current && turns.length) log.current.scrollTop = log.current.scrollHeight;
+    if (!log.current || !turns.length) return;
+    const index = retrying.current;
+    if (index !== undefined && index < turns.length - 1) {
+      log.current.querySelectorAll(".coach-turn")[index]?.scrollIntoView({ block: "nearest" });
+      if (turns[index].status !== "sending") retrying.current = undefined;
+    } else log.current.scrollTop = log.current.scrollHeight;
   }, [turns, ui?.message, editing]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => notify(false), 2600);
+    const timer = setTimeout(() => notify(""), 2600);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  async function send(user: string) {
+  async function send(user: string, retryIndex?: number) {
     if (busy.current || disabled || !user.trim() || !conversation.send) return;
+    const index = retryIndex ?? turns.length;
+    const previous = turns[index];
+    if (retryIndex !== undefined && previous?.status !== "failed") return;
+    // 再送時に後続のやりとり・変更後の計画を混ぜない。失敗中だけ元の送信内容を画面内に保持する。
+    const request = previous?.status === "failed" ? previous.retry : {
+      idempotencyKey: crypto.randomUUID(), materials,
+      history: coachHistory([...turns.filter(t => t.status === "success").slice(-20).flatMap(t =>
+        [{ role: "user", text: t.user }, { role: "assistant", text: t.reply }]), { role: "user", text: user }]),
+    };
+    const turn = { user, idempotencyKey: request.idempotencyKey };
+    function update(next: Turn) {
+      setTurns(list => list.map((t, i) => i === index ? next : t));
+    }
     busy.current = true;
-    setInput("");
+    retrying.current = retryIndex;
+    if (!previous) setInput("");
     setSending(true);
     setSaving(null);
-    setTurns([...turns, { user }]);
-    const history = coachHistory([...turns.filter(t => !t.failure).slice(-20).flatMap(t => t.reply ?
-      [{ role: "user", text: t.user }, { role: "assistant", text: t.reply }] : []), { role: "user", text: user }]);
+    const pendingTurn = { ...turn, status: "sending" } as const;
+    if (previous) update(pendingTurn);
+    else setTurns([...turns, pendingTurn]);
     try {
-      const result = await conversation.send(topic, materials, history);
+      const result = await conversation.send(topic, request.materials, request.history, request.idempotencyKey);
       if (!active.current) return;
-      if (!result) throw Error("返事の内容を確認できませんでした。");
-      setTurns([...turns, { user, reply: result.text,
-        failure: result.fallback ? "返事を作れなかったため、定型の文を表示しています。" : undefined }]);
+      if (!result) throw Error("壁打ちで止まりました。少し待って、もう一度試してください。");
+      update({ ...turn, reply: result.text, status: result.fallback ? "fallback" : "success" });
       if (result.proposal) {
-        placeCard(turns.length);
+        placeCard(index);
         propose(result.proposal);
         edit(false);
       }
     } catch (e) {
-      if (active.current) setTurns([...turns, { user, failure: publicMessage(e instanceof Error ? e.message : NETWORK_ERROR) }]);
+      const message = publicMessage(e instanceof Error ? e.message : NETWORK_ERROR);
+      if (active.current) update({ ...turn, status: "failed", retry: request,
+        failure: message === "壁打ちの数字がありません。" ? emptyConversation(m) : message });
     } finally {
       if (active.current) {
         setSending(false);
-        setRemaining(undefined);
+        setUsage(undefined);
         busy.current = false;
         void readRemaining();
       }
@@ -117,13 +178,14 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   }
 
   function dismiss() {
-    if (busy.current || locked) return;
+    if (busy.current || locked || !card) return;
     setSaving(null);
-    report("変えていません。");
+    report("変えていません。" + card.title + "は、" + card.current + "のままです。話の続きは、そのまま書いてください。");
   }
 
   async function save(index?: number, reload = false) {
     if (busy.current || (!reload && locked)) return;
+    if (index !== undefined && turns[index].status !== "success") return;
     const line = index === undefined ? null : turns[index].user;
     if (!reload && (line !== null ? textError(line) : !card?.change)) return;
     busy.current = true;
@@ -140,10 +202,11 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving(null);
     if (index !== undefined) {
       select(index);
-      notify(true);
+      notify(phase.kind === "same" ? controls(phase, "残した一文", true).message :
+        sentence ? "前の一文と入れ替えました。まとめと、やることタブに出ます。" : "この一文を残しました。まとめと、やることタブに出ます。");
     } else {
       report(phase.kind === "same" ? controls(phase, card!.title, true).message :
-        "変えました。" + card!.title + "は「" + card!.candidate + "」です。変えたことだけが残ります。ほかの項目は変えていません。");
+        card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。");
     }
   }
 
@@ -156,7 +219,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         onChange={e => propose({ ...proposal, text: e.target.value })}/> :
       <button className="coach-link" disabled={locked || sending} onClick={() => edit(true)}>自分の言葉に直してから決める</button>)}
     {card.notes.map(note => <p key={note}>{note}</p>)}
-    <p>{card.required && <>計算し直すと、平均して必要な年収は{card.required}になります。</>}
+    <p>{card.required && <>承認すると、必要な年収は <span className="coach-yen">{card.required.before}</span> → <span className="coach-yen">{card.required.after}</span> になります。</>}
       ほかの項目は変わりません。承認するまで、計画は変わっていません。</p>
     {card.error && <p role="alert">{card.error}</p>}
     <button className="primary" disabled={!card.change || locked || sending} onClick={() => void save()}>承認して変える</button>
@@ -170,44 +233,48 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         if (ui?.reload) client.abandon(saving?.sentence !== undefined ? "chat_sentence" : card!.key);
         close();
       }}>‹ まとめに戻る</button>
-      <span role="status">{remaining === undefined ? "確認しています…" : remaining === null ?
-        "残り回数を確認できませんでした。" : remaining === 0 ? "今月の壁打ち上限に達しました。" : "今月はあと" + remaining + "回"}</span>
+      <span role="status" className={limit ? "coach-limit" : undefined}>
+        {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" : limit ?
+          "今月の返事は、上限の" + usage.monthly_limit + "回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。" :
+          "今月の残り　" + usage.remaining + "回"}
+      </span>
       <h1>D.O.O.R.と話す</h1><p>{first.title}について</p>
     </div>
     <div className="coach-log" ref={log}>
       <div className="coach-note">
-        会話は計画を変えません。変えるのは、1項目ずつの承認カードだけです。返事は月30回までです。
-        D.O.O.R.はデータベースに会話本文を保存しません。画面を閉じるか、再読み込み・ログアウト・利用者の切り替えで会話は消えます。残るのは承認した変更と、選んだ一文だけです。
-        <div>GoogleのAIに、下の項目と話題、直近の会話（最大20往復）を送ります。Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。
-        </div>
+        <p>話しても、計画は変わりません。<strong>変わるのは、承認カードであなたが1項目ずつ承認したときだけです。</strong></p>
+        <p>D.O.O.R.の側では、会話の本文をデータベースに保存しません。画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直すと消えます。残るのは、承認した変更と、あなたが選んだ一文だけです。</p>
+        <p>Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</p>
       </div>
       <div className="coach-materials">{[...materials.numberChips, ...materials.wordChips].map(c =>
         <span key={c.key}>{c.label}</span>)}</div>
-      {empty ? <Bubble>話す材料になる数字がまだありません。まとめで今の年収や資産を入れると、ここで話せます。</Bubble> :
+      {empty ? <Bubble>{emptyConversation(m)}</Bubble> :
         <Bubble>{first.text}</Bubble>}
       {!empty && !conversation.send && <p role="status">今は壁打ちを利用できません。</p>}
       {!turns.length && !empty && <div className="coach-chips">{first.chips.map(chip =>
         <button key={chip} disabled={disabled} onClick={() => void send(chip)}>{chip}</button>)}</div>}
-      {turns.map((t, index) => <div key={index} className="coach-turn">
+      {turns.map((t, index) => <div key={t.idempotencyKey} className="coach-turn">
         <div className="coach-user">{t.user}</div>
-        <div className="coach-keep">
-          {selected === index && sentence === t.user ? "残した一文です" : textError(t.user) ?
-            "残せるのは500文字までです。" : <>
-              {sentence && <span>前の一文と置き換わります。</span>}
-              <button className="coach-link" disabled={sending || locked} onClick={() => void save(index)}>この一文を残す</button>
-            </>}
-        </div>
-        {t.failure && <p role="alert">{t.failure} 発言はこの画面に残っています。</p>}
-        {t.reply && <Bubble>{t.reply}</Bubble>}
+        {t.status === "success" && !textError(t.user) && <div className="coach-keep">
+          {selected === index && sentence === t.user ? "残した一文です" :
+            <button className="coach-link" disabled={sending || locked} onClick={() => void save(index)}>
+              {sentence ? "この一文に入れ替える" : "この一文を残す"}
+            </button>}
+        </div>}
+        {t.status === "sending" && <Bubble><span className="coach-typing" role="status"><i/><i/><i/></span></Bubble>}
+        {t.status === "failed" && <>
+          <p role="alert">{t.failure}</p>
+          <button className="coach-link" disabled={disabled} onClick={() => void send(t.user, index)}>もう一度送る</button>
+        </>}
+        {(t.status === "success" || t.status === "fallback") && <Bubble>{t.reply}</Bubble>}
         {index === cardIndex && approvalCard}
         {t.notice && <Bubble>{t.notice}</Bubble>}
       </div>)}
-      {sending && <Bubble><span className="coach-typing" role="status"><i/><i/><i/></span></Bubble>}
       {ui && <div role="alert">{ui.message}
         {ui.reload && <button className="ghost" onClick={() => void save(saving!.sentence, true)}>{ui.reload}</button>}
       </div>}
     </div>
-    {toast && <div className="coach-toast" role="status">この一文だけ残します</div>}
+    {toast && <div className="coach-toast" role="status">{toast}</div>}
     <form className="coach-input" onSubmit={e => { e.preventDefault(); if (!composing.current) void send(input); }}>
       <textarea placeholder="自由に書いてください" aria-label="自由に書いてください" autoComplete="off" rows={1}
         disabled={disabled} value={input} onChange={e => setInput(e.target.value)}

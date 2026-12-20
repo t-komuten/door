@@ -179,13 +179,15 @@ export default function App() {
     const saveText = createExportSave(db, guard(userId, generation), client);
     const submit = guard(userId, generation);
     const conversation: Conversation = {
-      async remaining() {
+      async usage() {
         const { data, error } = await submit(() => db.rpc("my_ai_usage"));
-        const n = !error && Array.isArray(data) ? data.find((r: AiUsageSummary) => r?.kind === "coach")?.remaining : null;
-        return current() && Number.isSafeInteger(n) && n >= 0 ? n : null;
+        const row = !error && Array.isArray(data) ? data.find((r: AiUsageSummary) => r?.kind === "coach") : null;
+        if (!current() || !row || !Number.isSafeInteger(row.remaining) || !Number.isSafeInteger(row.monthly_limit) ||
+          row.remaining < 0 || row.monthly_limit < row.remaining) return null;
+        return { remaining: row.remaining, monthly_limit: row.monthly_limit };
       },
-      send: coachEnabled ? async (topic, materials, history) => {
-        const raw = await coach(submit, topic, materials, history);
+      send: coachEnabled ? async (topic, materials, history, idempotencyKey) => {
+        const raw = await coach(submit, topic, materials, history, idempotencyKey);
         if (!current()) return null;
         return checkCoachResult(raw, coachAmounts(materials.numbers, history), topic.topic === "item" ? topic.item_key : null);
       } : null,
