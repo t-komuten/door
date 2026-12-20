@@ -622,10 +622,21 @@ for (const state of ["undecided","unset"] as const) {
   const generic = "話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。";
   assert.equal(emptyConversation(view(empty)),generic);
   assert.equal(emptyConversation(view(sample(null,null,null))),
-    "話を始めるには、年齢が要ります。いまの私の「今の年齢」で入れると、ここで話せるようになります。");
+    "話を始めるには、年齢が要ります。「いまの私」タブの「今の年齢」で入れると、ここで話せるようになります。");
   assert.equal(emptyConversation(view({...sample(45,null,null),assumptions:{}})),
     "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。");
   assert.equal(emptyConversation(view({...sample(65,null,null),assumptions:{}})),generic);
+  // 実画面裁定 F3・空状態の約束。もう一方だけが入った計画に、不足した1項目だけを足す。
+  const ageOnly = {...empty,profile:{...EMPTY_PROFILE,age:45},fieldStates:[row("age")]};
+  const livingOnly = {...empty,assumptions:{monthlyLivingYen:200000},fieldStates:[row("monthly_living")]};
+  for (const [before,added] of [[ageOnly,livingOnly],[livingOnly,ageOnly]] as const) {
+    assert.deepEqual(materialsFor(before,view(before)).numberChips,[]);
+    const after = {...before,profile:before.profile ?? added.profile,
+      assumptions:{...before.assumptions,...added.assumptions},fieldStates:[...before.fieldStates,...added.fieldStates]};
+    const ready = materialsFor(after,view(after));
+    assert.deepEqual(ready.numberChips.map(chip=>chip.key),["required_income_yen"]);
+    assert.ok(ready.numbers.required_income_yen > 0);
+  }
   const living = (yen:number) => approval(s,m,month,{kind:"amount",field_key:"monthly_living",yen}).required;
   assert.equal(living(200000),null);
   assert.equal(living(0),null);

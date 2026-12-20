@@ -19,13 +19,20 @@ export type Conversation = {
 type Props = {
   snapshot: Snapshot; client: FieldClient; now: Date; conversation: Conversation; topic: Topic; close: () => void;
 };
-type Turn = { user: string; idempotencyKey: string; notice?: string } & (
+type Turn = { user: string; fromChip: boolean; idempotencyKey: string; notice?: string } & (
   | { status: "sending" }
-  | { status: "failed"; failure: string; retry: CoachRequest }
+  | { status: "failed"; failure: string; retry: CoachRequest | null }
   | { status: "success"; reply: string }
   | { status: "fallback"; reply: string }
 );
 type Saving = { phase: Phase; sentence?: number };
+
+function canKeep(turn: Turn) {
+  return !turn.fromChip && (turn.status === "success" || turn.status === "fallback") && !textError(turn.user);
+}
+
+// Edgeにはエラーコードがないため上限だけ文言の完全一致で判定する。サーバー文言変更時はここも更新する。
+const monthlyLimitError = "今月の壁打ち上限に達しました。";
 
 function Bubble({ children }: { children: ReactNode }) {
   return <div className="coach-reply">
@@ -65,7 +72,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   const card = useMemo(() => proposal && approval(snapshot, m, month, proposal), [proposal, snapshot, m, month]);
   const ui = saving && controls(saving.phase, card?.title ?? "残した一文", true);
   const locked = !!ui?.reload || saving?.phase.kind === "saving" || saving?.phase.kind === "stale";
+  const chips = [...materials.numberChips, ...materials.wordChips];
   const empty = !materials.numberChips.length;
+  const placeholder = presented ? "自由に書いてください" : "上の説明を下までスクロールすると、書けるようになります";
   const limit = usage?.remaining === 0;
   const disabled = !presented || sending || locked || empty || usage === undefined || limit || !conversation.send;
   const sentence = pending(m.f.chat_sentence) ? null : m.f.chat_sentence.text;
@@ -125,18 +134,22 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     return () => clearTimeout(timer);
   }, [toast]);
 
-  async function send(user: string, retryIndex?: number) {
+  async function send(user: string, { fromChip = false, retryIndex }: { fromChip?: boolean; retryIndex?: number } = {}) {
     if (busy.current || disabled || !user.trim() || !conversation.send) return;
     const index = retryIndex ?? turns.length;
     const previous = turns[index];
-    if (retryIndex !== undefined && previous?.status !== "failed") return;
+    if (retryIndex !== undefined && (previous?.status !== "failed" || !previous.retry)) return;
     // 再送時に後続のやりとり・変更後の計画を混ぜない。失敗中だけ元の送信内容を画面内に保持する。
-    const request = previous?.status === "failed" ? previous.retry : {
+    const request = previous?.status === "failed" && previous.retry ? previous.retry : {
       idempotencyKey: crypto.randomUUID(), materials,
-      history: coachHistory([...turns.filter(t => t.status === "success").slice(-20).flatMap(t =>
-        [{ role: "user", text: t.user }, { role: "assistant", text: t.reply }]), { role: "user", text: user }]),
+      // 定型の回も本人の言葉は文脈に残す。AIの定型文は含めず、利用回数はサーバーに委ねる。
+      history: coachHistory([...turns.filter(t => t.status === "success" || t.status === "fallback").slice(-20)
+        .flatMap(t => {
+          const message = { role: "user", text: t.user };
+          return t.status === "fallback" ? [message] : [message, { role: "assistant", text: t.reply }];
+        }), { role: "user", text: user }]),
     };
-    const turn = { user, idempotencyKey: request.idempotencyKey };
+    const turn = { user, fromChip: previous?.fromChip ?? fromChip, idempotencyKey: request.idempotencyKey };
     function update(next: Turn) {
       setTurns(list => list.map((t, i) => i === index ? next : t));
     }
@@ -160,7 +173,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
       }
     } catch (e) {
       const message = publicMessage(e instanceof Error ? e.message : NETWORK_ERROR);
-      if (active.current) update({ ...turn, status: "failed", retry: request,
+      if (active.current) update({ ...turn, status: "failed", retry: message === monthlyLimitError ? null : request,
         failure: message === "壁打ちの数字がありません。" ? emptyConversation(m) : message });
     } finally {
       if (active.current) {
@@ -185,9 +198,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
 
   async function save(index?: number, reload = false) {
     if (busy.current || (!reload && locked)) return;
-    if (index !== undefined && turns[index].status !== "success") return;
+    if (index !== undefined && !canKeep(turns[index])) return;
     const line = index === undefined ? null : turns[index].user;
-    if (!reload && (line !== null ? textError(line) : !card?.change)) return;
+    if (!reload && line === null && !card?.change) return;
     busy.current = true;
     setSaving({ sentence: index, phase: { kind: "saving" } });
     const phase = reload ? await client.reload() : line !== null ?
@@ -202,11 +215,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving(null);
     if (index !== undefined) {
       select(index);
-      notify(phase.kind === "same" ? controls(phase, "残した一文", true).message :
-        sentence ? "前の一文と入れ替えました。まとめと、やることタブに出ます。" : "この一文を残しました。まとめと、やることタブに出ます。");
+      notify(sentence ? "前の一文と入れ替えました。まとめと、やることタブに出ます。" : "この一文を残しました。まとめと、やることタブに出ます。");
     } else {
-      report(phase.kind === "same" ? controls(phase, card!.title, true).message :
-        card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。");
+      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。");
     }
   }
 
@@ -233,9 +244,8 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         if (ui?.reload) client.abandon(saving?.sentence !== undefined ? "chat_sentence" : card!.key);
         close();
       }}>‹ まとめに戻る</button>
-      <span role="status" className={limit ? "coach-limit" : undefined}>
-        {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" : limit ?
-          "今月の返事は、上限の" + usage.monthly_limit + "回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。" :
+      <span role="status">
+        {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" :
           "今月の残り　" + usage.remaining + "回"}
       </span>
       <h1>D.O.O.R.と話す</h1><p>{first.title}について</p>
@@ -246,16 +256,17 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         <p>D.O.O.R.の側では、会話の本文をデータベースに保存しません。画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直すと消えます。残るのは、承認した変更と、あなたが選んだ一文だけです。</p>
         <p>Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</p>
       </div>
-      <div className="coach-materials">{[...materials.numberChips, ...materials.wordChips].map(c =>
-        <span key={c.key}>{c.label}</span>)}</div>
-      {empty ? <Bubble>{emptyConversation(m)}</Bubble> :
-        <Bubble>{first.text}</Bubble>}
-      {!empty && !conversation.send && <p role="status">今は壁打ちを利用できません。</p>}
+      {chips.length > 0 && <>
+        <h2 className="coach-material-title">話すたびに、一緒に送るもの</h2>
+        <div className="coach-materials">{chips.map(c => <span key={c.key}>{c.label}</span>)}</div>
+      </>}
+      {!empty && <Bubble>{first.text}</Bubble>}
+      {!empty && !conversation.send && <p role="status">今は、ここで話すことができません。計画の項目は、まとめから自分で変えることもできます。</p>}
       {!turns.length && !empty && <div className="coach-chips">{first.chips.map(chip =>
-        <button key={chip} disabled={disabled} onClick={() => void send(chip)}>{chip}</button>)}</div>}
+        <button key={chip} disabled={disabled} onClick={() => void send(chip, { fromChip: true })}>{chip}</button>)}</div>}
       {turns.map((t, index) => <div key={t.idempotencyKey} className="coach-turn">
         <div className="coach-user">{t.user}</div>
-        {t.status === "success" && !textError(t.user) && <div className="coach-keep">
+        {canKeep(t) && <div className="coach-keep">
           {selected === index && sentence === t.user ? "残した一文です" :
             <button className="coach-link" disabled={sending || locked} onClick={() => void save(index)}>
               {sentence ? "この一文に入れ替える" : "この一文を残す"}
@@ -264,7 +275,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         {t.status === "sending" && <Bubble><span className="coach-typing" role="status"><i/><i/><i/></span></Bubble>}
         {t.status === "failed" && <>
           <p role="alert">{t.failure}</p>
-          <button className="coach-link" disabled={disabled} onClick={() => void send(t.user, index)}>もう一度送る</button>
+          {t.retry && <button className="coach-link" disabled={disabled} onClick={() => void send(t.user, { retryIndex: index })}>もう一度送る</button>}
         </>}
         {(t.status === "success" || t.status === "fallback") && <Bubble>{t.reply}</Bubble>}
         {index === cardIndex && approvalCard}
@@ -275,8 +286,11 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
       </div>}
     </div>
     {toast && <div className="coach-toast" role="status">{toast}</div>}
-    <form className="coach-input" onSubmit={e => { e.preventDefault(); if (!composing.current) void send(input); }}>
-      <textarea placeholder="自由に書いてください" aria-label="自由に書いてください" autoComplete="off" rows={1}
+    {limit || empty ? <div className="coach-guidance" role="status">
+      {limit && <p>今月の返事は、上限の{usage.monthly_limit}回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。</p>}
+      {empty && <p>{emptyConversation(m)}</p>}
+    </div> : <form className="coach-input" onSubmit={e => { e.preventDefault(); if (!composing.current) void send(input); }}>
+      <textarea placeholder={placeholder} aria-label={placeholder} autoComplete="off" rows={presented ? 1 : 3}
         disabled={disabled} value={input} onChange={e => setInput(e.target.value)}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={e => {
@@ -285,6 +299,6 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
           void send(input);
         }}/>
       <button disabled={!input.trim() || disabled}>↑</button>
-    </form>
+    </form>}
   </section>;
 }

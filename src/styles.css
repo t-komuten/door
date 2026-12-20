@@ -608,7 +608,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .coach-note { background: #e6eefc; color: #33496e; padding: 12px 15px; border-radius: 16px; font-size: .82rem; }
 .coach-note p { margin: 0; }
 .coach-note p + p { margin-top: 8px; }
-.coach-top .coach-limit { grid-column: 1 / -1; max-width: none; text-align: left; }
+.coach-material-title { margin: 16px 0 0; font-size: .875rem; }
 .coach-materials, .coach-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .coach-materials span { border-radius: 8px; background: #e7ebf4; color: #475779; padding: 3px 8px; font-size: .75rem; }
 .coach-reply { display: flex; align-items: flex-start; gap: 8px; margin: 18px 0; }
@@ -638,8 +638,12 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .coach-approval .primary { margin-top: 10px; }
 .coach-log [role=alert] { background: #fff2e7; padding: 12px; border-radius: 12px; color: #743500; }
 .coach-toast { align-self: center; border-radius: 22px; padding: 8px 16px; background: #1e2a5a; color: white; margin-bottom: 8px; }
-.coach-input { display: flex; align-items: flex-end; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+.coach-input, .coach-guidance { flex: none; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   background: white; border-top: 1px solid #dfe6f5; }
+.coach-guidance { font-size: .95rem; max-height: 45dvh; overflow-y: auto; }
+.coach-guidance p { margin: 0; }
+.coach-guidance p + p { margin-top: 8px; }
+.coach-input { display: flex; align-items: flex-end; gap: 10px; }
 .coach-input textarea { padding: 11px 15px; border-radius: 23px; line-height: 1.45; resize: none; min-width: 0;
   min-height: 46px; max-height: 22dvh; field-sizing: content; flex: 1; }
 .coach-input button { background: #1e2a5a; color: white; border-radius: 50%; flex: none;

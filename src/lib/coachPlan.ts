@@ -83,7 +83,7 @@ export function opening(topic: Topic, m: MoneySummary, materials: CoachMaterials
 export function emptyConversation(m: MoneySummary) {
   if (!m.retired && !m.emptyExpenses) {
     if (m.age === null && m.livingMonthlyYen !== null)
-      return "話を始めるには、年齢が要ります。いまの私の「" + m.defs.age.heading + "」で入れると、ここで話せるようになります。";
+      return "話を始めるには、年齢が要ります。「いまの私」タブの「" + m.defs.age.heading + "」で入れると、ここで話せるようになります。";
     if (m.age !== null && m.livingMonthlyYen === null)
       return "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。";
   }

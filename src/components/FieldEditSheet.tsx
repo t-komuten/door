@@ -175,8 +175,6 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
         <p>{def.description}</p>
         {(!("manual" in current) || current.manual === true) &&
           <FieldStatus field={current} definition={def} sheet />}
-        {onTalk && phase.kind === "clean" && !model.dirty &&
-          <button type="button" className="coach-link" onClick={onTalk}>この項目について話す</button>}
         {ui.compare && <h3>直した内容</h3>}
         <fieldset disabled={!ui.editable} onBlur={e => {
           if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type === "month"))
@@ -262,6 +260,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
             model.repairCodes || f.marks.includes("needs_confirmation") || textBlurred || attempted) &&
             <p role="alert">{model.error}</p>}
         </fieldset>
+        {onTalk && phase.kind === "clean" && !model.dirty &&
+          <button type="button" className="coach-link" onClick={onTalk}>この項目について話す</button>}
       </div>
       <div className="fe-footer">
         <div role="status">{ui.message}{warned && <div>{hints.discard}</div>}</div>

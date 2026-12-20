@@ -35,7 +35,8 @@ const profile: Profile = {
     m.numberChips.map((c) => [c.key, c.value]),
     Object.entries(m.numbers),
   );
-  assert.ok(m.numberChips.some((c) => c.label === "必要な年収（逆算）"));
+  // 束7B 実画面裁定 F5。表示名をまとめと揃え、年収目標とは引き続き区別する。
+  assert.ok(m.numberChips.some((c) => c.key === "required_income_yen" && c.label === "必要な年収"));
   assert.ok(m.numberChips.some((c) => c.label === "10年後の年収目標"));
   assert.deepEqual(m.words, { scene: "庭のある家", decision_earn: "役割を広げる" });
   assert.deepEqual(m.wordChips.map((c) => c.key), Object.keys(m.words));
@@ -147,6 +148,9 @@ assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase
 // 束7Bの文言裁定。会話本文と未承認の提案の扱いを、それぞれの確定文言で固定する。
 const handling = readFileSync("src/components/DataHandling.tsx","utf8");
 assert.ok(chatScreen.includes("D.O.O.R.の側では、会話の本文をデータベースに保存しません。"));
+assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、まとめから自分で変えることもできます。"));
+for (const message of ["今月の壁打ち上限に達しました。", "壁打ちで止まりました。少し待って、もう一度試してください。"])
+  assert.ok(chatScreen.includes(message) && coach.includes(message),message);
 for (const phrase of [
   "承認していないAI下書きは画面の中だけにあり、再読み込みで消えます",
   "「D.O.O.R.と話す」の会話について",
