@@ -29,7 +29,8 @@ fi
 grep -F '0007: 保存関数が既に存在します' <<<"$result"
 
 "${db[@]}" -f supabase/migrations/0008_field_candidates_rpc.sql \
-  -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql
+  -f supabase/migrations/0010_stay_current_housing_cost.sql \
+  -f tests/postgres/field_save.sql -f tests/postgres/field_candidates.sql -f tests/postgres/stay_current.sql
 
 "${db[@]}" -f tests/postgres/ai_limits.sql
 
