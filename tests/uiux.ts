@@ -135,6 +135,19 @@ assert.ok(app.includes('result.caution ?? ""'));
 assert.ok(coach.includes("数字に無い項目は未入力"));
 assert.ok(coach.includes("unknownAmounts(allText, allowed)")); // 金額検査を弱めていない
 
+// 束7B。会話画面は画面内で完結し、承認・一文だけ既存クライアントを経由する。
+const chatScreen = readFileSync("src/components/CoachScreen.tsx", "utf8");
+const chatPlan = readFileSync("src/lib/coachPlan.ts", "utf8");
+const chatApi = readFileSync("src/lib/api.ts", "utf8");
+const chatCode = chatScreen + chatPlan + chatApi;
+assert.equal(/localStorage|sessionStorage|indexedDB|console\.|navigator\.|fetch\(|\.rpc\(|document\.cookie|history\.(push|replace)State|field_candidates?|postMessage/.test(chatCode), false);
+assert.ok(chatScreen.includes('client.save(snapshot, "chat_sentence"') && chatScreen.includes('client.save(snapshot, card'));
+assert.ok(app.includes("inspectCoachResult(raw, allowed, itemKey)") && app.includes("coachAmounts(materials.numbers, history)"));
+assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase.ts","utf8").includes("coachEnabled = false"));
+for (const phrase of ["データベースに会話本文を保存しません", "送った内容が55日間残ります。この分は、D.O.O.R.では消せません。"]) {
+  assert.ok(chatScreen.includes(phrase) && readFileSync("src/components/DataHandling.tsx","utf8").includes(phrase));
+}
+
 // ロゴのみ。旧入口が再接続されても人物入り画像を到達可能にしない。
 assert.ok(app.includes("<Logo size={32}") && readFileSync("src/components/Logo.tsx","utf8").includes("logo-points-road.png"));
 assert.equal(/illustrations\/|points-(round|road)-v1|summary-stairs|scene-img|Onboarding/.test(screens), false);

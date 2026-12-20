@@ -8,7 +8,7 @@ import {
 } from "./fieldDisplay";
 
 type Answer = "confirmed" | "unknown" | "unset" | "undecided";
-export type SavableKey = EditableKey | "route" | "income_growth";
+export type SavableKey = EditableKey | "route" | "income_growth" | "chat_sentence";
 type SavableField = ReturnType<typeof readPlan>["fields"][SavableKey];
 export type Change<K extends SavableKey = EditableKey> = FieldChange<K> |
   (K extends "housing" ? Omit<FieldChange<"housing">, "value"> & {

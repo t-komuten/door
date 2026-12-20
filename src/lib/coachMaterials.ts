@@ -9,7 +9,7 @@ export interface CoachMaterialsInput {
   profile: Profile;
   assumptions: Assumptions;
   requiredIncomeYen: number | null;
-  projectedAssets10yYen: number;
+  projectedAssets10yYen: number | null;
   assetGapYen: number | null;
 }
 
@@ -42,7 +42,7 @@ export function buildCoachMaterials(i: CoachMaterialsInput): CoachMaterials {
       hasProjection && a.targetAssetsYen != null ? i.assetGapYen : null],
   ];
   const numberChips = candidates.flatMap(([key, label, value]) =>
-    value != null && Number.isFinite(value) ? [{ key, label, value }] : []);
+    value != null && Number.isFinite(value) && value >= 0 && value <= 10_000_000_000_000 ? [{ key, label, value }] : []);
 
   const decisions = a.decisions ?? {};
   // Edge Function 側の上限（1項目2000字）と空文字の扱いに合わせ、

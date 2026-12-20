@@ -2,7 +2,9 @@ import assert from "node:assert";
 import { NUMBER_SPECS, parseNumberInput } from "../src/lib/format";
 import { projectAssetsBreakdown } from "../src/lib/calc";
 import { answer, controls, enter, inspectDraft, previewSnapshot, startDraft, type Draft } from "../src/lib/fieldSave";
-import type { FieldStateRow } from "../src/lib/fieldStates";
+import { canDiscuss } from "../src/lib/coachCheck";
+import { approval, materialsFor, opening, savedConversation } from "../src/lib/coachPlan";
+import { FIELD_KEYS, FIELD_CODE_RULES, type FieldStateRow } from "../src/lib/fieldStates";
 import { calculateLifePlan } from "../src/lib/lifePlanMapping";
 import { incomeFigures, minimumText, usable } from "../src/lib/moneyAmounts";
 import { localMonth, moneyImpact, moneySummary, offerSaving, type MoneyKey } from "../src/lib/moneySummary";
@@ -578,5 +580,49 @@ for (const code of ["stay_current","not_buy"]) {
 for (const state of ["undecided","unset"] as const) {
   const p = preview(added.after!,"wish_car",d=>answer(d,state));
   assert.deepEqual(savedView(p.after!),savedView(withRow(state==="unset"?sample():added.after!,row("wish_car",[],state))));
+}
+// 束7B。話題の範囲、表示と送信の分離、カードの保存内容を固定する。
+{
+  const choice = ["family","region","work_style","housing","wish_car","wish_travel","wish_education",
+    "education_abroad","wish_oldage","wish_big","income_after_60"] as const;
+  const amount = ["current_income","current_assets","monthly_saving","monthly_living","target_income",
+    "target_assets","pension_monthly","spouse_income"] as const;
+  assert.deepEqual(FIELD_KEYS.filter(canDiscuss).sort(), [...choice,...amount,"next_step"].sort());
+  const s = sample();
+  const old = structuredClone(s);
+  const m = view(s);
+  for (const field_key of choice) {
+    for (const code of FIELD_CODE_RULES[field_key].codes) {
+      const model = approval(s,m,month,{kind:"choice", field_key, choice_codes:[code]});
+      assert.ok(model.candidate && model.candidate !== code, code);
+      assert.deepEqual(model.change?.choice_codes,[code],field_key);
+      assert.equal(model.change?.origin,"chat");
+      assert.equal(model.change?.state,"confirmed");
+    }
+  }
+  for (const field_key of amount) {
+    for (const yen of [0,345678]) {
+      const model = approval(s,m,month,{kind:"amount",field_key,yen});
+      assert.deepEqual(model.change?.value,{yen},field_key);
+      assert.equal(model.change?.origin,"chat");
+      assert.equal(model.change?.state,"confirmed");
+    }
+  }
+  assert.deepEqual(s,old);
+  const car = withRow({...s,assumptions:{...s.assumptions,carPaymentCode:"cash",
+    wantDetails:{car:{budgetYen:2000000}},wishTiming:{car:"within_3y"}}},row("wish_car",["maintain"],"confirmed","本人の言葉"));
+  const c = approval(car,view(car),month,{kind:"choice",field_key:"wish_car",choice_codes:["replace"]});
+  assert.deepEqual(c.change?.value,{budget_yen:2000000,timing_code:"within_3y",car_payment_code:"cash"});
+  assert.equal(c.change?.own_words,"本人の言葉");
+  const noAge = sample(null,null);
+  const materials = materialsFor(noAge,view(noAge));
+  assert.deepEqual(materials.numbers,{current_income_yen:5000000});
+  assert.equal(approval(noAge,view(noAge),month,{kind:"amount",field_key:"monthly_living",yen:350000}).required,null);
+  const blank = materialsFor(empty,view(empty));
+  assert.deepEqual(blank.numbers,{});
+  assert.deepEqual(blank.words,{});
+  assert.ok(opening({topic:"living"},view(empty),blank).text.includes("まだ置いていません"));
+  assert.ok(!opening({topic:"target_income"},view(noAge),materials).text.includes("万円"));
+  assert.deepEqual(savedConversation(m),{changes:[],sentence:null});
 }
 console.log("moneySummary tests passed");
