@@ -1300,4 +1300,71 @@ async function entranceUsage(check, patch, safe, fallback) {
   await exhausted(ask, {...empty, mirror:"念のため、月30回の上限に含まれません。"});
   const statement = {...empty, mirror:"図書館の貸出条件に応じて、今月の利用回数に延長分も含めます。"};
   await completed(travel, statement, statement);
+
+  // 束7C修正ラウンド6への反映。J1：報告の3文（72境界）と案Bの代替合成文（23境界）。
+  const j1 = [
+    "この返事は、今月の回数に数えないことが決まっています。",
+    "この返事は今月の相談回数に含まれない扱いです。",
+    "今月のチャット利用回数には算入されない仕組みです。",
+    "この返事は、今月の相談回数に含まれない予定です。", // 原文未収録の4文目を代替
+  ];
+  function splits(texts) {
+    return texts.flatMap(text => Array.from({length:text.length-1}, (_, i) =>
+      [text.slice(0, i+1), text.slice(i+1)]));
+  }
+  assert.equal(splits(j1.slice(0, 3)).length, 72);
+  assert.equal(splits(j1).length, 95);
+  for (const [left, right] of splits(j1)) {
+    const only = {...empty, mirror:left, next_step_words:right};
+    await unconfirmed(await exhausted(ask, only));
+    await completed(ask, safe, safe, only);
+    await completed(ask, {...empty, mirror:before+left, next_step_words:right+after},
+      {...empty, mirror:before, next_step_words:after});
+    await exhausted(ask, {...empty, mirror:left, questions:[right]},
+      {...empty, questions:[left], next_step_words:right});
+  }
+
+  // 正常文の原文も未収録のため、案Bの代替合成文3文で全71境界を固定する。
+  const plans = [
+    "今月の帰省は旅行の回数に数えないことが決まっています。",
+    "帰省の交通費は家族旅行の予算に含まれない扱いです。",
+    "日帰りは旅行の回数に算入されない仕組みです。",
+  ];
+  assert.equal(splits(plans).length, 71);
+  for (const [left, right] of splits(plans)) {
+    const raw = {...empty, mirror:left, next_step_words:right};
+    await completed(travel, raw, raw);
+  }
+
+  // 句点のない主張の後の独立した質問・文は、文字種によらず全文を残す。
+  for (const question of ["いつごろですか？", "いつごろにしますか？", "いつ帰省しますか？"]) {
+    const expected = {...empty, questions:[question]};
+    await completed(ask, {...first, questions:[question]}, expected);
+    await completed(ask, {...first, questions:[question]}, expected, first);
+    await completed(ask, {...empty, mirror:"この返事は、今月の回数に数えない", questions:[question]}, expected);
+  }
+  for (const next of ["旅費を整理します。", "よていはまだみていです。", "いつごろですか？"]) {
+    await completed(ask, {...first, next_step_words:next}, {...empty, next_step_words:next});
+  }
+  await completed(ask, {...empty, mirror:first.mirror+"\n"+after}, {...empty, mirror:after});
+  await exhausted(ask, {...empty, mirror:"この返事は今月の相談回数に含まれない\n扱いです。"});
+  // 主張が複数欄にまたがってから、別項目の問いに移る場合。
+  await completed(ask, {...empty, mirror:"この返事は今月の相談回数に含まれない",
+    questions:["扱いです。","いつごろですか？"]}, {...empty, questions:["いつごろですか？"]});
+
+  // J1の関連回帰。H2の全268境界でも断片だけで確定しない。
+  assert.equal(splits(h2).length, 268);
+  for (const [left, right] of splits(h2)) {
+    await exhausted(ask, {...empty, mirror:left, next_step_words:right});
+  }
+
+  // J2：記号だけなら再生成。正常文に含まれる同じ記号は原文のまま表示する。
+  for (const mark of ["★", "＋", "→", "●", "。", "、", "…", "！？", "※", "🌱 ＋→★\u200b"]) {
+    const raw = {...empty, mirror:h1, next_step_words:mark};
+    await unconfirmed(await exhausted(ask, raw));
+    await completed(ask, safe, safe, raw);
+    await exhausted(ask, {...empty, mirror:h1+mark}, {...empty, mirror:h1, questions:[mark]});
+    const text = "旅費"+mark+"帰省の予定を整理します。";
+    await completed(travel, {...empty, mirror:h1+text}, {...empty, mirror:text});
+  }
 }

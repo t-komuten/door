@@ -452,11 +452,19 @@ function usageSentences(text: string, field: number) {
   return parts;
 }
 
+// 欄や改行の次で問いが始まるか、独自の主題・主語・目的語を持つ文なら区切る。
+// 名詞化した前の節が助詞を受けているだけなら、その節の続き。名詞化の途中での分割も考慮する。
+function startsIndependentSentence(prefix: string, next: string) {
+  if (/^.+(?:\?|か[。.]?)[」』”’)]*$/u.test(next)) return true;
+  const clause = /^(.+?)[はがを].+/u.exec(next);
+  return !!clause && !/(?:こと|もの)$/u.test(prefix + clause[1]);
+}
+
 // 欄や改行で分割された一文を照合し、該当箇所がまたぐ断片だけを除く。質問は項目単位。
 function dropUsageSentences(parts: ReturnType<typeof usageSentences>, questionCount: number) {
   const drop = new Set<number>();
   const questions = new Set<number>();
-  // 読点や欄をまたぐ質問では、前の名詞句を話題として引き継ぐ。
+  // 文字種と終止形は従来の話題の引き継ぎ判定だけに使い、主張の除去範囲には使わない。
   const noun = /[\p{Script=Han}\p{Script=Katakana}a-zA-Z0-9]/u;
   const terminal = /(?:ます|です|ません|ない|でしょう)$/;
   let topic = false;
@@ -486,15 +494,15 @@ function dropUsageSentences(parts: ReturnType<typeof usageSentences>, questionCo
       if (hasTopic && (question || object)) continue;
     }
 
-    // 述語の一致末尾で切らず、語尾・句点を含む文末まで落とす。
-    // 句点なしで言い切った欄の次に独立した文があれば、その欄は巻き込まない。
+    // 一致した文は原則として句点まで除去。境界の手前だけで主張が成立し、
+    // 続きが独立した文の場合に限り、その手前で止める。
     let prefix = "";
     for (let j = i; j <= last; j++) {
       drop.add(j);
       if (parts[j].field > 0 && parts[j].field <= questionCount) questions.add(parts[j].field);
       prefix += parts[j].plain;
-      if (j < last && terminal.test(prefix)
-        && noun.test(parts[j + 1].plain) && usageMatch(prefix, part.plain)) break;
+      if (j < last && startsIndependentSentence(prefix, parts[j + 1].plain)
+        && usageMatch(prefix, part.plain)) break;
     }
   }
   return parts.filter((part, i) => !drop.has(i) && !questions.has(part.field));
@@ -528,8 +536,8 @@ function inspectEntranceResult(value: unknown, allowed: AllowedYen) {
   if (checked.status !== "ok") return checked;
   const { mirror, questions, next_step_words, caution } = checked.result;
   const visible = withoutUsageClaims(mirror, questions, next_step_words, caution);
-  // 元からの空応答と区別し、除去後に何も残らない場合にだけ再生成へ回す。
-  if (![visible.mirror, ...visible.questions, visible.next_step_words].some(text => /[^\s\p{P}\p{Cf}\p{M}]/u.test(text))) {
+  // 文字・数字が残らず記号や句読点だけなら再生成。表示する原文自体は変えない。
+  if (![visible.mirror, ...visible.questions, visible.next_step_words].some(text => /[\p{L}\p{N}]/u.test(text))) {
     return { status: "retry" } as const;
   }
   return { status: "ok", result: { ...checked.result, ...visible } } as const;
