@@ -1,3 +1,5 @@
+import type { FieldCode } from "./fieldStates";
+
 // 本番データ型。テーブルは supabase/migrations/0001_init.sql に対応。
 export interface Profile {
   age: number | null;
@@ -59,6 +61,15 @@ export interface WishDetail {
 }
 // plans.assumptions に持つ、テーブル化していない設定・言葉。
 export interface Assumptions {
+  housingRent?: { timingCode?: FieldCode<"timing_code">; monthlyRentYen?: number; rentUntilPurchaseYen?: number; currentHomeMonthlyYen?: number | null };
+  wishTiming?: Partial<Record<"car" | "travel" | "education" | "oldage" | "big", FieldCode<"timing_code">>>;
+  familyChildCount?: 1 | 2 | 3;
+  incomeGrowthYenPerYear?: number;
+  routePlan?: { upliftYen?: number; jobContentCode?: FieldCode<"job_content_code">; usableTimeCode?: FieldCode<"usable_time_code">; exclusionCodes?: FieldCode<"exclusion_codes">[]; directionCodes?: FieldCode<"direction_codes">[]; directionWords?: string };
+  nextStep?: { month?: string; text?: string };
+  importantValues?: string[];
+  chatSentence?: string;
+
   onboarded?: boolean;
   wants?: string[];
   targetAssetsYen?: number;
