@@ -1,3 +1,4 @@
+import { Estimate, PlanScenes } from "./PlanScenes";
 import { useMemo, useState, type ReactNode } from "react";
 import { routeFigures, type Routes } from "../lib/planRoutes";
 import { conditions, growthAnswer, titles, verdict, flow, savedRoute } from "../lib/provisionalPlan";
@@ -58,7 +59,7 @@ export function MoneyPage({ props, children, hideTapNote }: { props: MoneyProps;
     open(key);
   }
   function edit(key: PageKey, content: ReactNode, style = "mp-row") {
-    return <button type="button" className={style} onClick={() => start(key)}>{content}<span aria-hidden> ✎</span></button>;
+    return <button type="button" className={style} onClick={() => start(key)}>{content}{!style.includes("life-edit") && <span aria-hidden> ✎</span>}</button>;
   }
   const defs = { ...m.defs, ...futureDefinitions };
   if (m.age !== null) {
@@ -117,7 +118,6 @@ function Hero({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { f, defs, wishes, livingMonthlyYen } = m;
   return <section className="mp-hero">
-    <p>{m.hello}</p>
     {edit("values", <>{m.values.length ? m.values.map((v,i) =>
       <span className={i ? "mp-words" : "mp-lead"} key={i}>「{v}」</span>) : <span className="mp-lead">{m.intro}</span>}
       <Tag text={m.values.length ? fieldDisplay(f.values, defs.values).badge : null} /></>, "mp-quote")}
@@ -287,12 +287,28 @@ function Assets({ view }: { view: MoneyView }) {
   </section>;
 }
 
+function Overview({ view }: { view: MoneyView }) {
+  const { m } = view;
+  const { key, routes } = savedRoute(m);
+  const figures = routeFigures(m.result,m.input,routes);
+  return <>
+    <section className="mp-card plan-scenes">
+      <span className="plan-badge">あなたの計画</span>
+      <p>{m.hello}</p>
+      <PlanScenes m={m} />
+    </section>
+    <NextStep view={view} summary />
+    <Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required} />
+  </>;
+}
+
 export function PlanSummary(props: MoneyProps) {
   return <MoneyPage props={props}>{view => {
     const { banner } = view.m;
     const [planTitle, planDetail] = flow(view.m).banner;
     const [title, detail] = banner.banner ?? copy.review;
     return <>
+      <Overview view={view} />
       {props.onEntrance && <button className="mp-card" onClick={() => props.onEntrance!(view.snapshot)}>
         {title}<small>{detail}</small></button>}
       {props.onReview && banner.answered > 0 && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
@@ -301,7 +317,6 @@ export function PlanSummary(props: MoneyProps) {
       {props.onPlan && <button className="mp-card" onClick={() => props.onPlan!(view.snapshot)}>
         {planTitle}{planDetail && <small>{planDetail}</small>}</button>}
       <Hero view={view} />
-      <NextStep view={view} summary />
       <IncomeCard view={view} onPlan={props.onPlan} onBreakdown={props.onBreakdown} />
       <Assets view={view} />
     </>;

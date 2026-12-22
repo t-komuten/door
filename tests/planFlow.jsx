@@ -257,7 +257,9 @@ async function savedUplift(App,save) {
   at("step");
   await click("まだ決めていない");
   data.profiles={...data.profiles,current_income_yen:5000000,version:2};
-  await save("計画を完成させる","next_step","done");
+  // 仕様変更に伴う更新：確定CTAと下部の目安枠内の詳細で、従来の上乗せ検証を維持。
+  await save("この一歩にする","next_step","done");
+  openEvidence();
   check(text().includes(proposed) && !text().includes("この上乗せでは") &&
     data.plans.assumptions.routePlan.upliftYen===undefined,"unpriced route stays provisional");
 }
@@ -396,6 +398,8 @@ async function planTests(App) {
       await click("仮案から、計画を完成させる");
     }
     at("life");
+    check(!text().includes("✎") && text().includes("下線のついた言葉は、押すと直せます。") &&
+      getComputedStyle($(".life-edit")).textDecorationStyle==="dotted","life editing");
     check($(".proposal .progress-count").textContent==="1 / "+(funding?4:retired?3:5),"actual count");
     const title=funding?"必要な年収":"必要な年収とライン";
     check($(".proposal .primary").textContent===title+"を見る","income action");
@@ -511,6 +515,12 @@ async function planTests(App) {
         await click("転職する");
       }
       const route=await save("道筋を見る","route","years");
+      check(document.querySelectorAll(".road-track").length===1 &&
+        document.querySelectorAll(".road-stop[data-next=true]").length===1 && $(".road-flag"),"one road");
+      if(mode==="outside") check(!$(".road-lead") && text().includes("2年目・64歳の年") && !text().includes("10年目"),"short endpoint");
+      if(noOutlook || empty) check(!$(".road-lead"),"no opening when undetermined");
+      if(mode==="ordinary") check($(".road-lead")?.textContent.includes("まだ届かない見込みです。") &&
+        $(".plan-details .mp-chart") && !$(".plan-details").open,"gap and folded chart");
       if(noOutlook) {
         noEstimate(declining);
         check(route.choice_codes[0]===(declining?"transfer":"baseline") && route.value.uplift_yen===null,"words saved");
@@ -530,14 +540,24 @@ async function planTests(App) {
     }
     at("step");
     const options=document.querySelectorAll(".proposal .mp-row");
-    check(options.length===3 && [...options].every(b=>b.textContent.includes("これで分かること")),"three steps");
+    // 仕様変更に伴う更新：従来の理由を含む3要素を、3案すべてで検査。
+    check(options.length===3 && [...options].every(b=>
+      ["この一歩がつながる先","ここまでできたら完了","終わると見えるもの"].every(t=>b.textContent.includes(t)) &&
+      b.querySelector(".step-item") && !b.querySelector("ol")) && !text().includes("クエスト") &&
+      text().includes("今月は、できるところまでで大丈夫です。途中で止まっても、また好きなときに再開できます。"),"three steps");
     options[0].click();
     await tick();
     if(empty) { type($(".proposal textarea"),"合成の一歩"); await tick(); }
     if(retired) await click("まだ決めていない");
-    const out=await save("計画を完成させる","next_step","done");
+    // 仕様変更に伴う更新：CTAの改称と詳細の折りたたみ。開いて以前の金額・保存・遷移の検査を続ける。
+    const out=await save("この一歩にする","next_step","done");
+    check($(".done-scenes + .mp-next + .life-estimate") && !/あなたの道が見えました|あなたの道を見る/.test(text()) &&
+      ![...document.querySelectorAll(".proposal fieldset > :not(.life-estimate)")].some(el=>/円/.test(el.innerText)),"picture before amount");
+    if(funding) check($(".scene-grid").innerText.includes("今の車と付き合う"),"chosen picture");
+    if(empty) check(!$(".scene-grid") && !text().includes("万円"),"no invented picture or amount");
+    openEvidence();
     if(noOutlook) noEstimate(declining);
-    const doneHeading=$(".proposal fieldset > h2").textContent;
+    const doneHeading=$(".life-estimate .plan-details > h2").textContent;
     check(doneHeading===title+(funding||retired?"":"と選んだ道"),"income completion");
     if(funding) fundingOnly();
     if(!funding && !retired) workCard(mode==="outside");
@@ -560,7 +580,58 @@ async function planTests(App) {
   }
 }
 
+function openEvidence() {
+  const details=$(".life-estimate .plan-details");
+  check(details && !details.open && details.querySelector("summary").textContent==="根拠とグラフを見る","collapsed evidence");
+  details.querySelector("summary").click();
+  check(details.open,"expand evidence");
+}
+
+async function redesignTests(App) {
+  const auth=window.synthetic.auth, original=auth.getSession, calls=[];
+  auth.getSession=async()=>ok({session:null});
+  auth.signInWithOtp=async input=>{calls.push(input); return ok({});};
+  root.render(<App key={++id} />);
+  await wait(()=>$("#email"),"mail input");
+  type($("#email"),"first@example.invalid");
+  await tick();
+  await click("ログインリンクを送る");
+  check(!$("#email") && text().includes("メールを送りました") && text().includes("first@example.invalid にログインリンクを送りました。") &&
+    text().includes("迷惑メールフォルダ") && !text().includes("もう一度送りました。"),"mail confirmation");
+  await click("もう一度送る");
+  check(text().includes("もう一度送りました。") && button("もう一度送る") && calls[1].email===calls[0].email,"resend");
+  await click("メールアドレスを入れ直す");
+  type($("#email"),"second@example.invalid");
+  await tick();
+  await click("ログインリンクを送る");
+  check(calls.length===3 && calls[2].email==="second@example.invalid" && calls.every(c=>!c.options.shouldCreateUser) &&
+    !text().includes("もう一度送りました。"),"correct mail");
+  auth.getSession=original;
+  delete auth.signInWithOtp;
+  const areas=["東京都心","東京郊外（多摩など23区外）","首都圏（神奈川・埼玉・千葉など）","地方都市","地方・郊外","どれも違う"];
+  for(const i of [1,2]) {
+    await start(App);
+    await click("入れずに進む",".entrance section button");
+    await click("飛ばす",".entrance section button");
+    check([...document.querySelectorAll(".entrance .fe-chip[aria-pressed]")].map(b=>b.textContent).join("|")===areas.join("|"),"six areas");
+    await click(areas[3-i]);
+    await click(areas[i]);
+    check(button(areas[i]).getAttribute("aria-pressed")==="true" && button(areas[3-i]).getAttribute("aria-pressed")==="false","switch areas");
+    await click("選んだ内容で次へ");
+    await wait(()=>sent.length,"area save");
+    const request=sent[0];
+    check(request.p_field_key==="region" && request.p_change.choice_codes.join()==="greater_tokyo" && !request.p_change.own_words,"shared code only");
+    data.field_states=[row("region",["greater_tokyo"])];
+    reply(success);
+    await tick();
+    await start(App,{age:40},data.field_states);
+    await click("いまの私",".tabs button");
+    check(text().includes("首都圏（東京郊外・神奈川・埼玉・千葉など）"),"common area after reload");
+  }
+}
+
 async function exercise(App) {
+  await redesignTests(App);
   await planTests(App);
   await start(App,null,[],{onboarded:true});
   check(!$(".tabs") && text().includes("今の年齢は？"),"empty");

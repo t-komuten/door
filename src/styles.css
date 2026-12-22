@@ -669,3 +669,55 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .consult .fe-footer .primary { margin: 0; width: auto; flex: none; color: white; background: #1e2a5a; }
 .consult [role=alert] { margin-top: 12px; font-size: .9rem; }
 .consult [role=alert] p { margin-top: 4px; }
+
+/* 選んだ暮らし、一歩、目安 */
+.link-sent { overflow-wrap: anywhere; }
+.link-sent .mp-link { color: #34519e; text-decoration: underline; background: white; border: 0; padding: 10px 0; }
+.proposal .life-edit { color: #34519e; text-decoration: underline dotted; text-underline-offset: .3em; }
+.proposal .progress > div { background: #34519e; }
+.proposal[data-stage=done] .tab-heading::before { display: none; }
+.proposal[data-stage=done] .tab-heading, .done-scenes, .plan-scenes { text-align: center; }
+.celebration { width: 100px; height: 25px; margin: 6px auto 10px; overflow: hidden; }
+.celebration::before { content: ""; display: block; margin: auto; width: 94px; height: 94px;
+  border: 5px dotted #e4572e; border-radius: 50%; }
+.plan-badge, .done-scenes > small { display: inline-block; color: #34519e; letter-spacing: .12em; font-weight: 700; }
+.plan-badge { border: 1px solid #8fa3e8; border-radius: 20px; padding: 4px 16px; font-size: .8rem; }
+.done-scenes > small { margin: 18px auto 4px; }
+.done-scenes > p:first-child { text-align: start; margin-top: 0; }
+.scene-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 22px 14px; margin: 20px 0 6px; }
+.scene-grid > :only-child { grid-column: 1 / -1; }
+.scene-art { display: block; width: 100%; max-width: 150px; margin: 0 auto 10px; }
+.scene-grid h3 { margin: 0; font-size: .96rem; text-wrap: balance; }
+.scene-grid p { margin: 5px 0 0; font-size: .82rem; line-height: 1.55; text-wrap: pretty; }
+.mp-flow .life-estimate { font-size: .9rem; border: 1px solid #d8dce8; }
+.life-estimate > h2 { font-size: 1rem; }
+.life-estimate > p:first-of-type { color: #1e2a5a; }
+.plan-scenes + .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
+:is(.plan-scenes,.done-scenes) + .mp-next :is(h2,p,.mp-quote) { color: inherit; }
+:is(.plan-scenes,.done-scenes) + .mp-next .mp-lead { font-size: 1.12rem; margin-top: 6px; }
+.proposal .plan-details > summary { color: #34519e; padding: 10px 0; margin: 0; text-decoration: underline; }
+.proposal .road-lead { color: #1e2a5a; font-size: 1.06rem; font-weight: 700; }
+.road-track { margin-left: 12px; }
+.road-stop { position: relative; padding: 0 0 26px 26px; font-size: .9rem; }
+.road-stop:not(:last-child)::after { content: ""; position: absolute; left: -1px; top: 12px; bottom: -12px;
+  width: 2px; background: #8fa3e8; }
+.road-stop::before { content: ""; box-sizing: border-box; position: absolute; left: -6px; top: 6px;
+  width: 12px; height: 12px; border: 2px solid #5b7bc7; border-radius: 50%; background: white; z-index: 1; }
+.road-stop.here::before { background: #5b7bc7; }
+.road-stop:last-child::before { display: none; }
+.road-stop[data-next=true]::before { background: #e4572e; border: 3px solid white; outline: 2px solid #e4572e;
+  width: 18px; height: 18px; left: -9px; top: 4px; }
+.road-stop strong { display: inline-block; margin-bottom: 6px; padding: 1px 10px; font-size: .82rem;
+  border: 2px solid #e4572e; border-radius: 18px; }
+.road-flag { width: 24px; position: absolute; left: -6px; top: 0; color: #1e2a5a; z-index: 1; }
+.road h3 { margin: 0; }
+.road-stop .mp-words { margin-top: 6px; font-weight: 700; }
+.road-goal { border-top: 1px solid #8fa3e8; padding-top: 16px; font-size: .88rem; }
+.road-goal + small { margin-bottom: 0; }
+.proposal .mp-row:has(.step-guide) { border: 1px solid #d8dce8; color: #1e2a5a; margin: 0 0 16px; padding: 16px; }
+.proposal .mp-row[aria-pressed=true]:has(.step-guide) { background: #f6f7fa; }
+.step-guide { font-weight: 400; }
+.step-guide strong { display: block; font-size: 1.04rem; line-height: 1.55; }
+.step-guide small { margin: 14px 0 2px; color: #34519e; font-weight: 700; }
+.step-item { display: block; padding-left: 1em; text-indent: -1em; }
+.step-item::before { content: "・"; color: #34519e; }

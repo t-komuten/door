@@ -50,16 +50,18 @@ try {
       assert.doesNotMatch(html, /mp-bars|これまでの伸び/);
       if (m.income) assert.ok(html.includes(m.income.goal) && html.includes(m.income.required));
     }
-    assert.equal(summary.includes("<svg"), age !== null && age < 65);
+    // 仕様変更に伴う更新：暮らしの挿絵もSVG。従来のグラフと段差だけを明示的に検査。
+    assert.equal(summary.includes('<svg class="mp-chart"'), age !== null && age < 65);
     assert.equal(breakdown.includes("60歳以降の収入"), age !== null && age < 60);
     assert.equal(summary.includes("計算したラインの64歳の年"), age >= 56 && age < 65);
-    if (age >= 51 && age < 60) assert.equal(summary.match(/<path d="[^"]+V/g)?.length, 2);
+    if (age >= 51 && age < 60) assert.equal(summary.match(/<svg class="mp-chart".*?<\/svg>/s)?.[0].match(/<path d="[^"]+V/g)?.length, 2);
     if (age === null) assert.doesNotMatch(breakdown, /mp-stack/);
     if (age === 40) {
       assert.match(breakdown,/旅行（年10万円 × 45年）/);
       assert.match(breakdown,/教育/);
       const paid = render({ ...initial, profile:{...initial.profile,current_assets_yen:500000000} });
-      assert.doesNotMatch(paid.summary, /<svg|約0万円/);
+      // 仕様変更に伴う更新：支払い済みでも絵は表示し、グラフは引き続き非表示。
+      assert.doesNotMatch(paid.summary, /<svg class="mp-chart"|約0万円/);
       assert.match(paid.summary,/まかなえる計算/);
     }
   }
@@ -120,6 +122,86 @@ try {
   }
 
   const row = (field_key,choice_codes=[],state="confirmed") => ({field_key,choice_codes,state,origin:"direct",version:1});
+  const { PlanRoad, roadLead } = await server.ssrLoadModule("/src/components/PlanRoad.tsx");
+  const { scenesFor } = await server.ssrLoadModule("/src/components/PlanScenes.tsx");
+  const { FIELD_CODE_RULES } = await server.ssrLoadModule("/src/lib/fieldStates.ts");
+  const { planRoutes, routeFigures } = await server.ssrLoadModule("/src/lib/planRoutes.ts");
+  const { conditions, flow, verdict } = await server.ssrLoadModule("/src/lib/provisionalPlan.ts");
+  const { StepGuide, stepGoal } = await server.ssrLoadModule("/src/components/StepGuide.tsx");
+  const { story, fundingSteps } = await server.ssrLoadModule("/src/lib/planWords.ts");
+  const model = (...fieldStates) => moneySummary({...empty,fieldStates},"2026-01");
+  const omissions = ["not_buy","no_travel","no_children","not_applicable","nothing","other"];
+  for (const key of ["housing","wish_car","wish_travel","wish_education","wish_oldage","wish_big"]) {
+    for (const code of FIELD_CODE_RULES[key].codes) {
+      const pictures = scenesFor(model(row(key,[code])));
+      assert.deepEqual(pictures.map(s=>s.code),omissions.includes(code)?[]:[code],key+"/"+code);
+      for (const picture of pictures) assert.ok(picture.title && picture.text);
+      for(const state of ["undecided","unconfirmed"]) assert.deepEqual(scenesFor(model(row(key,[code],state))),[]);
+    }
+    const custom = {...row(key,["other"]),own_words:"合成の希望"};
+    assert.deepEqual(scenesFor(model(custom)).map(s=>s.title),["合成の希望"]);
+  }
+  const school = row("wish_education",["public"]);
+  for (const [code,extra] of [["want","留学の希望も、応援する。"],["if_wished","本人が望めば、留学も応援する。"],["not_thinking",""]]) {
+    assert.equal(scenesFor(model(school,row("education_abroad",[code])))[0].text,
+      "公立を中心に、学びたい気持ちを支える。"+extra);
+  }
+  const many = [row("housing",["buy","second_home"]),row("wish_travel",["yearly_1"]),school];
+  const summary = render({...empty,fieldStates:many}).summary;
+  assert.equal(summary.match(/class="scene-art"/g).length,4);
+  assert.match(summary,/あなたの計画.*scene-grid.*今月の一歩.*この暮らしの目安/s);
+  const sample = (age, income=5000000, growth=0) => moneySummary({...ordinary,
+    profile:{...ordinary.profile,age,current_income_yen:income},
+    assumptions:{monthlyLivingYen:200000,incomeGrowthYenPerYear:growth},
+    fieldStates:[row("age"),row("monthly_living"),row("income_after_60",["keep"]),...many]},"2026-01");
+  const m = sample(40);
+  const c = conditions(m.f.route);
+  assert.match(render({...ordinary,profile:{...ordinary.profile,current_income_yen:5000000}}).summary,
+    /金額は、上の暮らしをもとにした、おおよその目安です。<\/small><small>月額は、毎月の暮らしにかかるお金の目安です。必要年収は、税金や社会保険料を差し引く前の額面で、家の購入など毎月ではない大きな支出も含めて計算しているため、月額の12倍とは一致しません。/);
+  const missing=model();
+  assert.equal(roadLead(planRoutes(missing.result,missing.input),"baseline",c),null);
+  const reached=sample(40,9000000);
+  assert.match(roadLead(planRoutes(reached.result,reached.input,"transfer"),"transfer",c),/望む暮らしに届く見込みです。/);
+  for (const [amount,gap] of [[1273292,0],[1273291,1]]) {
+    const r = planRoutes(m.result,m.input,"transfer",amount);
+    assert.equal(r.option.difference,gap);
+    assert.equal(roadLead(r,"transfer",c),gap ? "転職するの道では、10年目の目安に、まだ届かない見込みです。" :
+      "『転職する』の道なら、10年目には、望む暮らしに届く見込みです。");
+    assert.equal(verdict(r,"transfer",c).includes("差は消さずに"),!!gap);
+    assert.equal(roadLead(r,"check",c),null);
+  }
+  for (const [age,income,growth] of [[40,5000000,0],[40,9000000,0],[40,9000000,-1000000],[40,5000000,null],[55,9000000,0],[56,9000000,0],[63,9000000,0],[64,9000000,0]]) {
+    const plan=sample(age,income,growth);
+    const r=planRoutes(plan.result,plan.input,"baseline");
+    const lead=roadLead(r,"baseline",c);
+    if (age>55 || growth===null) assert.equal(lead,null);
+    else assert.match(lead,r.kind==="reaches"?/望む暮らしに届く見込みです。/:/まだ届かない見込みです。/);
+    const road=renderToStaticMarkup(createElement(PlanRoad,{m:plan,marks:flow(plan).marks,figures:routeFigures(plan.result,plan.input,r)}));
+    assert.match(road,/その暮らしの中身：家を買って暮らす、二つの拠点で暮らす、年に1回、旅に出るほか/);
+    assert.equal(road.match(/次はここ/g).length,1);
+    assert.equal(road.match(/road-flag/g).length,1);
+    if(age>55) {
+      assert.doesNotMatch(road,/10年目/);
+      assert.equal(road.match(/・64歳の年/g).length,1);
+    }
+  }
+  for (const [key,year] of [["baseline",1],["internal",1],["combo",1],["transfer",3],["independent",5],["check",null]]) {
+    const words=story(key,[],false,"10年目の仕事",0);
+    const goal=stepGoal(key,c,words,false);
+    if(year) assert.ok(goal.includes(year+"年目のチェックポイント『"+words.milestones[[1,3,5].indexOf(year)][0]+"』"));
+    else assert.match(goal,/道を選ぶ前に、これまでの伸びを確かめる/);
+    for(const [label,reason] of words.steps) {
+      const html=renderToStaticMarkup(createElement(StepGuide,{goal,label,reason,routed:true}));
+      assert.ok(html.includes(label) && html.includes(reason) && html.includes("step-item"));
+    }
+  }
+  for (const dir of [[],["undecided"],["stay"],["specialist"],["transfer"],["independent"],["challenge"],["stay","challenge"]]) {
+    const words=story(undefined,dir,false,"10年目の仕事");
+    const goal=stepGoal(undefined,{...c,direction_codes:dir},words,false);
+    for (const [label,reason] of [...words.steps,...fundingSteps]) {
+      assert.match(renderToStaticMarkup(createElement(StepGuide,{goal,label,reason,routed:false})),/step-item">[^<]+た<\/span>/);
+    }
+  }
   const enough = render({...ordinary,profile:{...ordinary.profile,age:52,current_income_yen:5100000,current_assets_yen:0},
     assumptions:{monthlyLivingYen:102000},fieldStates:[row("income_after_60",["seventy_percent"])]});
   assert.match(enough.breakdown,/その7割の約352万円/);
@@ -155,7 +237,8 @@ try {
       assert.doesNotMatch(html,/今の資産は要確認/);
       assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
         "まず、この時期のお金をどう用意するかを見ます。</p>" + (summary ? "<p>" + premise + "</p>" : "") + "<p>" + full + "</p>"));
-      assert.doesNotMatch(html,/3,220万|32,142,858|計算したラインの10年目|計算したラインの64歳の年|mp-pill|mp-grid|<svg|<table|おすすめ|推奨/);
+      // 仕様変更に伴う更新：資金繰りの車の挿絵と詳細グラフを区別。
+      assert.doesNotMatch(html,/3,220万|32,142,858|計算したラインの10年目|計算したラインの64歳の年|mp-pill|mp-grid|<svg class="mp-chart"|<table|おすすめ|推奨/);
       for (const b of buttons(html)) assert.doesNotMatch(b,/借りる|収入のあて|約780万円|mp-result|mp-amount/);
     }
     const chips = screens.summary.split(full+"</p>")[1].split("</div>")[0];
@@ -172,13 +255,14 @@ try {
     assert.equal(occurrences(breakdown,"金利は含めていません。"),1);
     assert.equal(occurrences(breakdown,"計算期間の最後を越える返済分は、最後の年にまとめて入れています。"),Number(carPaymentCode==="loan_7y"));
     assert.match(summary,/約750万円/);
-    assert.match(summary,/<svg/);
+    // 仕様変更に伴う更新：車の挿絵でグラフの存在検査を満たさないようにする。
+    assert.match(summary,/<svg class="mp-chart"/);
     const ticks = [...summary.matchAll(/<text x="50"[^>]*>([^<]+)<\/text>/g)].map(match => match[1]);
     assert.deepEqual(ticks,["0円","約380万","約750万"]);
     assert.match(summary,/<span>必要な年収<\/span><\/div><div class="mp-grid">/);
     assert.equal(occurrences(summary,">約750万</"),2);
     assert.doesNotMatch(summary.replace(/<svg.*?<\/svg>/gs,""),/#e4572e|gap-amount|gap-legend/);
-    assert.match(summary,/<svg.*?stroke="#e4572e".*?<\/svg>/s);
+    assert.match(summary,/<svg class="mp-chart".*?stroke="#e4572e".*?<\/svg>/s);
     for (const html of [summary,breakdown]) for (const b of buttons(html))
       assert.doesNotMatch(b,/約750万円|約710万円|mp-result|mp-amount|働く年数|生涯に必要なお金/);
   }
