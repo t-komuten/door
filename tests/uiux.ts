@@ -105,7 +105,9 @@ assert.ok(app.includes("もう一度読み込む"));
 
 const planTabs = readFileSync("src/components/PlanTabs.tsx", "utf8");
 const summary = readFileSync("src/components/PlanSummary.tsx", "utf8");
-const screens = app + planTabs + summary + readFileSync("src/components/EntranceQuestions.tsx","utf8") +
+// 仕様変更に伴う更新：詳細に集約したグラフも表示と重複の検査対象。
+const evidence = readFileSync("src/components/PlanEvidence.tsx","utf8");
+const screens = app + planTabs + summary + evidence + readFileSync("src/components/EntranceQuestions.tsx","utf8") +
   readFileSync("src/components/MoneyBreakdown.tsx","utf8");
 assert.ok(planTabs.includes("tenYears.primary") && planTabs.includes("tenYears.secondary"));
 assert.equal(screens.includes("「まとめ」の冒頭と壁打ちに出ます"), false);
@@ -118,7 +120,7 @@ assert.equal(ui.includes("青線＝参考・段階案"), false);
 assert.equal(ui.includes("破線＝目標ペース"), false);
 assert.ok(ui.includes("実線＝今のペース"));
 assert.ok(summary.includes("forecast.comparison") && summary.includes("forecast.diff"));
-assert.equal((summary.match(/<IncomeChart /g) ?? []).length, 1);
+assert.equal(((summary + evidence).match(/<IncomeChart /g) ?? []).length, 1);
 assert.ok(planTabs.includes("f.target_income") && planTabs.includes("f.target_assets"));
 assert.equal(/CompareBars|TryNumbers|試す|精度|プロフィールを保存|月の生活費|未保存の変更が含まれています|chooseWish|toggleWish|withWishChoice|editWishNote/.test(screens), false);
 assert.ok(app.includes("status-toast") && summary.includes("<FieldNotice"));

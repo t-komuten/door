@@ -36,18 +36,26 @@ export function stepGoal(route: Route | undefined, c: Conditions, words: ReturnT
   return first+"を通って、"+goal+"へ向かう一歩です。";
 }
 
-export function StepGuide({ label, reason, goal, routed }: {
-  label: string; reason: string; goal: string; routed: boolean;
-}) {
+export function Completion({ label, routed }: { label: string; routed: boolean }) {
   // 同じ題でも、方向だけのときは題を完了形にする。
-  const items = routed ? completion[label].split("／") :
+  const items = routed && Object.hasOwn(completion,label) ? completion[label].split("／") :
     [label.replace(/書き出す$/, "書き出した").replace(/置く$/, "置いた").replace(/おく$/, "おいた")
       .replace(/作る$/, "作った").replace(/見る$/, "見た").replace(/確かめる$/, "確かめた")];
-  return <span className="step-guide">
-    <strong>{label}</strong>
-    <small>この一歩がつながる先</small>{goal}
-    <small>ここまでできたら完了</small>
+  return <span className="completion">
     {items.map(item => <span className="step-item" key={item}>{item}</span>)}
-    <small>終わると見えるもの</small>{reason}
   </span>;
+}
+
+export function StepGuide({ label, reason, routed, selected, choose }: {
+  label: string; reason: string; routed: boolean; selected: boolean; choose: () => void;
+}) {
+  return <div className="step-option">
+    <button className="mp-row" aria-pressed={selected} onClick={choose}>
+      <span className="step-guide"><strong>{label}</strong>
+        <small>終わると見えるもの</small>{reason}</span>
+    </button>
+    <details><summary>ここまでできたら完了</summary>
+      <Completion label={label} routed={routed} />
+    </details>
+  </div>;
 }

@@ -3,7 +3,6 @@ import { moneyText } from "../lib/fieldDisplay";
 import type { MoneySummary } from "../lib/moneySummary";
 import type { Route, Routes, routeFigures } from "../lib/planRoutes";
 import { titles, type Conditions } from "../lib/provisionalPlan";
-import { incomeNote, MissingBudgets, scenesFor } from "./PlanScenes";
 
 // verdict と同じ判定済みの結果だけを読む。表示額の丸めや10年目の点で再判定しない。
 export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) {
@@ -26,9 +25,9 @@ export function PlanRoad({ m, marks, figures, milestone, income, explanation }: 
 }) {
   const current = m.input.currentIncomeYen;
   const required = figures?.figures.required ?? m.income?.required;
-  const scenes = scenesFor(m);
+
   const end = m.workingYears && m.workingYears < 10 ? m.workingYears : 10;
-  const years = marks.includes(end) ? marks : [...marks,end];
+  const years = income ? [end] : marks.includes(end) ? marks : [...marks,end];
   const flag = <svg className="road-flag" aria-hidden="true" viewBox="0 0 24 24">
     <path fill="currentColor" d="M4 23V2Q9 0 14 2T23 2V14Q18 16 14 14T7 14V23Z"/>
   </svg>;
@@ -42,7 +41,7 @@ export function PlanRoad({ m, marks, figures, milestone, income, explanation }: 
         const row = figures?.rows.find(p => p.year === y);
         return <div className="road-stop" key={y} data-next={i === 0}>
           {last && !income && flag}
-          {i === 0 && <strong>次はここ</strong>}
+          {!income && i === 0 && <strong>次はここ</strong>}
           <h3>{y}年目{m.age !== null && "・"+(m.age+y-1)+"歳の年"}</h3>
           {row && <div>年収 {row.chosen ?? row.continued}の見込み</div>}
           {milestone?.(i,last)}
@@ -50,14 +49,8 @@ export function PlanRoad({ m, marks, figures, milestone, income, explanation }: 
         </div>;
       })}
     </div>
-    {required && <div className="road-goal">
-      <h3>{income && flag}必要な年収 {required}</h3>
-      {m.livingMonthlyYen !== null && <div>描いた暮らしのための目安（月{moneyText(m.livingMonthlyYen)}ほど）</div>}
-      {!!scenes.length && <p>その暮らしの中身：{scenes.slice(0,3).map((scene,i) =>
-        <span key={scene.key+scene.code}>{i > 0 && "／"}{scene.title}{i === 2 && scenes.length > 3 && " ほか"}</span>)}</p>}
-      {milestone && <MissingBudgets m={m} />}
-      {income && <small>{incomeNote}</small>}
+    {required && !income && <div className="road-goal">
+      <h3>必要な年収 {required}</h3>
     </div>}
-    {m.income && <small>数字は、回答をもとにした目安です。根拠は、知りたいときに開いて見られます。</small>}
   </section>;
 }
