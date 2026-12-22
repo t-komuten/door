@@ -910,8 +910,15 @@ async function batchHistory(App) {
   await start(App,{...profile,monthly_saving_yen:50000},[row("age"),range("current_income"),range("current_assets"),row("monthly_saving")]);
   await tab("いまの私");
   const asset=$(".stats > :nth-child(2) strong");
+  // フォントによる折り返しを切り分けるため、失敗時にカード内の実測値を残す。
+  const style=getComputedStyle(asset);
+  const rangeText=document.createRange();
+  rangeText.selectNodeContents(asset);
+  const widths=[...rangeText.getClientRects()].map(rect=>rect.width.toFixed(2));
   check(document.querySelectorAll(".stat").length===3 && !$(".missing-stats") && asset.textContent==="およそ2,000万円" &&
-    asset.offsetHeight<=parseFloat(getComputedStyle(asset).lineHeight)+1,"three amounts fit");
+    asset.offsetHeight<=parseFloat(style.lineHeight)+1 && asset.scrollWidth<=asset.clientWidth,
+    "three amounts fit: font="+style.fontSize+" line="+style.lineHeight+" box="+asset.clientWidth+"x"+asset.offsetHeight+
+    " text widths="+widths.join("+"));
 }
 
 // C2・C3：未回答の編集先を小さい行に移し、タブを4つにする。
