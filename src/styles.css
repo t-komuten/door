@@ -429,8 +429,9 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-legend span::before { content: ""; display: inline-block; width: 18px; border-top: 3px solid #1e2a5a; margin-right: 5px; vertical-align: middle; }
 .mp-legend span:nth-child(2)::before { border-top: 2px dashed #8a93a8; }
 .mp-legend span:nth-child(3)::before { border-top: 2px dotted #8a93a8; }
-.mp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,92px),1fr)); gap: 6px; margin: 16px 0; }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap: 6px; margin: 16px 0; }
 .mp-grid > div { border-radius: 14px; background: #eef2fd; padding: 10px 4px; text-align: center; font-size: .8rem; }
+.mp-grid .mp-year { white-space: nowrap; }
 .mp-grid small { margin: 0; font-size: .68rem; }
 .mp-bars > div, .mp-stack { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
 .mp-bars span { background: #5b7bc7; }
@@ -672,7 +673,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 
 /* 選んだ暮らし、一歩、目安 */
 .link-sent, .entrance, .mp-flow { word-break: auto-phrase; line-break: strict; text-wrap: pretty; overflow-wrap: anywhere; }
-.link-sent .mail-help span, .proposal .life-edit > span, .road-goal p span, .scene-grid span {
+.link-sent .mail-help span, .road-goal p span, .scene-grid span {
   display: inline-block; max-width: 100%; vertical-align: top;
 }
 .link-sent .lead { color: #5b6172; }
@@ -680,12 +681,14 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .link-sent .resend { display: block; width: 100%; border: 1px solid #34519e; color: #34519e; padding: 12px;
   background: transparent; border-radius: 16px; font: inherit; cursor: pointer; }
 .link-sent .mp-link { color: #34519e; text-decoration: underline; background: transparent; border: 0; padding: 10px 0; }
+/* 下線の語と後続の句読点を同じ行内で禁則処理する。 */
+.proposal .life-edit > span { word-break: keep-all; }
 .proposal .mp-quote.life-edit { color: #1e2a5a; font-weight: 400; }
 .proposal .life-edit > span, .proposal .mp-chip.life-edit { font-weight: 700; color: #34519e; text-decoration: underline dotted; text-underline-offset: .3em; }
 .proposal .progress > div { background: #34519e; }
 .proposal[data-stage=done] .tab-heading::before { display: none; }
 .proposal[data-stage=done] .tab-heading, .done-scenes, .plan-scenes { text-align: center; }
-.celebration { display: block; width: 100px; margin: 6px auto 10px; fill: #5b7bc7; }
+.celebration { display: block; width: 100px; margin: 6px auto 10px; fill: #e4572e; }
 .plan-badge, .done-scenes > small { display: inline-block; color: #34519e; letter-spacing: .12em; font-weight: 700; }
 .plan-badge { border: 1px solid #8fa3e8; border-radius: 20px; padding: 4px 16px; font-size: .8rem; }
 .done-scenes > small { margin: 18px auto 4px; }

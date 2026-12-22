@@ -31,12 +31,13 @@ try {
   }
   const empty = { profile:null, assumptions:{}, fieldStates:[], profileVersion:null, plan:null };
   const first = render(empty);
-  assert.doesNotMatch(first.summary, /根拠を見る|チャット|足りないもの|<svg|約0万円/);
+  // 仕様変更に伴う更新：内訳への導線の有無を改称後も検査。
+  assert.doesNotMatch(first.summary, /お金の内訳を見る|根拠を見る|チャット|足りないもの|<svg|約0万円/);
   assert.doesNotMatch(first.breakdown, /生涯に必要なお金|合計に入れていないもの/);
   const noop = () => {};
   const links = render(empty, { onEntrance:noop, onQuestion:noop, onBreakdown:noop, onSummary:noop });
   assert.match(links.summary, /最初から、チャットで答えてみる/);
-  assert.match(links.summary, /根拠を見る/);
+  assert.match(links.summary, /お金の内訳を見る ›/);
   assert.match(links.breakdown, /‹ まとめ/);
   for (const age of [null,40,50,51,54,55,56,59,60,62,63,64,65,68,80,85,86]) {
     const initial = { ...empty, profile: { ...EMPTY_PROFILE, age, current_income_yen:5000000, current_assets_yen:1000000 },
@@ -87,10 +88,11 @@ try {
       const s = { ...ordinary, assumptions: { ...ordinary.assumptions, wantDetails } };
       for (const linked of [true, false]) {
         const { summary } = render(s, linked ? { onBreakdown: noop } : {});
+        // 仕様変更に伴う更新：内訳に進めるときだけ新しい案内を表示。
         const note = (budgetLater ? "ほかにも、" : "") + "合計に入れていないものがあります。" +
-          (linked ? "根拠を見ると分かります。" : "");
+          (linked ? "内訳を見ると分かります。" : "");
         assert.ok(summary.includes("<p>" + note + "</p>"));
-        assert.equal(summary.includes("根拠を見ると分かります。"), linked);
+        assert.equal(summary.includes("内訳を見ると分かります。"), linked);
       }
     }
   }
@@ -179,10 +181,25 @@ try {
   assert.equal(roadLead(planRoutes(missing.result,missing.input),"baseline",c),null);
   const reached=sample(40,9000000);
   assert.match(roadLead(planRoutes(reached.result,reached.input,"transfer"),"transfer",c),/望む暮らしに届く見込みです。/);
+  // 仕様変更に伴う更新：未達時の接続を、管理職を避ける場合も含む全7名称で固定。
+  const expert = {...c,exclusion_codes:["no_management"]};
+  for (const [key,preferences,phrase] of [
+    ["baseline",c,"今の仕事を続ける道では"],
+    ["internal",c,"社内で役割を広げる道では"],
+    ["combo",c,"社内で役割＋副業・複業の道では"],
+    ["transfer",c,"転職する道では"],
+    ["independent",{...c,direction_codes:["independent"]},"起業・独立する道では"],
+    ["internal",expert,"社内で専門性を深める道では"],
+    ["combo",expert,"社内で専門性＋副業・複業の道では"],
+  ]) {
+    const routes = planRoutes(m.result,m.input,key,key === "baseline" ? null : 1);
+    assert.equal(roadLead(routes,key,preferences),phrase+"、10年目の目安に、まだ届かない見込みです。");
+  }
+  // 仕様変更に伴う更新：1円不足の文だけ改め、到達時の文と境界は維持。
   for (const [amount,gap] of [[1273292,0],[1273291,1]]) {
     const r = planRoutes(m.result,m.input,"transfer",amount);
     assert.equal(r.option.difference,gap);
-    assert.equal(roadLead(r,"transfer",c),gap ? "転職するの道では、10年目の目安に、まだ届かない見込みです。" :
+    assert.equal(roadLead(r,"transfer",c),gap ? "転職する道では、10年目の目安に、まだ届かない見込みです。" :
       "『転職する』の道なら、10年目には、望む暮らしに届く見込みです。");
     assert.equal(verdict(r,"transfer",c).includes("差は消さずに"),!!gap);
     assert.equal(roadLead(r,"check",c),null);
@@ -358,7 +375,8 @@ try {
     fieldStates:[row("housing",["buy"])]};
   const only = render(house,{onBreakdown:noop}).summary;
   assert.doesNotMatch(only,/ほかにも、/);
-  assert.equal(occurrences(only,"合計に入れていないものがあります。根拠を見ると分かります。"),1);
+  // 仕様変更に伴う更新：内訳への案内は引き続き1回だけ。
+  assert.equal(occurrences(only,"合計に入れていないものがあります。内訳を見ると分かります。"),1);
   // 仕様変更に伴う更新：既存の一歩があるときは改称後の空表示も出さない。
   for (const nextStep of [{month:"2026-01"},{text:"一歩"},{month:"bad",text:"一歩"}]) {
     assert.doesNotMatch(render({...empty,assumptions:{nextStep}}).summary,/まだ置いていません|今月の一歩は、まだ決めていません/);

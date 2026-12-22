@@ -242,6 +242,17 @@ function amountLimit() {
   check($(".proposal [role=alert]")?.textContent==="0円から100億円までで入れてください。" &&
     !text().includes("保存できませんでした") && button("道筋を見る").disabled,"range validation before save");
 }
+// 仕様変更に伴う更新：通常表示と比較表示の両方で、各年のラベルが1行でカード内に収まる。
+function checkYearCards() {
+  const years=[...document.querySelectorAll(".plan-details[open] .mp-grid .mp-year")];
+  check(years.map(el=>el.textContent).join("/")===
+    "1年目・40歳の年/3年目・42歳の年/5年目・44歳の年/10年目・49歳の年","year labels");
+  for (const el of years) {
+    const box=el.getBoundingClientRect(), card=el.parentElement.getBoundingClientRect();
+    check(box.height>0 && box.height<=parseFloat(getComputedStyle(el).lineHeight)+1 &&
+      box.left>=card.left && box.right<=card.right,"single line year "+el.textContent);
+  }
+}
 async function savedUplift(App,save) {
   const fields=[row("age"),row("monthly_living"),row("income_growth"),row("income_after_60",["keep"])];
   const a={monthlyLivingYen:200000,incomeGrowthYenPerYear:0};
@@ -259,6 +270,7 @@ async function savedUplift(App,save) {
   check(details && !details.open && !text().includes("計算上の目安の10年目") && text().includes("選んだ道の10年目") &&
     details.querySelector(".mp-chart") && details.querySelector(".mp-grid"),"folded summary");
   details.querySelector("summary").click();
+  checkYearCards();
   check(text().includes("計算上の目安の10年目") && !text().includes("ライン"),"expanded summary");
   check(text().includes(proposed) && !text().includes("この上乗せでは") && !sent.length,"saved route without amount");
   // 上乗せなしで道を決め、最後の再取得で前提が変わっても、未設定を0円と読まない。
@@ -568,6 +580,8 @@ async function planTests(App) {
     if(retired) await click("まだ決めていない");
     // 仕様変更に伴う更新：CTAの改称と詳細の折りたたみ。開いて以前の金額・保存・遷移の検査を続ける。
     const out=await save("この一歩にする","next_step","done");
+    // 仕様変更に伴う更新：祝いの弧の色だけを戻す。
+    check(getComputedStyle($(".celebration circle")).fill==="rgb(228, 87, 46)","celebration accent");
     check($(".done-scenes + .mp-next + .life-estimate") && !/あなたの道が見えました|あなたの道を見る/.test(text()) &&
       ![...document.querySelectorAll(".proposal fieldset > :not(.life-estimate)")].some(el=>/円/.test(el.innerText)),"picture before amount");
     if(funding) check($(".scene-grid").innerText.includes("今の車と付き合う"),"chosen picture");
@@ -630,6 +644,12 @@ async function redesignTests(App) {
   await start(App,{age:40,current_income_yen:5000000},
     [row("age"),row("monthly_living"),row("wish_travel",["yearly_1"]),row("wish_oldage",["rural_slow"])],
     {monthlyLivingYen:200000});
+  // 仕様変更に伴う更新：その場で開く根拠と、別画面に進む内訳を区別する。
+  await click("根拠とグラフを見る","summary");
+  checkYearCards();
+  await click("お金の内訳を見る ›");
+  check($(".mp-flow h1")?.textContent==="お金の内訳","open breakdown");
+  await click("‹ まとめ");
   await click("仮案から、計画を完成させる");
   const lines=[...document.querySelectorAll(".mp-quote.life-edit")];
   const later="金額はまだ決めていません（決まったら足せます）。";
@@ -637,6 +657,21 @@ async function redesignTests(App) {
     lines[1].textContent==="老後のゆとりは、地方でゆっくり。"+later &&
     lines[1].querySelector("span").textContent==="地方でゆっくり" &&
     lines[2].textContent.includes("月20万円の暮らし"),"life structure and chosen words");
+  // 仕様変更に伴う更新：下線の境界をまたぐ場合も句読点が直前の文字と同じ行にある。
+  for (const line of lines) {
+    const nodes=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);
+    const range=document.createRange();
+    let previous;
+    for (let node=nodes.nextNode();node;node=nodes.nextNode()) {
+      for (let i=0;i<node.length;i++) {
+        range.setStart(node,i);
+        range.setEnd(node,i+1);
+        const rect=range.getBoundingClientRect();
+        if ("、。".includes(node.data[i])) check(previous && rect.top<previous.bottom,"punctuation at line start");
+        previous=rect;
+      }
+    }
+  }
   const areas=["東京都心","東京郊外（多摩など23区外）","首都圏（神奈川・埼玉・千葉など）","地方都市","地方・郊外","どれも違う"];
   for(const i of [1,2]) {
     await start(App);

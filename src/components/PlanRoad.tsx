@@ -13,8 +13,10 @@ export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) 
   const reaches = selected === "baseline" ? r.kind === "reaches" :
     option?.kind === "reaches" || (option?.kind === "uplift" && option.difference === 0);
   const name = titles(c)[selected];
+  // 「管理職にはなりたくない」の選択にかかわらず、名詞で終わるのは副業・複業の道だけ。
+  const link = selected === "combo" ? "の" : "";
   return reaches ? "『"+name+"』の道なら、10年目には、望む暮らしに届く見込みです。" :
-    name+"の道では、10年目の目安に、まだ届かない見込みです。";
+    name+link+"道では、10年目の目安に、まだ届かない見込みです。";
 }
 
 export function PlanRoad({ m, marks, figures, milestone, income, explanation }: {

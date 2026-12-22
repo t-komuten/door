@@ -187,10 +187,11 @@ export function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes })
     <div className="mp-legend" data-continued={!!lines}><span>計算上の目安</span><span>{lines ? "今の仕事を続けた見込み" : "今の年収のまま（参考）"}</span>
       <span>必要な年収</span>{!!lines?.chosen.length && <span>選んだ道</span>}</div>
     {comparison ? <div className="mp-grid">{comparison.rows.map(p => <div key={p.year}>
-      {p.year}年目・{p.age}歳の年
+      <span className="mp-year">{p.year}年目・{p.age}歳の年</span>
       <small>計算上の目安</small>{p.line}<small>今の仕事を続けた見込み</small>{p.continued}
       {p.chosen && <><small>選んだ道</small>{p.chosen}</>}
-    </div>)}</div> : <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>{p.year}年目・{m.age!+p.year-1}歳の年
+    </div>)}</div> : <div className="mp-grid">{m.grid!.map(p => <div key={p.year}>
+      <span className="mp-year">{p.year}年目・{m.age!+p.year-1}歳の年</span>
       <div>{p.text.replace(/万円$/, "万")}</div>
       <small>計算上の目安</small></div>)}</div>}
   </>;
@@ -240,7 +241,7 @@ export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures
       <summary>根拠とグラフを見る</summary>
       {basis}
     </details> : basis}
-    {onBreakdown && <button onClick={() => onBreakdown(snapshot)}>根拠を見る ›</button>}
+    {onBreakdown && <button onClick={() => onBreakdown(snapshot)}>お金の内訳を見る ›</button>}
     {onPlan && i?.goal && !m.f.route.codes.length && <button className="mp-link" onClick={() => onPlan(snapshot)}>届き方を考える</button>}
     {!compact && m.f.income_growth.state==="confirmed" &&
       ["document_actual","document_estimate"].includes(m.f.income_growth.origin ?? "") &&
@@ -252,7 +253,7 @@ export function IncomeCard({ view, onBreakdown, future, onPlan, compact, figures
       (i?.targetSource ?? i?.source)?.includes("推定")) &&
       <DocumentInvite documents={view.documents} read={()=>view.openDocuments?.(false)} />}
     {!compact && !future && budgets.length > 0 && <p>合計は、金額が決まったものだけです。金額が決まっていない希望（{budgets.map(w => w.label).join("・")}）は、希望として残しています。</p>}
-    {!compact && !future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "根拠を見ると分かります。"}</p>}
+    {!compact && !future && m.excluded.some(w => w.other) && <p>{budgets.length > 0 && m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{onBreakdown && "内訳を見ると分かります。"}</p>}
     {!compact && !future && view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "target_income" })}>この数字について話す</button>}
   </section>;
 }
