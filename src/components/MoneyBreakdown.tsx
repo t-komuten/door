@@ -1,4 +1,4 @@
-import { fieldDisplay, labels, moneyText } from "../lib/fieldDisplay";
+import { estimateText, fieldDisplay, labels, moneyText } from "../lib/fieldDisplay";
 import { pending } from "../lib/moneyAmounts";
 import { AssetGoal, InputRow, MoneyPage, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
@@ -68,16 +68,16 @@ function Explanation({ view }: { view: MoneyView }) {
         <p>{i.message}</p>
         <p>{i.funding.question}</p>
       </>}
-      {i.noGoal && <p>{i.noGoal}</p>}
+      {i.noGoal && <p>{estimateText(i.noGoal)}</p>}
       {i.after && <p>{i.after}</p>}
-      {i.covered && i.stepNote && <p>{i.stepNote}</p>}
+      {i.covered && i.stepNote && <p>{estimateText(i.stepNote)}</p>}
       {!i.covered && <p>{i.definition}</p>}
     </div>}
     {m.timing.map(line => <p key={line}>{line}</p>)}
     <p>{assumptions.text}</p>
     {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {i && <>
-      {i.goal && <div className="mp-result">{i.heading}　{i.goal}（今の年収 {moneyText(m.f.current_income.value)}から）
+      {i.goal && <div className="mp-result">{estimateText(i.heading)}　{i.goal}（今の年収 {moneyText(m.f.current_income.value)}から）
         <small>{i.targetSource}</small><p>{m.result.actual!.destinationAge}歳の年に到達後も、その水準を保つ前提です。</p></div>}
       {i.shortNote && <p>{i.shortNote}</p>}
     </>}

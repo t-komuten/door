@@ -106,6 +106,8 @@ function checkCoachResult(raw: unknown, allowed: number[], itemKey: string | nul
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
+  const [sentTo, setSentTo] = useState("");
+  const [resent, setResent] = useState(false);
   const [email, setEmail] = useState("");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,6 +143,8 @@ export default function App() {
     dataReadyRef.current = false;
     setLoaded(null);
     setEmail("");
+    setSentTo("");
+    setResent(false);
     setBusy(false);
     setMsg(null);
     setLoadError(null);
@@ -268,15 +272,21 @@ export default function App() {
   const say = (text: string, error = false) => setMsg({ text, error });
 
   async function sendLink() {
-    if (!supabase || !email.trim()) return;
+    if (!supabase || busy || !email.trim()) return;
+    const generation = generationRef.current;
+    setResent(false);
     setBusy(true); setMsg(null);
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
       options: { shouldCreateUser: false, emailRedirectTo: window.location.href.split("#")[0] },
     }).catch(() => ({ error: true }));
+    if (generationRef.current !== generation) return;
     setBusy(false);
-    say(error ? "リンクを送れませんでした。時間をおいて、もう一度試してください。"
-      : "ログイン用のリンクをメールに送りました。リンクを開くと戻ってきます。", !!error);
+    if (error) say("リンクを送れませんでした。時間をおいて、もう一度試してください。", true);
+    else {
+      setResent(!!sentTo);
+      setSentTo(email.trim());
+    }
   }
 
   return (
@@ -303,14 +313,25 @@ export default function App() {
         ) : !session ? (
           <>
             <div className="hero-logo"><Logo size={82} /></div>
-            <h1>人生の計画から、キャリアを設計する。</h1>
-            <p className="lead">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p>
-            <label htmlFor="email">メールアドレス</label>
-            <input id="email" type="email" autoComplete="email" value={email}
-              onChange={(e) => setEmail(e.target.value)} />
-            <button className="primary" disabled={busy || !email.trim()} onClick={sendLink}>
-              ログインリンクを送る
-            </button>
+            {sentTo ? <section className="link-sent">
+              <h1>メールを送りました</h1>
+              {resent && <p role="status">もう一度送りました。</p>}
+              <p className="lead">{sentTo} にログインリンクを送りました。メールを開いて、リンクを押してください。</p>
+              <p className="mail-help">メールが届かないときは、迷惑メールフォルダを確認してください。見つからなければ、<span>もう一度送れます。</span></p>
+              <button className="resend" disabled={busy} onClick={sendLink}>もう一度送る</button>
+              <button className="mp-link" disabled={busy} onClick={() => {
+                setSentTo(""); setResent(false); setMsg(null);
+              }}>メールアドレスを入れ直す</button>
+            </section> : <>
+              <h1>人生の計画から、キャリアを設計する。</h1>
+              <p className="lead">メールアドレスを入れると、ログイン用のリンクが届きます。パスワードは要りません。</p>
+              <label htmlFor="email">メールアドレス</label>
+              <input disabled={busy} id="email" type="email" autoComplete="email" value={email}
+                onChange={(e) => setEmail(e.target.value)} />
+              <button className="primary" disabled={busy || !email.trim()} onClick={sendLink}>
+                ログインリンクを送る
+              </button>
+            </>}
             <Fold title="個人情報の取り扱い（招待テスト）" role="view"
               supplement="保存するもの・しないもの、AIへ送るもの、消し方。">
               <DataHandling />

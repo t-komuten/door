@@ -4,10 +4,13 @@ import { controls, hints, textError, type Change, type Phase } from "../lib/fiel
 import { NUMBER_SPECS } from "../lib/format";
 import { localMonth, moneySummary, wishKeys, type MoneySummary } from "../lib/moneySummary";
 import { pending } from "../lib/moneyAmounts";
-import { planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
+import { starts, planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
 import { fundingSteps, story, type Pair } from "../lib/planWords";
 import { allowed, conditions, directions, exclusions, flow, growthAnswer, growthChange, jobs, times,
   removalText, routeChange, startsWithBaseline, stepChange, titles, verdict, type Conditions, type Growth, type Step, type YearAnswer } from "../lib/provisionalPlan";
+import { PlanRoad, roadLead } from "./PlanRoad";
+import { budgetMissing, Estimate, MissingBudgets, PlanScenes } from "./PlanScenes";
+import { StepGuide, stepGoal } from "./StepGuide";
 import { GrowthQuestion, Questions, RouteCards } from "./PlanChoices";
 import { IncomeCard, IncomeChart, MoneyPage, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
@@ -16,33 +19,43 @@ type Stage = keyof ReturnType<typeof flow>["names"];
 type Edit = { [K in "income_growth" | "route" | "next_step"]: { key: K; change: Change<K> } }["income_growth" | "route" | "next_step"];
 
 function living(m: MoneySummary) {
-  const lines = new Map<typeof wishKeys[number] | "monthly_living",string>();
-  if (m.livingMonthlyYen !== null) lines.set("monthly_living","これから続けたいのは、月" + moneyText(m.livingMonthlyYen) + "の暮らしです。");
+  type Part = { text: string; chosen?: boolean };
+  const lines = new Map<typeof wishKeys[number] | "monthly_living",Part[]>();
   for (const w of m.wishes) {
     const field = m.f[w.key];
     if (pending(field) || field.state === "undecided" || field.state === "unknown") continue;
-    const answer = w.answer && !field.codes.some(k => k === "other") ? w.label + "は、" + w.answer + "。" : "";
-    const line = [answer,...w.words.map(s => "「"+s+"」"),w.budget ?
-      w.label+"は、金額はまだ置いていません（決まったら足せます）。希望として残しています。" : ""].filter(Boolean).join("\n");
-    if (line) lines.set(w.key,line);
+    const parts: Part[] = [];
+    if (w.answer && !field.codes.some(k => k === "other")) {
+      parts.push({ text:w.label+"は、" }, { text:w.answer, chosen:true }, { text:"。" });
+    }
+    for (const text of w.words) {
+      parts.push({ text:parts.length ? "\n「" : "「" }, { text, chosen:true }, { text:"」" });
+    }
+    if (budgetMissing(m,w)) parts.push({ text:"金額はまだ決めていません（決まったら足せます）。" });
+    if (parts.length) lines.set(w.key,parts);
   }
+  if (m.livingMonthlyYen !== null) lines.set("monthly_living",[
+    { text:"これから続けたいのは、" }, { text:"月"+moneyText(m.livingMonthlyYen), chosen:true }, { text:"の暮らしです。" },
+  ]);
   return lines;
 }
 
-function Life({ view, done }: { view: MoneyView; done: boolean }) {
+function livingText(m: MoneySummary) {
+  return new Map([...living(m)].map(([key,parts]) => [key,parts.map(p => p.text).join("")]));
+}
+
+function Life({ view }: { view: MoneyView }) {
   const lines = living(view.m);
   const rest = (["monthly_living",...wishKeys] as const).filter(k => !lines.has(k));
-  if (done && !lines.size) return null;
   return <section className="mp-card">
-    {done && <h2>望む暮らし</h2>}
+    <small>下線のついた言葉は、押すと直せます。</small>
     {lines.size ? <Tag text="自分で決めた" /> :
-      <p>選んだ暮らしは、まだ置いていません。気になるものだけ、下から置けます。そのまま進んでも大丈夫です。</p>}
-    {[...lines].map(([k,text]) => <div className="mp-words" key={k}>{done ? text : view.edit(k,text,"mp-quote")}</div>)}
-    {!done && <>
-      {!!lines.size && <small>色のついた言葉は、あなたが選んだことです。違う言葉だけ、触って候補から直せます。直した言葉は、そのまま計画に入ります。</small>}
-      {!!rest.length && <><h3>まだ決めていないこと</h3><p>空けたまま進めます。置きたくなったものだけ、触ってください。</p>
-        <div className="mp-chips">{rest.map(k => <span key={k}>{view.edit(k,view.defs[k].shortName ?? view.defs[k].heading,"mp-chip")}</span>)}</div></>}
-    </>}
+      <p>選んだ暮らしは、まだ決めていません。気になるものだけ、下から選べます。そのまま進んでも大丈夫です。</p>}
+    {[...lines].map(([k,parts]) => <div className="mp-words" key={k}>
+      {view.edit(k,parts.map(({text,chosen},i) => chosen ? <span key={i}>{text}</span> : text),"mp-quote life-edit")}
+    </div>)}
+    {!!rest.length && <><h3>まだ決めていないこと</h3><p>空けたまま進めます。決めたくなったものだけ、触ってください。</p>
+      <div className="mp-chips">{rest.map(k => <span key={k}>{view.edit(k,view.defs[k].shortName ?? view.defs[k].heading,"mp-chip life-edit")}</span>)}</div></>}
   </section>;
 }
 
@@ -53,9 +66,9 @@ function YearChoice({ title, answer, update, draft, write }: {
   const small = "できる範囲で、" + title + "。まずは1つに絞ります。";
   const wide = "一歩広げて、" + title + "。周りの仕事にも、少し広げてみます。";
   return <section className="mp-card">
-    <h2>確認するのは、この1年だけです。どうでしょう？</h2><p>数字は変わりません</p>
+    <h2>1年目は『{title}』。これで進めますか？</h2>
     <div className="mp-chips">
-      {([["この1年でいい",title],["もう少し小さく",small],["もう少し広く",wide],["まだ決めていない",null]] as const)
+      {([["これで進める",title],["もう少し小さく",small],["もう少し広く",wide],["まだ決めていない",null]] as const)
         .map(([label,words]) => <button className="mp-chip" key={label} aria-pressed={answer?.words === words}
           onClick={() => { write(undefined); update({ code: words ? "confirmed" : "undecided",words }); }}>{label}</button>)}
     </div>
@@ -69,17 +82,17 @@ function YearChoice({ title, answer, update, draft, write }: {
   </section>;
 }
 
-function StepChoice({ steps, value, set }: { steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
+function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
   const text = value && value !== "undecided" ? value.text : null;
   return <section className="mp-card">
-    <h2>今月の一歩を、1つ選んでください</h2>
-    <p>今月の一歩は1つだけです。案を選んで文言を少し直しても、自分の言葉で書いても大丈夫です。</p>
     {steps.map(([label,reason]) => <button className="mp-row" key={label}
       aria-pressed={text === label && !!value && value !== "undecided" && value.reason === reason}
-      onClick={() => set({text:label,reason})}><span>{label}<small>これで分かること：{reason}</small></span></button>)}
+      onClick={() => set({text:label,reason})}><StepGuide label={label} reason={reason} goal={goal} routed={routed} />
+    </button>)}
     <label>自分の言葉で書く<textarea value={text ?? ""} onChange={e => set({ text:e.target.value })} /></label>
     {text !== null && textError(text) && <p>{textError(text)}</p>}
     <button className="mp-chip" aria-pressed={value === "undecided"} onClick={() => set("undecided")}>まだ決めていない</button>
+    <p>今月は、できるところまでで大丈夫です。途中で止まっても、また好きなときに再開できます。</p>
   </section>;
 }
 
@@ -160,14 +173,13 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const ready = at === "income" ? !needGrowth || g !== undefined || input.incomeGrowthYenPerYear !== null :
     at === "routes" ? !!selected && !error : at === "years" ? !!selected && !!year && yearDraft === undefined :
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
-  const lead = { life:"選んだ暮らしを、文章に置きました。違う言葉だけ、触って直してください。",
-    income:"生涯合計から逆算し、今のままで届くかを見ます。", funding:"",
+  const lead = { life:"選んだ暮らしを、文章にしました。",
+    income:"望む暮らしに必要な年収と、今の仕事を続けた場合の見込みです。", funding:"",
     routes:baseline ? "今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。" :
       r.kind === "uplift" ? "今の仕事を基準に、不足の埋め方を比べます。選ぶのはあなたです。" : "",
-    years:names.years+"を並べました。確認するのは、この1年だけで大丈夫です。",step:"道の先ではなく、足元の一歩から。",
-    done:"選んだ暮らしから置いた、あなたの計画です。" };
-  const action = { life:names.income+"を見る",income:names[next],routes:"道筋を見る",
-    years:"今月の一歩へ",funding:"今月の一歩へ",step:"計画を完成させる",done:"まとめで見る" };
+    years:"",step:"まずは、足元の一歩から。今月は、この中から1つだけ選びます。",done:"" };
+  const action = { life:names.income+"を見る",income:next === "routes" ? "道を選ぶ" : names[next],routes:"道筋を見る",
+    years:"今月の一歩へ",funding:"今月の一歩へ",step:"この一歩にする",done:"まとめで見る" };
   const wait = { life:"",funding:"",done:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
     routes:"道を1つ選ぶと、道筋に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
     step:"今月の一歩を1つ選ぶと、完成できます。「まだ決めていない」でも大丈夫です。" };
@@ -233,14 +245,22 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   }
   const summary = at === "years" || done;
   const comparisonView = !!m.income?.goal && (at === "income" || at === "routes" || summary);
-  const heading = names[at];
+  const heading = at === "years" && selected ? titles(c)[selected] : names[at];
+  const road = !funding && !m.retired && (at === "income" || at === "routes" || at === "years");
+  const opening = road && !error && roadLead(r,selected,c);
+  const noun = { internal:c.exclusion_codes.includes("no_management") ? "社内での専門性の深化" : "社内での役割拡大",
+    combo:titles(c).combo, transfer:"転職", independent:"起業・独立" };
+  const explanation = at === "years" && key && (estimate?.kind === "uplift" && !estimate.difference ||
+    estimate?.kind === "reaches" && r.chosen?.length) ?
+    starts[key]+"年目の"+noun[key]+"で年収が上がった場合の、仮の見込みです。" : undefined;
   const count = Math.min(index+1,stages.length);
   const item = edit();
   const changes = new Map<string,string>();
   if (done) {
-    const old = living(original);
-    for (const [k,text] of living(m)) if (old.get(k) !== text) changes.set(k,text);
-    for (const k of old.keys()) if (!living(m).has(k)) changes.set(k,m.defs[k].heading);
+    const old = livingText(original);
+    const updated = livingText(m);
+    for (const [k,text] of updated) if (old.get(k) !== text) changes.set(k,text);
+    for (const k of old.keys()) if (!updated.has(k)) changes.set(k,m.defs[k].heading);
     const before = original.f.route;
     if (!funding && !m.retired) {
       if (selected && before.codes[0] !== selected && (before.codes.length || (selected !== "check" && !(selected === "baseline" && baseline)))) changes.set("route",titles(c)[selected]);
@@ -252,6 +272,43 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         changes.set("exclusion",c.exclusion_codes.map(k=>exclusions[k]).join("、"));
     }
   }
+  const fundingCard = (at === "funding" || done) && m.income?.funding && <section className="mp-card">
+    {done && <h2>この時期のお金</h2>}
+    {!done && <p>{m.income.message}</p>}<p>{m.income.funding.premise}</p><p>{m.income.funding.question}</p>
+  </section>;
+  const destination = selected && (at === "routes" || summary) && <section className="mp-card">
+    <h2>{workTitle}</h2>
+    <Tag text={!storyKey && c.direction_codes.includes("undecided") ? "まだ決めていない" : "仮案"} />
+    <div className="mp-lead">{words.destination[0]}</div>
+    {!hideDestinationDetail && <p>{words.destination[1]}</p>}
+    {!!c.direction_codes.length && <p>残している可能性　{c.direction_codes.map(k => directions[k]).join("、")}</p>}
+    {!!c.exclusion_codes.length && <p>外した条件　{c.exclusion_codes.map(k => exclusions[k]).join("、")}</p>}
+    {[saved.directionWords,saved.ownWords].map((s,i) => s && <p key={i} className="mp-words">「{s}」</p>)}
+  </section>;
+  function milestone(i: number) {
+    const first = i === 0 && year;
+    const [title,desc] = words.milestones[i];
+    return <>
+      <Tag text={!first ? "仮案" : first.words ? "自分で決めた" : "まだ決めていない"} />
+      <div className="mp-words">{first ? first.words ?? "この1年は、まだ決めていない" : title}</div>
+      {(!first || first.words === title) && <p>{desc}</p>}
+    </>;
+  }
+  const evidence = <>
+    {(at === "income" || done || !comparisonView) && <>
+      {done && <h2>{names.income}{selected && "と選んだ道"}</h2>}
+      <IncomeCard view={view} compact figures={figures} />
+      {m.retired && <p>65歳からの年収の目安は、この計画では出していません。空けたまま、この先へ進めます。</p>}
+    </>}
+    {comparisonView && <section className="mp-card">
+      {selected && <h2>選んだ道：{titles(c)[selected]}</h2>}
+      {summary && amount !== null && <p>上乗せ　年 {moneyText(amount)}</p>}
+      {(figures || m.income?.chart) && <IncomeChart m={m} routes={r} />}
+      {figures && <small>これまでの伸びは、{r.kind === "uplift" || r.kind === "reaches" ?
+        r.h === 10 ? "10年目" : "64歳の年" : ""}まで続き、その後は保つ置き方です。</small>}
+      {done && <p>{verdict(r,selected,c,g)}</p>}
+    </section>}
+  </>;
   return <div className="proposal" ref={top} data-stage={at}>
     <fieldset disabled={!ui.editable} key={revision}>
       <div className="mp-head">
@@ -259,21 +316,39 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         <span className="progress-count">{count} / {stages.length}</span>
       </div>
       <div className="progress"><div style={{width:count/stages.length*100+"%"}} /></div>
-      <div className="tab-heading"><h1>{heading}</h1>{lead[at] && <p>{lead[at]}</p>}</div>
-      {(at === "life" || done) && <Life view={view} done={done} />}
-      {(at === "income" || done) && <>
-        {done && <h2>{names.income}{selected && "と選んだ道"}</h2>}
-        <IncomeCard view={view} compact figures={figures} />
-        {m.retired && <p>65歳からの年収のラインは、この計画では置いていません。空けたまま、この先へ進めます。</p>}
-      </>}
+      <div className="tab-heading">
+        {done && <svg className="celebration" aria-hidden="true" viewBox="0 0 100 30">
+          {[25,16,10,6,5,6,10,16,25].map((y,i) => <circle key={i} cx={6+i*11} cy={y} r="2.5" />)}
+        </svg>}
+        <h1>{heading}</h1>
+        {opening ? <p className="road-lead">{opening}</p> : lead[at] && <p>{lead[at]}</p>}
+        {road && at !== "income" && <p>途中の細かいことは、あとからで大丈夫です。まずは、次のチェックポイントだけ見てみてください。</p>}
+      </div>
+      {at === "life" && <Life view={view} />}
+      {road && <PlanRoad m={m} income={at === "income"} explanation={explanation} marks={marks} figures={error ? null : figures}
+        milestone={at === "years" ? (i,last) => <>
+          {marks[i] && milestone(i)}
+          {last && <>
+            {!marks[i] && <Tag text="仮案" />}
+            <div className="mp-words">{words.destination[0]}</div>
+            {!hideDestinationDetail && <p>{words.destination[1]}</p>}
+          </>}
+        </> : undefined} />}
+      {at === "income" && g === undefined && m.income?.pill && <p>{m.income.pill}</p>}
+      {road && comparisonView && !explanation && !error && !conditionAboveCards && <p>{at === "income" && g === undefined && !m.f.income_growth.state ?
+        "これまでの年収の伸びが分かると、今のままで届くか判定できます。" : verdict(r,selected,c,g)}</p>}
+      {road && m.income && <details className="plan-details">
+        <summary>根拠とグラフを見る</summary>
+        {evidence}
+      </details>}
+      {at === "income" && (!road || !m.income) && <IncomeCard view={view} compact figures={figures} />}
+      {at === "income" && m.retired && <p>65歳からの年収の目安は、この計画では出していません。空けたまま、この先へ進めます。</p>}
       {at === "income" && fromDocument && <p>書類から読み取った伸び　{moneyText(m.input.incomeGrowthYenPerYear)}
         （{m.f.income_growth.origin==="document_actual" ? "実績" : "推定"}）</p>}
       {at === "income" && needGrowth && <GrowthQuestion value={g} choose={choose} />}
-      {(at === "funding" || done) && m.income?.funding && <section className="mp-card">
-        {done && <h2>この時期のお金</h2>}
-        {!done && <p>{m.income.message}</p>}<p>{m.income.funding.premise}</p><p>{m.income.funding.question}</p>
-      </section>}
+      {at === "funding" && fundingCard}
       {at === "routes" && <>
+        {opening && lead.routes && <p>{lead.routes}</p>}
         <Questions c={c} change={replace} />
         {removed && <p role="status">{removed}</p>}
         <RouteCards c={c} routes={r} figures={figures} selected={selected} growth={input.incomeGrowthYenPerYear}
@@ -286,47 +361,35 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
           {error && <p role="alert">{error}</p>}
         </section>}
       </>}
-      {comparisonView && <section className="mp-card">
-        {selected && <h2>選んだ道：{titles(c)[selected]}</h2>}
-        {summary && amount !== null && <p>上乗せ　年 {moneyText(amount)}</p>}
-        {(figures || m.income?.chart) && <IncomeChart m={m} routes={r} />}
-        {figures && <small>これまでの伸びは、{r.kind === "uplift" || r.kind === "reaches" ?
-          r.h === 10 ? "10年目" : "64歳の年" : ""}まで続き、その後は保つ置き方です。</small>}
-        {!error && !conditionAboveCards && <p>{at === "income" && g === undefined && !m.f.income_growth.state ?
-          "これまでの年収の伸びが分かると、今のままで届くか判定できます。" : verdict(r,selected,c,g)}</p>}
-      </section>}
-      {selected && (at === "routes" || summary) && <section className="mp-card">
-        <h2>{workTitle}</h2>
-        <Tag text={!storyKey && c.direction_codes.includes("undecided") ? "まだ決めていない" : "仮案"} />
-        <div className="mp-lead">{words.destination[0]}</div>
-        {!hideDestinationDetail && <p>{words.destination[1]}</p>}
-        {!!c.direction_codes.length && <p>残している可能性　{c.direction_codes.map(k => directions[k]).join("、")}</p>}
-        {!!c.exclusion_codes.length && <p>外した条件　{c.exclusion_codes.map(k => exclusions[k]).join("、")}</p>}
-        {[saved.directionWords,saved.ownWords].map((s,i) => s && <p key={i} className="mp-words">「{s}」</p>)}
-      </section>}
-      {selected && summary && <section className="mp-card">
-        {done && <h2>{names.years}</h2>}
-        {marks.map((y,i) => {
-          const first = y === 1 && year;
-          const [title,desc] = words.milestones[i];
-          return <div key={y}>
-            <h3>{y}年目{y === 1 && "（今年）"} {m.age !== null && (m.age+y-1)+"歳の年"}
-              <Tag text={!first ? "仮案" : first.words ? "自分で決めた" : "まだ決めていない"} /></h3>
-            <div className="mp-words">{first ? first.words ?? "この1年は、まだ決めていない" : title}</div>
-            {(!first || first.words === title) && <p>{desc}</p>}
-          </div>;
-        })}
-      </section>}
+      {at === "routes" && destination}
       {at === "years" && <YearChoice title={words.milestones[0][0]} answer={year} update={confirm} draft={yearDraft} write={writeYear} />}
-      {at === "step" && <StepChoice steps={funding ? fundingSteps : words.steps} value={current} set={setStep} />}
+      {at === "step" && <StepChoice steps={funding ? fundingSteps : words.steps} value={current} set={setStep}
+        routed={!!storyKey && !funding} goal={stepGoal(storyKey,c,words,funding,m.workingYears,year?.words)} />}
       {done && <>
+        <section className="mp-card done-scenes"><PlanScenes m={m} done /></section>
         {current && <section className="mp-next"><h2>今月の一歩</h2>
           {current === "undecided" ? "まだ決めていない" : <>
-            <div className="mp-lead">{current.text}</div>{current.reason && <p>これで分かること：{current.reason}</p>}
-            <p>今月の一歩から、始められます。</p></>}
+            <div className="mp-lead">{current.text}</div>{current.reason && <p>終わると見えるもの: {current.reason}</p>}
+          </>}
         </section>}
-        {!!changes.size && <section className="mp-card"><h2>今回、あなたが変えたところ</h2>
-          {[...changes].map(([k,s]) => <p className="mp-words" key={k}>{s}</p>)}</section>}
+        <Estimate m={m} route={selected && titles(c)[selected]} required={figures?.figures.required}>
+          <MissingBudgets m={m} />
+          <details className="plan-details">
+            <summary>根拠とグラフを見る</summary>
+            {evidence}
+            {fundingCard}
+            {destination}
+            {selected && <section className="mp-card">
+              <h2>{names.years}</h2>
+              {marks.map((y,i) => <div key={y}>
+                <h3>{y}年目{m.age !== null && "・"+(m.age+y-1)+"歳の年"}</h3>
+                {milestone(i)}
+              </div>)}
+            </section>}
+            {!!changes.size && <section className="mp-card"><h2>今回、あなたが変えたところ</h2>
+              {[...changes].map(([k,s]) => <p className="mp-words" key={k}>{s}</p>)}</section>}
+          </details>
+        </Estimate>
       </>}
       {!ready && !error && <small>{wait[at]}</small>}
       <button className="primary" disabled={!ready} onClick={() => advance()}>{action[at]}</button>

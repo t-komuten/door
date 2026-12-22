@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
 import {
-  carPaymentQuestion, carPayments, provisionalPlaceholder, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
+  estimateText, carPaymentQuestion, carPayments, provisionalPlaceholder, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
@@ -253,7 +253,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
               setUndo(d); update({ ...d, codes: [], state: "unset" });
             }}>{f.key === "age" ? "年齢を入れないでおく" : "この答えを外す"}</button>}
           </>}
-          {preview && <div className="fe-impact">{preview}</div>}
+          {preview && <div className="fe-impact">{estimateText(preview)}</div>}
           {model.warning.map(line => <p key={line}>{line}</p>)}
           {undo && <button className="fe-link" onClick={() => { update(undo); setUndo(null); }}>外すのをやめる</button>}
           {model.error && !emptyError && (model.error === hints.living ? d.living === "includes" :
