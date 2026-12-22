@@ -1,3 +1,4 @@
+import { useBack } from "./PlanHistory";
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { adjust, afterSheet, askOne, begin, choose, copy, draftText, EntranceSave, entranceView, reconsider,
   progress, prompt, skip, step, valuesDraft, type Mode, type Session } from "../lib/entrance";
@@ -117,6 +118,10 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
   const ui = { ...controlsForStep, cancel: controlsForStep.cancel && !controlsForStep.reload && !controlsForStep.compare && !sheet };
   const abroad = s.abroad ?? startDraft(fields.education_abroad);
   const finish = onComplete ?? onSummary;
+  useBack("page", true, () => {
+    if (ui.cancel && onSummary) save.leave(s, onSummary);
+  });
+  useBack("consult", initialText !== null && !sheet, () => consult(null));
 
   useLayoutEffect(() => {
     setAdding(false);

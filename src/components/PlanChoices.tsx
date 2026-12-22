@@ -67,6 +67,10 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
   const baseline = startsWithBaseline(routes);
   const restricted = baseline && !more;
   const mark = baseline ? "baseline" : blocked("combo",c) ? "internal" : "combo";
+  const action = {
+    internal: "社内で役割を広げて", combo: "社内で役割を広げつつ副業も始めて",
+    transfer: "働く場所を変えて", independent: "独立して",
+  };
   const details = {
     baseline: ["大きくは変えない",unknown ? null : "比べた中では強め"],
     internal: ["今の仕事の時間配分", growth === null ? null : growth > 0 ? "中くらい" : "弱め"],
@@ -93,7 +97,9 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
         {key === "baseline" && routes.kind === "uplift" && <small>必要な年収にまだ届かない見込みです</small>}
         {key !== "baseline" && result?.kind === "unavailable" && <small>{unavailableText(key,result).replace("効く置き方","")}</small>}
         {disabled ? <small>{disabled}</small> : <>
-          {result?.kind === "uplift" && <span className="mp-lead">要る上乗せ　年 {figures!.upliftText(result.required)}</span>}
+          {key !== "baseline" && result?.kind === "uplift" && <span className="mp-lead">
+            {action[key]}、年収をあと年 {figures!.upliftText(result.required)} 伸ばす
+          </span>}
           <small>効く時期　{key === "baseline" ? unknown ? "今の年収のまま" : "これまでの伸びのまま" : starts[key]+"年目から"}</small>
           <small>手放すもの　{details[key][0]}</small>
           {details[key][1] && <small>根拠の強さ　{details[key][1]}</small>}

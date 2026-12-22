@@ -70,7 +70,8 @@ try {
     assert.equal(breakdown.includes("60歳以降の収入"), age !== null && age < 60);
     assert.doesNotMatch(detail,/ライン|mp-legend|mp-grid/);
     assert.equal(detail.includes("計算上の目安の64歳の年"), age >= 56 && age < 65);
-    if (age >= 51 && age < 60) assert.equal(detail.match(/<svg class="mp-chart".*?<\/svg>/s)?.[0].match(/<path d="[^"]+V/g)?.length, 2);
+    // B1：計算上の目安の段差を除き、必要年収の段差は維持。
+    if (age >= 51 && age < 60) assert.equal(detail.match(/<svg class="mp-chart".*?<\/svg>/s)?.[0].match(/<path d="[^"]+V/g)?.length, 1);
     if (age === null) assert.doesNotMatch(breakdown, /mp-stack/);
     if (age === 40) {
       assert.match(breakdown,/旅行（年10万円 × 45年）/);
@@ -202,7 +203,8 @@ try {
   // graph-growth-spec.md §3：転職の上乗せは23年のうち全額換算22年。仮案の実額と概算を更新。
   const okRoute=transfer(100000,2464286);
   const facts=evidence(okRoute);
-  assert.match(facts,/約540万円.*上乗せ　年 約250万円.*この目安には入っていません。/s);
+  // A1・A3：年額の見出しと成長の説明語だけ変更。
+  assert.match(facts,/約510万円.*伸ばす分　年 約250万円.*この目安には入っていません。/s);
   // 修正ラウンド2：裁定14は範囲の限定のみ。前回の読み違いを訂正し、仕様書2-10どおり
   // クリップされた差だけにオレンジ #e4572e を許可する。他の要素では引き続き禁止。
   const gapFill=/<path [^>]*clip-path="url\(#[^)]+\)"[^>]*fill="#e4572e"[^>]*>/;
@@ -216,8 +218,8 @@ try {
   assert.match(shown.breakdown,/年 約300万円.*年金・配偶者の手取りは計算に入れていません。.*60歳前と同じ.*asset-unanswered/s);
   assert.doesNotMatch(shown.breakdown,/あと年|約0円|積立は入っていないので/);
   // 裁定④：前提は選んだ道の線があるときだけ。0円を指定した場合は表示しない。
-  const premise="選んだ道の上乗せは、効き始めの年から3年かけて全額まで効いていく形です";
-  const growthLead="『転職する』で届くために必要な成長の線です。上乗せは3年目から、3年かけて少しずつ効いていきます。";
+  const premise="選んだ道で伸ばす分は、効き始めの年から3年かけて全額まで効いていく形です";
+  const growthLead="『転職する』で届くために必要な成長の線です。伸び分は3年目から、3年かけて少しずつ効いていきます。";
   assert.ok(facts.includes(premise) && facts.includes(growthLead));
   for (const noLine of [priced,transfer(100000,0),transfer(null,1000000)]) {
     const html=evidence(noLine);
@@ -226,6 +228,8 @@ try {
   const roadPlan=moneySummary(okRoute,"2026-01");
   const roadRoutes=planRoutes(roadPlan.result,roadPlan.input,"transfer",roadPlan.f.route.upliftYen);
   const checkpoints=checkpointFigures(roadPlan,roadRoutes);
+  // B1：非表示にした列の1年目の固定額は表示モデルで検証を続ける。
+  assert.equal(checkpoints.rows[0].line,"約540万円");
   const road=renderToStaticMarkup(createElement(PlanRoad,{m:roadPlan,marks:flow(roadPlan).marks,figures:checkpoints}));
   assert.doesNotMatch(road,/見込み|予測|あなた|届き方|置き方/);
   // 仕様§3・§7：転職の3年目は1/3、5年目から全額。道と詳細の列が同じ節目の額になる。
@@ -240,7 +244,11 @@ try {
   // 仕様§3：同じ100万円を保存しても段階適用で必要額が増え、差の表示も変わる。
   assert.deepEqual([option.required,option.offered,option.difference],[3396104,1000000,2396104]);
   assert.ok(evidence(gapRoute).includes(premise) && !evidence(gapRoute).includes(growthLead));
-  assert.match(evidence(gapRoute),/上乗せ あと年約240万円/);
+  // A1〜A3：差と本人の額を混同せず、どちらも概数で示す。
+  assert.match(evidence(gapRoute),/あと年 約240万円 伸ばすと届く計算です/);
+  assert.match(evidence(gapRoute),/伸ばす分　年 約100万円/);
+  assert.doesNotMatch(facts.match(/<svg class="mp-chart".*?<\/table>/s)[0],/計算上の目安|<circle/);
+  assert.doesNotMatch(facts,/毎年同じ幅で上がる形|自分で置いた10年後の年収とは別です/);
   assert.doesNotMatch(evidence(gapRoute),/年目が決めています/);
   const phrases=["今と同じくらいの暮らし","今よりも少し豊かな暮らし","今より豊かな暮らし","今よりぐっと豊かな暮らし"];
   for (const [index,boundary] of [1.25,1.5,2].entries()) {
@@ -260,6 +268,8 @@ try {
   assert.equal(roadLead(planRoutes(reached.result,reached.input,"transfer"),"transfer",c),
     "これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。");
   // 裁定③：未達時は現職のみ見込み、上乗せの道は計算。管理職を避ける場合も含む全7名称で固定。
+  // A2：全7名称の接続を維持し、選んだ道の不足額を冒頭にも出す。
+  const { minimumText } = await server.ssrLoadModule("/src/lib/moneyAmounts.ts");
   const expert = {...c,exclusion_codes:["no_management"]};
   for (const [key,preferences,phrase] of [
     ["baseline",c,"今の仕事を続ける道では"],
@@ -271,13 +281,15 @@ try {
     ["combo",expert,"社内で専門性＋副業・複業の道では"],
   ]) {
     const routes = planRoutes(m.result,m.input,key,key === "baseline" ? null : 1);
-    assert.equal(roadLead(routes,key,preferences),phrase+"、10年目の目安に、まだ届かない"+(key==="baseline"?"見込み":"計算")+"です。");
+    const e = routes.option;
+    assert.equal(roadLead(routes,key,preferences),phrase+(key==="baseline" ? "、10年目の目安に、まだ届かない見込みです。" :
+      "、あと年 "+minimumText(e.difference,e.required,e.offered)+" 伸ばす分が足りず、10年目の目安にまだ届かない計算です。"));
   }
   // 仕様§3・裁定③：段階適用後の必要額と1円不足の境界で、新しい到達文と未達文を検査。
   for (const [amount,gap] of [[1331169,0],[1331168,1]]) {
     const r = planRoutes(m.result,m.input,"transfer",amount);
     assert.equal(r.option.difference,gap);
-    assert.equal(roadLead(r,"transfer",c),gap ? "転職する道では、10年目の目安に、まだ届かない計算です。" : growthLead);
+    assert.equal(roadLead(r,"transfer",c),gap ? "転職する道では、あと年 約1円 伸ばす分が足りず、10年目の目安にまだ届かない計算です。" : growthLead);
     assert.equal(verdict(r,"transfer",c).includes("差は消さずに"),!!gap);
     assert.equal(roadLead(r,"check",c),null);
   }
@@ -399,9 +411,11 @@ try {
     const detail=evidence(s);
     assert.doesNotMatch(summary,/mp-chart|year-table/);
     const ticks = [...detail.matchAll(/<text x="50"[^>]*>([^<]+)<\/text>/g)].map(match => match[1]);
-    assert.deepEqual(ticks,["0円","約380万","約750万"]);
+    // B1：軸と表は表示を残す系列に合わせる。到達点の金額自体は上で検査。
+    assert.deepEqual(moneySummary(s,"2026-01").income.axis,["0円","約380万円","約750万円"]);
+    assert.deepEqual(ticks,["0円","約360万","約710万"]);
     assert.match(detail,/<svg class="mp-chart".*?stroke="#8a93a8" stroke-width="2" stroke-dasharray="3 4".*?<text [^>]*>必要な年収<\/text>.*?>10年目<\/text>.*?<\/svg>.*?<table class="year-table".*?計算上の目安の10年目/s);
-    assert.equal(occurrences(detail,">約750万</"),2);
+    assert.equal(occurrences(detail,">約750万</"),0);
     assert.doesNotMatch(detail,/mp-legend|#e4572e|gap-amount|gap-legend/);
     for (const html of [summary,breakdown]) for (const b of buttons(html))
       assert.doesNotMatch(b,/約750万円|約710万円|mp-result|mp-amount|働く年数|生涯に必要なお金/);

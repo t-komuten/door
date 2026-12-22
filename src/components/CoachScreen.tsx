@@ -1,3 +1,4 @@
+import { useBack } from "./PlanHistory";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { coachHistory, type Proposal } from "../lib/coachCheck";
 import type { CoachMaterials } from "../lib/coachMaterials";
@@ -215,9 +216,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving(null);
     if (index !== undefined) {
       select(index);
-      notify(sentence ? "前の一文と入れ替えました。まとめと、やることタブに出ます。" : "この一文を残しました。まとめと、やることタブに出ます。");
+      notify(sentence ? "前の一文と入れ替えました。まとめに出ます。" : "この一文を残しました。まとめに出ます。");
     } else {
-      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、やることタブの「話して残したこと」にも出ます。");
+      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、まとめの「話して残したこと」にも出ます。");
     }
   }
 
@@ -237,13 +238,17 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     <button className="ghost" disabled={locked || sending} onClick={dismiss}>変えない</button>
   </section>;
 
+  const blocked = saving?.phase.kind === "saving" ||
+    (saving?.phase.kind === "loadFailed" && saving.phase.reason === "saved");
+  function leave() {
+    if (blocked) return;
+    if (ui?.reload) client.abandon(saving?.sentence !== undefined ? "chat_sentence" : card!.key);
+    close();
+  }
+  useBack("page", true, leave);
   return <section className="coach-screen">
     <div className="coach-top">
-      <button className="coach-link" disabled={saving?.phase.kind === "saving" ||
-        (saving?.phase.kind === "loadFailed" && saving.phase.reason === "saved")} onClick={() => {
-        if (ui?.reload) client.abandon(saving?.sentence !== undefined ? "chat_sentence" : card!.key);
-        close();
-      }}>‹ まとめに戻る</button>
+      <button className="coach-link" disabled={blocked} onClick={leave}>‹ まとめに戻る</button>
       <span role="status">
         {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" :
           "今月の残り　" + usage.remaining + "回"}

@@ -461,7 +461,7 @@ header .brand, .header-logout { color: #1e2a5a; }
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
 nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
+  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -502,7 +502,9 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .mp-flow .mp-words { white-space: pre-wrap; }
 .position-card { background: radial-gradient(circle at 95% 0,#ffffff35,transparent 55%),linear-gradient(135deg,#1e2a5a,#34519e); }
 .position-card h2, .mp-next h2 { color: #dbe6ff; font-size: .84rem; }
-.stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.stats { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; gap: 8px; }
+.stats:empty { display: none; }
+.missing-stats .mp-link { font-size: inherit; padding: 0; }
 .stats button.stat { position: relative; width: 100%; height: 100%; padding: 16px 8px;
   color: #1e2a5a; font-size: .8rem; text-align: center; }
 .stat strong { display: block; font-size: 1.25rem; margin: 6px auto; font-variant-numeric: tabular-nums; }
@@ -788,7 +790,6 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow:has(.stats,.timeline,.income-gap) .mp-row { padding-block: 6px; min-height: 42px; font-size: .85rem; }
 .mp-flow:has(.stats) button > span[aria-hidden=true] { display: none; }
 .mp-flow:has(.stats) button.mp-row::after { content: "›"; color: #34519e; }
-.mp-flow:has(.stats) .mp-hero { padding-block: 12px; }
 .mp-flow:has(.stats) .mp-chip { padding: 6px 10px; }
 .income-gap .mp-amount { margin-bottom: 8px; }
 .mp-flow:has(.income-gap) .mp-card:not(.income-gap) .mp-amount { font-size: 1.15rem; }
@@ -824,9 +825,13 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .step-option .step-guide { font-size: .875rem; line-height: 1.45; }
 .step-option .step-guide strong { font-size: .96rem; line-height: 1.4; }
 .step-option .step-guide small { display: inline; margin-right: 8px; }
-.timeline section > .stage-time { float: left; margin-right: 10px; }
+.timeline summary { cursor: pointer; list-style: none; padding: 6px 20px 6px 0; }
+.timeline summary::-webkit-details-marker { display: none; }
+.timeline summary::after { content: "›"; position: absolute; top: 4px; right: 4px; }
+.timeline details[open] > summary::after { transform: rotate(90deg); }
+.timeline summary .stage-time { float: left; margin-right: 10px; }
 .timeline .stage-actions { flex-wrap: wrap; gap: 0 12px; }
-.timeline .stage-time + h2 { text-wrap: pretty; }
+.timeline summary .stage-time + h2 { text-wrap: pretty; }
 .timeline .stage-rows, .timeline .stage-actions, .timeline .stage-income { clear: both; }
 .timeline section:has(.road-flag)::before { display: none; }
 .timeline .road-flag { left: -3px; }
@@ -842,7 +847,9 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .summary-links .mp-row > span, .condition-rows .mp-row > span,
 .step-option .mp-row .step-guide { min-width: 0; flex-shrink: 1; }
 
-.stats strong.unanswered { font-size: .9rem; text-wrap: balance; }
+.stats:has(> :nth-child(3)) button.stat { padding-inline: 3px; }
+.stats:has(> :nth-child(3)) strong { font-size: clamp(.75rem,3.3vw,1.125rem); }
+.stats:not(:has(> :nth-child(3))) strong { font-size: clamp(.875rem,4.2vw,1.25rem); }
 .mp-flow .summary-links > p, .mp-flow .plan-details p { font-size: .82rem; text-wrap: pretty; }
 .mp-flow .plan-details li { text-wrap: pretty; }
 .mp-flow .income-pair strong:only-child { font-size: 1.25rem; }

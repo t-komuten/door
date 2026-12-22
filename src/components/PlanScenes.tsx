@@ -161,7 +161,7 @@ export function Estimate({ m, route, required = m.income?.required, children }: 
   const monthly = m.livingMonthlyYen;
   return <section className="mp-card life-estimate">
     {!route && <h2>この暮らしの目安</h2>}
-    {monthly !== null && <p>月{moneyText(monthly)}ほど{required && <>（必要な年収 {required}）</>}</p>}
+    {monthly !== null && <p>{m.f.monthly_living.origin === "range" ? "およそ月" + moneyText(monthly) : "月" + moneyText(monthly) + "ほど"}{required && <>（必要な年収 {required}）</>}</p>}
     {!required && <p>必要な年収　{m.income?.covered || "まだ"}</p>}
     {route && <p>選んだ道：{route}</p>}
     {monthly === null && required && <p>必要な年収 {required}</p>}

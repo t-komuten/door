@@ -1,3 +1,4 @@
+import { useBack } from "./PlanHistory";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { buildCareerHtml, buildRecordHtml, downloadHtml, textKeys, type OutputFacts } from "../lib/exportDocs";
@@ -59,6 +60,7 @@ export default function ExportDocs({ facts, close, read, save }: {
     const result = await save(action);
     setPhase(result);
   }
+  useBack("page", true, () => { if (!busy) leave(close); });
   function leave(next:()=>void) {
     if (!dirty || window.confirm("保存していない変更を消しますか？保存済みの文章はそのまま残ります。")) next();
   }

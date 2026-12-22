@@ -1,3 +1,4 @@
+import { useBack } from "./PlanHistory";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
@@ -42,17 +43,16 @@ function NumberEditor({ f, def, d, update, slot, config, attempted }: {
   const step = (direction: -1 | 1) => config.step && <button type="button" className="fe-step"
     disabled={value === null || (config.spec === "age" && (value + direction * config.step! < 18 || value + direction * config.step! > 85))} aria-label={direction === 1 ? "増やす" : "減らす"}
     onClick={() => change(inputText(f.key, value! + direction * config.step!))}>{direction === 1 ? "＋" : "−"}</button>;
+  const chips = <div className="fe-chips">
+    {config.ranges?.map(r => <Chip key={r.label} selected={entry.range === r.label}
+      click={() => change(moneyText(r.yen), r.label)}>{r.label}</Chip>)}
+    {!required && <Chip muted selected={entry.raw === null}
+      click={() => change(null)}>{config.clear ?? "予算はあとで"}</Chip>}
+  </div>;
   return <div className="fe-number">
     <div className="fe-label">{config.heading}</div>
     {help && <p>{help}</p>}
-    <div className="fe-chips">
-      {config.ranges?.map(r => <Chip key={r.label} selected={entry.range === r.label}
-        click={() => change(moneyText(r.yen), r.label)}>{r.label}</Chip>)}
-      {!required && <Chip muted selected={entry.raw === null}
-        click={() => change(null)}>{config.clear ?? "予算はあとで"}</Chip>}
-    </div>
-    {entry.range && value !== null && <p>{entry.range}　{config.unit}{moneyText(value)}で置きます</p>}
-    {config.ranges && <p>数字でも入れられます</p>}
+    {!config.ranges && chips}
     <div className="fe-stepper">
       {step(-1)}
       <input aria-label={config.heading} inputMode={config.spec !== "age" && config.spec.kind === "percent" ? "decimal" : "numeric"}
@@ -61,11 +61,13 @@ function NumberEditor({ f, def, d, update, slot, config, attempted }: {
       {step(1)}
     </div>
     {error && <p role="alert">{error}</p>}
+    {config.ranges && <div className="fe-label">おおよその場合は、下から選んでください</div>}
+    {config.ranges && chips}
+    {entry.range && value !== null && <p>およそ{config.unit}{moneyText(value)}</p>}
   </div>;
 }
 
 // 同時に1項目。利用者・世代が替わるときはシートも破棄する。
-// 4Fで端末の戻る操作を実機確認し、履歴を導入する場合も closeAction を通す。
 export function FieldEditSheet(props: Props) {
   if (!validDefinition(props.definition)) throw Error(hints.reselect);
   return <Editor key={props.definition.key} {...props} />;
@@ -146,6 +148,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
     onClose();
     if (via === "related") related?.open?.();
   }
+  useBack("sheet", true, () => close("cancel"));
   async function run(reload = false) {
     if (busy.current) return;
     setAttempted(true);
@@ -193,10 +196,13 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
                   click={() => update(toggleCode(f.key, d, o.code))}>{o.label}</Chip>)}
               {choices && fallbackChips}
             </div>
-            {d.codes.includes("children") && <div className="fe-chips">
-              {def.childCounts?.map(c => <Chip key={c.count} selected={d.childCount === c.count}
-                click={() => update({ ...d, childCount: d.childCount === c.count ? null : c.count })}>{c.label}</Chip>)}
-            </div>}
+            {d.codes.includes("children") && <>
+              <div className="fe-label">子どもの人数</div>
+              <div className="fe-chips">
+                {def.childCounts?.map(c => <Chip key={c.count} selected={d.childCount === c.count}
+                  click={() => update({ ...d, childCount: d.childCount === c.count ? null : c.count })}>{c.label}</Chip>)}
+              </div>
+            </>}
             {(d.state === "confirmed" || !choices) && <>
               {f.key !== "wish_car" && editors}
               {f.marks.includes("living_housing_unconfirmed") && <div className="fe-chips">
