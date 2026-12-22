@@ -40,9 +40,11 @@ try {
   assert.doesNotMatch(first.summary, /お金の内訳を見る|根拠を見る|チャット|足りないもの|<svg|約0万円/);
   assert.doesNotMatch(first.breakdown, /生涯に必要なお金|合計に入れていないもの/);
   const noop = () => {};
-  const links = render(empty, { onEntrance:noop, onQuestion:noop, onBreakdown:noop, onSummary:noop });
+  const links = render(empty, { onEntrance:noop, onQuestion:noop, tabs:"内訳タブ", onSummary:noop });
   assert.match(links.summary, /最初から、チャットで答えてみる/);
-  assert.match(links.summary, /お金の内訳を見る ›/);
+  // 仕様変更に伴う更新（裁定6）：共通タブを残して重複リンクを除く。
+  assert.match(links.summary, /内訳タブ/);
+  assert.doesNotMatch(links.summary, /お金の内訳を見る ›|これから ›/);
   assert.match(links.breakdown, /‹ まとめ/);
   for (const age of [null,40,50,51,54,55,56,59,60,62,63,64,65,68,80,85,86]) {
     const initial = { ...empty, profile: { ...EMPTY_PROFILE, age, current_income_yen:5000000, current_assets_yen:1000000 },
@@ -54,7 +56,10 @@ try {
     // 仕様変更に伴う更新：資産と現在額は内訳のみ、目安・段差と64歳終点は詳細のみ。
     const detail = evidence(initial);
     assert.doesNotMatch(summary,/10年後の資産|mp-chart|mp-bars|これまでの伸び|ライン/);
-    assert.ok(breakdown.includes("まだ答えていない") && breakdown.includes(m.assets.forecast.text));
+    // 仕様変更に伴う更新（裁定3）：元本があっても積立未回答なら額を出さず、明示0円なら出す。
+    assert.match(breakdown,/class="asset-unanswered">まだ答えていない</);
+    assert.ok(!breakdown.includes(m.assets.forecast.text));
+    assert.doesNotMatch(render({...initial,profile:{...initial.profile,monthly_saving_yen:0}}).breakdown,/asset-unanswered/);
     assert.ok(render({...initial,profile:{...initial.profile,monthly_saving_yen:0}}).breakdown.includes(m.assets.forecast.text));
     assert.doesNotMatch(breakdown,/mp-bars|これまでの伸び/);
     if (m.income) {
@@ -92,7 +97,7 @@ try {
       const wantDetails = budgetLater ? { ...details, travel: { choice: "年1回" } } : details;
       const s = { ...ordinary, assumptions: { ...ordinary.assumptions, wantDetails } };
       for (const linked of [true, false]) {
-        const { summary } = render(s, linked ? { onBreakdown: noop } : {});
+        const { summary } = render(s, linked ? { tabs:"内訳タブ" } : {});
         // 仕様変更に伴う更新：内訳に進めるときだけ新しい案内を表示。
         const note = (budgetLater ? "ほかにも、" : "") + "合計に入れていないものがあります。" +
           (linked ? "内訳を見ると分かります。" : "");
@@ -181,10 +186,35 @@ try {
     fieldStates:[row("age"),row("monthly_living"),row("income_after_60",["keep"]),...many]},"2026-01");
   const m = sample(40);
   const c = conditions(m.f.route);
-  // 仕様変更に伴う更新：目安の説明を前提の箇条書きに移動。
+  // 仕様変更に伴う更新（裁定10）：前提の短縮後も月額の12倍以外の支出が入ると示す。
   const priced={...ordinary,profile:{...ordinary.profile,current_income_yen:5000000}};
   assert.doesNotMatch(render(priced).summary,/月額の12倍/);
-  assert.match(evidence(priced),/<h2>前提<\/h2><ul><li>税金や社会保険料を引く前の額<\/li><li>毎月ではない大きな支出も含むため、月額の12倍とは違う額になります。/);
+  assert.match(evidence(priced),/<h2>前提<\/h2><ul><li>税金や社会保険料を引く前の額<\/li><li>月額の12倍に、大きな支出も含む額/);
+  // 仕様変更に伴う更新（裁定2・3・6・8・9・10・14）：撮影時の合成条件で実額と表示額を別々に検査。
+  const transfer = (growth, upliftYen) => ({...ordinary,
+    profile:{...ordinary.profile,current_income_yen:5000000,current_assets_yen:0},
+    assumptions:{monthlyLivingYen:200000,housingRent:{currentHomeMonthlyYen:50000},
+      wantDetails:{travel:{budgetYen:100000},big:{budgetYen:300000}},wishTiming:{big:"within_5y"},
+      incomeGrowthYenPerYear:growth,routePlan:{upliftYen}},
+    fieldStates:[row("age"),row("current_income"),row("current_assets"),row("monthly_living"),
+      row("income_after_60",["keep"]),row("housing",["stay_current"]),row("wish_travel",["yearly_1"]),
+      row("wish_oldage",["rural_slow"]),row("wish_big",["learning"]),row("income_growth"),row("route",["transfer"])]});
+  const okRoute=transfer(100000,2357143);
+  const facts=evidence(okRoute);
+  assert.match(facts,/約540万円.*上乗せ　年 約240万円.*この目安には入っていません。/s);
+  assert.doesNotMatch(facts,/約537万円|2,357,143円|<small>回答<|置き方|>1年目<|#e4572e/);
+  assert.match(facts,/60〜64歳も、60歳前と同じ年収.*85歳までの45年、月20万円の暮らし/s);
+  const shown=render(okRoute);
+  assert.match(shown.summary,/月20万円ほど（必要な年収 約800万円）.*選んだ道：転職する/s);
+  assert.doesNotMatch(shown.summary,/この目安には|選んだ道の10年目/);
+  assert.match(shown.breakdown,/年 約300万円.*年金・配偶者の手取りは計算に入れていません。.*60歳前と同じ.*asset-unanswered/s);
+  assert.doesNotMatch(shown.breakdown,/あと年|約0円|積立は入っていないので/);
+  const gapRoute=transfer(0,1000000);
+  const gapPlan=moneySummary(gapRoute,"2026-01");
+  const option=planRoutes(gapPlan.result,gapPlan.input,"transfer",1000000).option;
+  assert.deepEqual([option.required,option.offered,option.difference],[3248448,1000000,2248448]);
+  assert.match(evidence(gapRoute),/上乗せ あと年約230万円/);
+  assert.doesNotMatch(evidence(gapRoute),/年目が決めています/);
   const phrases=["今と同じくらいの暮らし","今よりも少し豊かな暮らし","今より豊かな暮らし","今よりぐっと豊かな暮らし"];
   for (const [index,boundary] of [1.25,1.5,2].entries()) {
     assert.equal(livingComparison(boundary),phrases[index]);
@@ -235,6 +265,9 @@ try {
     const incomeRoad=renderToStaticMarkup(createElement(PlanRoad,{m:plan,marks:flow(plan).marks,figures:null,income:true}));
     assert.match(incomeRoad,/今の仕事を続けた見込み.*road-track.*現在地/s);
     assert.doesNotMatch(incomeRoad,/ライン|今月の一歩は|計算上の目安|road-flag|12倍/);
+    // 仕様変更に伴う更新（裁定4）：年収画面に次の地点の強調を付けない。
+    assert.doesNotMatch(incomeRoad,/data-next="true"/);
+    assert.match(road,/data-next="true"/);
     assert.equal(incomeRoad.match(/road-stop/g).length,2);
     assert.ok(incomeRoad.includes(age>55?"64歳の年":"10年目"));
     assert.equal(road.match(/次はここ/g).length,1);
@@ -244,16 +277,17 @@ try {
       assert.equal(road.match(/・64歳の年/g).length,1);
     }
   }
-  // 仕様変更に伴う更新：全て1年目を経由し、3・5年目または64歳の終点へ。
+  // 仕様変更に伴う更新：裁定7。通常・短期とも1年目だけを示し、本人の文も維持。
   for (const [key,year] of [["baseline",3],["internal",3],["combo",3],["transfer",3],["independent",5],["check",null]]) {
     const words=story(key,[],false,"10年目の仕事",0);
     const goal=stepGoal(key,c,words,false);
     if(year) {
-      assert.ok(goal.includes("1年目『"+words.milestones[0][0]+"』を通って、"+year+"年目『"+words.milestones[[1,3,5].indexOf(year)][0]+"』へ向かう一歩です。"));
+      assert.equal(goal,"1年目『"+words.milestones[0][0]+"』につながる一歩です。");
+      assert.doesNotMatch(goal,/3年目|5年目|通って/);
       const short=story(key,[],false,"64歳の年の仕事",0);
-      assert.ok(stepGoal(key,c,short,false,year-1).includes("64歳の年『"+short.destination[0]+"』へ向かう一歩です。"));
+      assert.equal(stepGoal(key,c,short,false,year-1),"1年目『"+short.milestones[0][0]+"』につながる一歩です。");
       const one=stepGoal(key,c,short,false,1,"本人の言葉");
-      assert.match(one,/1年目『本人の言葉』に向けた一歩です。$/);
+      assert.match(one,/1年目『本人の言葉』につながる一歩です。$/);
       assert.doesNotMatch(one,/3年目|5年目|通って/);
     }
     else assert.match(goal,/道を選ぶ前に、これまでの伸びを確かめる/);
@@ -309,7 +343,9 @@ try {
       // 内訳では未確認の前提行だけが同じ文言。調達の問いには前提文を重ねない。
       assert.equal(occurrences(html,premise),Number(summary || state==="unconfirmed"));
       assert.doesNotMatch(html,/今の資産は要確認/);
-      assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
+      // 仕様変更に伴う更新（裁定10）：作り手の表現だけを短縮し、資金繰りの条件を維持。
+      assert.doesNotMatch(html,/置き方/);
+      assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上がる形では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
         "まず、この時期のお金をどう用意するかを見ます。</p>" + (summary ? "<p>" + premise + "</p>" : "") + "<p>" + full + "</p>"));
       // 仕様変更に伴う更新：資金繰りの車の挿絵と詳細グラフを区別。
       // 仕様変更に伴う更新：改称後も資金の問いでは到達点を表示しない。
@@ -399,7 +435,7 @@ try {
   }
   const house = {...ordinary,assumptions:{...ordinary.assumptions,housingRent:{rentUntilPurchaseYen:2000}},
     fieldStates:[row("housing",["buy"])]};
-  const only = render(house,{onBreakdown:noop}).summary;
+  const only = render(house,{tabs:"内訳タブ"}).summary;
   assert.doesNotMatch(only,/ほかにも、/);
   // 仕様変更に伴う更新：内訳への案内は引き続き1回だけ。
   assert.equal(occurrences(only,"合計に入れていないものがあります。内訳を見ると分かります。"),1);
@@ -431,7 +467,9 @@ try {
     assert.doesNotMatch(saving.summary,/積立の元本|積立が運用で|今の資産だけが/);
     for (const html of [saving.breakdown]) {
       assert.doesNotMatch(html,/積立の元本|積立が運用で|毎月の積立は要確認/);
-      assert.match(html,/今の資産だけが/);
+      // 仕様変更に伴う更新（裁定3）：未確認でも金額・重複説明を出さず、確認の案内は一度だけ。
+      assert.doesNotMatch(html,/今の資産だけが/);
+      assert.match(html,/asset-unanswered">まだ答えていない</);
       assert.equal(occurrences(html,"この項目を開いて決めるまで、計算に入れていません。"),1);
     }
   }

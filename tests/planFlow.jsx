@@ -212,6 +212,7 @@ function boundaries(entrance) {
     b.click();
   }
 }
+// 仕様変更に伴う更新（裁定4・10）：年収画面だけ短縮。各シナリオで道のボタンは改称後の名称を使う。
 const enoughTitle="今の年収で足りるので、無理に上げていません";
 // 仕様変更に伴う更新：道のプレビューを廃止。質問は同一画面の行から選択。
 async function condition(group,label) {
@@ -234,7 +235,7 @@ function noEstimate(declining) {
   const sentence=$('[data-stage="routes"]') ? enoughTitle : declining===undefined ?
     "これまでの年収の伸びが分かると、今のままで届くか判定できます。" :
     (declining ? "下がり幅をこちらで置くことはしないので、" : "これまでの伸びが分からないので、")+"届くかどうかは未判定です。";
-  if(declining===undefined) check(text().includes(enoughTitle) && !text().includes("分からないので"),"unanswered growth");
+  if(declining===undefined) check(text().includes("今の年収で足りています") && !text().includes(enoughTitle) && !text().includes("分からないので"),"unanswered growth");
   check(text().includes(sentence) && !/今のままで届くかは、未判定です|まず、これまでの伸びを確かめる|要る上乗せ|0円|届く計算です|差は消さずに|これまでの伸びのまま進む姿です/.test(text()) &&
     !$('.proposal input,.mp-chart[aria-label*="続けた見込み"],.mp-legend[data-continued=true]'),"no invented outlook");
 }
@@ -245,6 +246,12 @@ function fundingOnly() {
 }
 function workCard(short=false) {
   const title=short?"64歳の年の仕事":"10年目の仕事";
+  // 仕様変更に伴う更新（裁定12）：道では10年目の重複見出しだけを外す。短期や詳細では保持。
+  if (!short && $(".road-stop .destination")) {
+    const card=$(".road-stop .destination");
+    check(!card.querySelector("h2") && card.querySelector(".mp-words") && !/10年後|73歳の年|50歳の年/.test(card.innerText),"work without repeated heading");
+    return card.innerText;
+  }
   const heading=[...document.querySelectorAll(".proposal h2")].find(h=>h.textContent===title);
   check(heading && !/10年後|73歳の年|50歳の年/.test(heading.closest("section").innerText),"work horizon "+title);
   return heading.closest("section").innerText;
@@ -293,8 +300,8 @@ async function savedUplift(App,save) {
   const routePlan={firstYearCode:"undecided"};
   const proposed="「転職する」の上乗せの仮案で、生涯の合計に届く計算です。";
   await start(App,{age:40,current_income_yen:5000000},[...fields,row("route",["transfer"])],{...a,routePlan});
-  // 仕様変更に伴う更新：まとめにグラフを置かず、詳細へ遷移して従来の値を検査。
-  check(!$(".plan-details,.mp-chart") && !text().includes("計算上の目安の10年目") && text().includes("選んだ道の10年目"),"compact summary");
+  // 仕様変更に伴う更新（裁定6）：まとめに道の名称だけを残し、10年目とグラフは詳細で検査。
+  check(!$(".plan-details,.mp-chart") && !text().includes("計算上の目安の10年目") && !text().includes("選んだ道の10年目") && text().includes("選んだ道：転職する") && !text().includes("いまの年収"),"compact summary");
   await openEvidence();
   check($(".mp-chart") && $(".year-table") && !$(".mp-legend"),"chart and table");
   checkYearCards();
@@ -322,7 +329,7 @@ async function boundaryRoutes(App,save) {
   at("routes");
   onlyBaseline();
   check(!sent.length && data.field_states.at(-1).choice_codes[0]==="check","no implicit save");
-  const replacement=await save("道筋を見る","route","years");
+  const replacement=await save("道を見る","route","years");
   check(replacement.choice_codes[0]==="baseline" && !replacement.value.first_year_code,"check replaced on approval");
 
   await start(App,enough,[...fields,row("income_growth")],{...a,incomeGrowthYenPerYear:-1000000});
@@ -331,11 +338,12 @@ async function boundaryRoutes(App,save) {
   onlyBaseline();
   check(once(shortfall) && !text().includes("不足の埋め方") && !$(".mp-chart,.mp-legend"),"falling baseline");
   await click("ほかの道も見る");
-  check(once(shortfall) && once(definition) && text().indexOf(shortfall)<text().indexOf(definition) &&
-    text().indexOf(definition)<text().indexOf("要る上乗せ") &&
+  // 仕様変更に伴う更新（裁定10）：不足は現職カードに明記し、説明の重複を除く。
+  check(once(shortfall) && !text().includes(definition) && text().indexOf(shortfall)<text().indexOf("要る上乗せ") &&
+    $(".route-card").textContent.includes("必要な年収にまだ届かない見込みです") &&
     !$(".proposal input") && button("社内で役割を広げる").textContent.includes("要る上乗せ") &&
     button("社内で役割を広げる").textContent.includes("根拠の強さ　弱め"),"conditional uplift once");
-  const baseline=await save("道筋を見る","route","years");
+  const baseline=await save("道を見る","route","years");
   check(baseline.choice_codes[0]==="baseline" && baseline.value.uplift_yen===null && $(".road-lead")?.textContent.includes("まだ届かない見込みです。"),"keep baseline");
 
   for (const [age,title,year,unknown] of [[63,"転職する",3,false],[61,"起業・独立する",5,false],[63,"転職する",3,true]]) {
@@ -344,13 +352,14 @@ async function boundaryRoutes(App,save) {
     await click("計画の仮案のつづき");
     if(year===5) await condition("残しておきたい可能性","独立も考えたい");
     await click("ほかの道も見る");
-    const why=year+"年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。";
+    // 仕様変更に伴う更新（裁定10）：対象外の理由は残して「置き方」を削除。
+    const why=year+"年目からですが、働く年数の外になるため、この道の数字は出せません。";
     const conclusion=why+(unknown?"これまでの伸びが分からないので、届くかどうかは未判定です。":"これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。");
     check(button(title).textContent.includes(why),"outside before choice");
     await click(title);
     check(button(title).textContent.includes(why) && !$(".proposal input") && button(title).getAttribute("aria-pressed")==="true" &&
       !/要る上乗せ|差は消さずに|3年目ごろの切り替え|経験の届け方が形になっている姿/.test(text()),"outside after choice");
-    await save("道筋を見る","route","years");
+    await save("道を見る","route","years");
     check(text().includes(conclusion) && !text().includes("差は消さずに"),"outside standalone verdict");
   }
 }
@@ -479,7 +488,10 @@ async function planTests(App) {
         if(noOutlook) noEstimate();
         if(mode==="ordinary") {
           await click("毎年 +10万円");
-          check(text().includes("今の仕事を続けた見込み　毎年+10万円"),"positive growth");
+          // 仕様変更に伴う更新（裁定4）：選択状態は保ち、毎年の上昇額の重複行を除く。
+          check(!text().includes("今の仕事を続けた見込み　毎年+10万円") &&
+            button("毎年 +10万円").getAttribute("aria-pressed")==="true" &&
+            text().includes("ここからの道を、次に選びます。") && !$(".road-stop[data-next=true]"),"positive growth");
           await click("毎年 +30万円以上");
           check(text().includes("「+30万円以上」は、毎年+30万円として見込みに置きます。"),"growth cap");
         }
@@ -514,8 +526,11 @@ async function planTests(App) {
         if(declining) { await click("転職する"); noEstimate(true); }
       }
       if(mode==="ordinary") {
-        check(once(definition),"definition once");
-        check(button("道筋を見る").disabled && button("社内で役割＋").textContent.includes("仮案"),"mark only");
+        // 仕様変更に伴う更新（裁定10・11）：カードを先にし、未達時の現職カードだけに不足を示す。
+        check(!text().includes(definition) && !/基準線|置き方|道筋/.test(text()) &&
+          $(".route-card").textContent.includes("必要な年収にまだ届かない見込みです") &&
+          ($(".route-card").compareDocumentPosition($(".condition-rows")) & Node.DOCUMENT_POSITION_FOLLOWING),"routes before questions");
+        check(button("道を見る").disabled && button("社内で役割＋").textContent.includes("仮案"),"mark only");
         await click("転職する");
         check(button("転職する").getAttribute("aria-pressed")==="true" && button("転職する").textContent.includes("要る上乗せ"),"quoted transfer");
         await condition("残しておきたい可能性","独立も考えたい");
@@ -532,7 +547,7 @@ async function planTests(App) {
         await click("社内で役割＋");
         await condition("新しく使える時間","時間は増やせない");
         check(text().includes("時間を増やせない前提では、副業は置いていません。選んでいた「社内で役割＋副業・複業」の選択を外しました。"),"time reason");
-        check(button("社内で役割＋").disabled && button("道筋を見る").disabled,"combo disabled");
+        check(button("社内で役割＋").disabled && button("道を見る").disabled,"combo disabled");
         await click("社内で役割を広げる");
       }
       if(mode==="early"||mode==="outside") {
@@ -547,11 +562,17 @@ async function planTests(App) {
         await click("転職する");
       }
       // 仕様変更に伴う更新：選択時は既存の仮案、調整額は1年目の確認時に保存する。
-      const route=await save("道筋を見る","route","years");
+      const route=await save("道を見る","route","years");
       if(mode==="unknown" || mode==="unsure") checkExplanation(declining);
       if(empty) check(workCard().includes("10年目の仕事は、まだ決めていない"),"undecided without age");
       if(mode==="ordinary") {
         check(route.value.uplift_yen>1 && $(".proposal input").value.replaceAll(",","")===route.value.uplift_yen+"円","initial uplift");
+        // 仕様変更に伴う更新（裁定8・12）：編集前だけ概算を示し、入力・保存は元の金額を維持。
+        const preview=$(".uplift-editor span");
+        check(preview.innerText.startsWith("約") && preview.offsetWidth>0 && !text().includes("仮の見込みです。") &&
+          text().includes("1年目は、これで進めますか？") && !text().includes("1年目は『"),"unfocused estimate");
+        $(".proposal input").focus();
+        check(!preview.offsetWidth && $(".proposal input").value.replaceAll(",","")===route.value.uplift_yen+"円","exact amount on focus");
         type($(".proposal input"),"101億円");
         await tick();
         amountLimit();
@@ -560,7 +581,8 @@ async function planTests(App) {
         check(button("今月の一歩へ").disabled && $(".proposal [role=alert]"),"blank is not approval of calculated amount");
         type($(".proposal input"),"1円");
         await tick();
-        check(text().includes("年目が決めています"),"binding year");
+        // 仕様変更に伴う更新（裁定2）：追加上乗せを明記し、決定年の表示を削る。
+        check(!text().includes("年目が決めています") && text().includes("上乗せ あと年約"),"additional uplift");
       }
       if(mode==="early" || mode==="outside") {
         check(!!$(".proposal input")===(mode==="early") && route.value.uplift_yen===null,"no invented amount");
@@ -588,7 +610,10 @@ async function planTests(App) {
         !$(".mp-chart") && text().includes("あと年約"),"gap before chart");
       if(mode==="ordinary") {
         await openEvidence();
-        check($(".mp-chart") && $(".mp-chart path[fill='#e4572e']") && text().includes("あと年約"),"gap on chart");
+        // 仕様変更に伴う更新（裁定14）：必要年収より下だけを塗り、オレンジと横軸の1年目を除く。
+        check($(".mp-chart clipPath") && $(".mp-chart path[clip-path][fill='#5b7bc7']") &&
+          !$(".mp-chart path[fill='#e4572e']") && !$(".mp-chart").textContent.includes("1年目") &&
+          $(".year-table").textContent.includes("1年目") && text().includes("上乗せ あと年約"),"gap on chart");
         await click("戻る");
         check($(".proposal input").value==="1円","adjustment retained");
       }
@@ -660,8 +685,14 @@ async function planTests(App) {
     if(mode==="ordinary") {
       await click("これから",".tabs button");
       const first=$('.timeline [data-year="1"]');
+      // 仕様変更に伴う更新（裁定1）：道と同じ年齢・名前・終点。個人目標は開いたときだけ翌年の年齢。
       check(first.querySelector(".stage-time").textContent==="1年目・40歳の年" &&
-        first.querySelector(".stage-actions .stage-time").textContent==="41歳の年","route year vs personal goal");
+        !first.innerText.includes("41歳") && first.querySelector("h2").textContent===$(".next-stop h2").textContent &&
+        $(".timeline .road-flag") && $(".timeline section:last-child .stage-income") &&
+        $(".timeline section:last-child").innerText.includes("10年目・49歳の年"),"route year and goal");
+      await click("年収を置く",'.timeline [data-year="1"] .stage-add');
+      check($("dialog h2").textContent==="41歳の年の年収","personal goal age unchanged");
+      await click("キャンセル");
     }
   }
 }
@@ -703,12 +734,16 @@ async function redesignTests(App) {
   await openEvidence();
   checkYearCards();
   await click("戻る");
-  await click("お金の内訳を見る ›");
+  // 仕様変更に伴う更新（裁定6）：内訳はタブから開き、目安への除外注記は詳細だけに残す。
+  check(!button("お金の内訳を見る ›") && !button("これから ›") && !text().includes("この目安には"),"no duplicate links");
+  await click("お金の内訳",".tabs button");
   check($(".mp-flow h1")?.textContent==="お金の内訳","open breakdown");
   await click("‹ まとめ");
   await click("仮案から、計画を完成させる");
   // 仕様変更に伴う更新：選んだ絵の文言、金額の非表示とカードからの編集を確認。
   const lines=[...document.querySelectorAll(".scene-choice")];
+  // 仕様変更に伴う更新（裁定9）：本人の選択は残し、重複バッジを外す。
+  check(!text().includes("自分で決めた"),"no repeated mark");
   check(lines.length===2 && lines[0].textContent.startsWith("年に1回、旅に出る") &&
     lines[1].textContent.startsWith("老後は地方でゆっくり") && !/円|下線|✎/.test(text()) &&
     button("これから続けたい暮らし",".life-edit"),"chosen cards only");
@@ -736,10 +771,13 @@ async function redesignTests(App) {
     data.field_states=[row("region",["greater_tokyo"])];
     reply(success);
     await tick();
-    await start(App,{age:40},data.field_states);
+    // 仕様変更に伴う更新（裁定6）：先頭からの見直しは全回答済みで同じ地域コードを検査する。
+    const codes=["","alone","greater_tokyo","employee","","","","not_buy","maintain","no_travel","public","current_level","nothing"];
+    await start(App,{age:40,current_income_yen:5000000,current_assets_yen:1000000},
+      order.map((key,i)=>key==="region"?data.field_states[0]:row(key,codes[i]?[codes[i]]:[])),{monthlyLivingYen:200000});
     await click("チャットを見直す");
     await click("次へ",".entrance section button");
-    await click("飛ばす",".entrance section button");
+    await click("次へ",".entrance section button");
     check($(".entrance section").textContent.includes("いまの地域: 首都圏（東京郊外・神奈川・埼玉・千葉など）") &&
       !$(".entrance section [aria-pressed=true]"),"common area on review");
     await click("まとめへ");
@@ -779,12 +817,10 @@ async function exercise(App) {
   }
   await breakdownLock(App,tab);
   await start(App,{age:40},[row("age")]);
-  check(button("チャットのつづき") && button("チャットを見直す"),"partial");
+  // 仕様変更に伴う更新（裁定6）：途中では再開だけ。先頭からの見直しは全回答時に検査。
+  check(button("チャットのつづき") && !button("チャットを見直す") && $(".chat-links").querySelectorAll(".mp-link").length===1,"partial");
   await click("チャットのつづき");
   check($(".entrance section h2").textContent.includes("一緒に"),"resume");
-  await click("まとめへ");
-  await click("チャットを見直す");
-  check($(".entrance section h2").textContent==="今の年齢は？","review");
   await click("まとめへ");
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
   await click("1つだけ答える");
@@ -825,6 +861,9 @@ async function exercise(App) {
   await milestones(App,profile,tab);
   await start(App,profile,all,{monthlyLivingYen:200000});
   check($(".tabs") && !button("チャットのつづき") && button("チャットを見直す"),"all answered");
+  await click("チャットを見直す");
+  check($(".entrance section h2").textContent==="今の年齢は？","review");
+  await click("まとめへ");
   await tab("これから");
   // 仕様変更に伴う更新：暮らしの編集入口はチップ。
   await click("車",".future-life .mp-chip");
@@ -850,10 +889,12 @@ async function exercise(App) {
     await start(App,{age:40},[row("age")]);
     if(sheet) {
       await tab("いまの私");
-      await click("今の年齢",".mp-row");
+      // 仕様変更に伴う更新（裁定5）：重複行を除き、見出しから同じ年齢編集を開く。
+      check(!button("今の年齢",".mp-row") && !$(".stats").innerText.includes("未確認") && $(".stats").innerText.includes("毎月の積立"),"compact facts");
+      await click("今の年齢",".edit-age");
     } else {
-      await click("チャットを見直す");
-      await click("次へ");
+      // 仕様変更に伴う更新（裁定6）：年齢回答済みの再開で同じ家族の保存・競合を検査。
+      await click("チャットのつづき");
       await click("ひとりで暮らしている");
     }
     if(sheet) type($("dialog input"),"42");
@@ -892,7 +933,7 @@ async function exercise(App) {
     check(text().includes("42歳") && sent.length===1,"latest snapshot");
   }
   await tab("いまの私");
-  await click("今の年齢",".mp-row");
+  await click("今の年齢",".edit-age");
   type($("dialog input"),"44");
   await tick();
   await click("変更を保存");
@@ -1697,7 +1738,8 @@ async function chatTests(App) {
   const links=[
     ["D.O.O.R.と話す","monthly_step","「合成の場面」——",3],
     ["この数字について話す","target_income","今の年収は720万円（回答）",3],
-    ["資産の置き方について話す","assets","自分で決めた目標は2,600万円です。",2],
+    // 仕様変更に伴う更新（裁定10）：名称だけを短縮し、会話の話題と内容は維持。
+    ["資産について話す","assets","自分で決めた目標は2,600万円です。",2],
     ["続けたい暮らしについて話す","living","月38万円（回答）",2],
   ];
   for(const [label,topic,opening,n] of links) {

@@ -703,6 +703,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
   width: 18px; height: 18px; left: -9px; top: 4px; }
 .road-stop strong { display: inline-block; margin-bottom: 6px; padding: 1px 10px; font-size: .82rem;
   border: 2px solid #e4572e; border-radius: 18px; }
+[data-stage=income] .road-stop:last-child::before { background: #1e2a5a; border-color: #1e2a5a; }
 .road-flag { width: 24px; position: absolute; left: -6px; top: 0; color: #1e2a5a; z-index: 1; }
 .road h3 { margin: 0; }
 .road-stop .mp-words { margin-top: 6px; font-weight: 700; }
@@ -721,7 +722,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 /* 確認では回答そのものを押す。文章の下線や鉛筆は使わない。 */
 .plan-main:has(.proposal:not([data-stage=done])) { padding-bottom: 0; }
 .proposal fieldset { gap: 12px; }
-.life-choices h2 { text-align: center; font-size: 1.2rem; }
+.life-choices h2 { text-align: left; font-size: 1.2rem; }
 .life-choices .scene-grid { gap: 10px; margin: 12px 0; }
 .life-choices .scene-grid > div { display: flex; }
 .mp-flow .scene-choice {
@@ -781,7 +782,6 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .chat-links h2 { font-size: .9rem; }
 .mp-flow .position-card h2 { color: #1e2a5a; }
 .mp-flow .next-stop strong { display: inline-block; border: 2px solid #e4572e; border-radius: 14px; padding: 0 10px; font-size: .82rem; margin-bottom: 6px; }
-.mp-flow .timeline section { padding-bottom: 10px; }
 .mp-flow .timeline h2 { font-size: .9rem; }
 .timeline .stage-rows { margin-top: 4px; }
 .mp-flow:has(.stats,.timeline,.income-gap) { gap: 10px; }
@@ -791,24 +791,45 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow:has(.stats) .mp-hero { padding-block: 12px; }
 .mp-flow:has(.stats) .mp-chip { padding: 6px 10px; }
 .income-gap .mp-amount { margin-bottom: 8px; }
+.mp-flow:has(.income-gap) .mp-card:not(.income-gap) .mp-amount { font-size: 1.15rem; }
+.mp-flow .doc-entry > button { display: block; }
+.position-card .edit-age { color: inherit; font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.mp-flow .field-tag:not([data-auto=true],[data-empty=true]) { border-style: solid; }
+.mp-flow .future-life .mp-chip.unanswered { border-style: dashed; }
+.mp-flow .future-life .mp-chips { gap: 5px; margin-block: 4px; }
+.mp-flow:has(.timeline) > .basis-link { margin-block: 0; padding-block: 4px; }
+.mp-flow:has(.timeline) { gap: 6px; }
+.mp-flow .timeline section { padding-bottom: 6px; }
+.mp-flow .next-stop h2 { font-size: 1rem; }
+.mp-flow .timeline .stage-income { font-size: .9rem; }
 .road-stop .destination h2 { font-size: .9rem; }
 .road-stop .field-tag { float: right; margin-left: 6px; }
 .mp-flow .adjustment { padding-block: 10px; }
 .proposal .adjustment label { display: flex; gap: 10px; align-items: center; margin: 0; }
-.proposal .adjustment input { flex: 1; min-width: 0; margin: 0; }
+.uplift-editor { position: relative; flex: 1; min-width: 0; }
+.proposal .adjustment input { width: 100%; margin: 0; }
+.uplift-editor input:not(:focus):has(+ span) { color: transparent; }
+.uplift-editor input:focus + span { display: none; }
+.uplift-editor > span { position: absolute; inset: 0; display: flex; align-items: center; padding-inline: 12px; pointer-events: none; }
 .proposal[data-stage=years] .road-stop { padding-bottom: 10px; }
 .proposal[data-stage=step] fieldset { gap: 8px; }
-.proposal[data-stage=step] .mp-card { padding-block: 10px; }
+.proposal[data-stage=step] .mp-card { padding: 10px 8px; }
 .proposal[data-stage=step] .mp-card > label { margin-top: 6px; }
 .proposal[data-stage=step] textarea { min-height: 3em; padding-block: 4px; }
 .mp-flow .step-goal { margin: 4px 0 10px; font-size: .86rem; text-wrap: pretty; }
+.proposal[data-stage=step] .mp-card > h2 { font-size: .92rem; }
+.mp-flow .step-goal[data-checkpoint=true] {
+  font-size: clamp(.6875rem, 2.82vw, .86rem); font-feature-settings: "palt"; letter-spacing: -.03em;
+}
 .step-option .step-guide { font-size: .875rem; line-height: 1.45; }
 .step-option .step-guide strong { font-size: .96rem; line-height: 1.4; }
 .step-option .step-guide small { display: inline; margin-right: 8px; }
 .timeline section > .stage-time { float: left; margin-right: 10px; }
 .timeline .stage-actions { flex-wrap: wrap; gap: 0 12px; }
 .timeline .stage-time + h2 { text-wrap: pretty; }
-.timeline .stage-rows, .timeline .stage-actions { clear: both; }
+.timeline .stage-rows, .timeline .stage-actions, .timeline .stage-income { clear: both; }
+.timeline section:has(.road-flag)::before { display: none; }
+.timeline .road-flag { left: -3px; }
 .mp-flow:has(.timeline) .stage-add { min-height: 36px; }
 .mp-flow:has(.timeline) .mp-card, .mp-flow:has(.stats) .mp-card,
 .mp-flow:has(.income-gap) .mp-card { padding-block: 10px; }

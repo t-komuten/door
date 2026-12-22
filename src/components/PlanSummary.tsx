@@ -1,5 +1,6 @@
 import { FundingPoints, SavedEvidence } from "./PlanEvidence";
-import { Estimate, PlanScenes, MissingBudgets } from "./PlanScenes";
+import { stepReason } from "../lib/planWords";
+import { Estimate, PlanScenes } from "./PlanScenes";
 import { useMemo, useState, type ReactNode } from "react";
 import { routeFigures } from "../lib/planRoutes";
 import { conditions, titles, flow, savedRoute } from "../lib/provisionalPlan";
@@ -25,12 +26,9 @@ export type MoneyProps = {
   talk?: (topic: Topic) => void;
   tabs?: ReactNode; documents?: Documents;
   onPlan?: (snapshot: Snapshot) => void;
-  onReview?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
   onQuestion?: (key: Question, snapshot: Snapshot) => void;
-  onBreakdown?: (snapshot: Snapshot) => void;
   onSummary?: (snapshot: Snapshot) => void;
-  later?: readonly { label: string; open: (snapshot: Snapshot) => void }[];
 };
 export type MoneyView = {
   talk?: MoneyProps["talk"];
@@ -88,7 +86,6 @@ export function MoneyPage({ props, children }: { props: MoneyProps; children: (v
   return <div className="mp">
     <div className="mp-flow" inert={!!sheet}>
       {children({ details: () => { showBasis(true); window.scrollTo(0,0); }, talk: props.talk, m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
-      {props.later?.map(link => <button key={link.label} onClick={() => link.open(snapshot)}>{link.label}</button>)}
       {notice && <FieldNotice message={notice} />}
       {askSaving && <section className="mp-card">
         <h2>{m.defs.monthly_saving.heading}</h2><p>{m.defs.monthly_saving.description}</p>
@@ -111,7 +108,7 @@ export function MoneyPage({ props, children }: { props: MoneyProps; children: (v
 }
 
 export function Tag({ text }: { text?: string | null }) {
-  return text ? <span className="field-tag" data-auto={text === labels.auto}>{text}</span> : null;
+  return text ? <span className="field-tag" data-auto={text.startsWith(labels.auto)} data-empty={text === labels.empty}>{text}</span> : null;
 }
 
 export function InputRow({ view, field, label }: { view: MoneyView; field: PageKey; label?: string }) {
@@ -125,7 +122,7 @@ export function Hero({ view }: { view: MoneyView }) {
   const { f, defs, wishes, livingMonthlyYen } = m;
   return <section className="mp-hero">
     {edit("values", <>{m.values.length ? m.values.map((v,i) =>
-      <span className={i ? "mp-words" : "mp-lead"} key={i}>「{v}」</span>) : <span className="mp-lead">答えたことが、ここに並びます。</span>}
+      <span className={i ? "mp-words" : "mp-lead"} key={i}>「{v}」</span>) : <span className="mp-lead">答えたこと</span>}
       <Tag text={m.values.length ? fieldDisplay(f.values, defs.values).badge : null} /></>, "mp-quote")}
     <div className="mp-chips">
       {edit("monthly_living", <>毎月の暮らし　{livingMonthlyYen === null ? "まだ" : "月" + moneyText(livingMonthlyYen)}
@@ -150,7 +147,7 @@ export function NextStep({ view, summary }: { view: MoneyView; summary?: boolean
       <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
       !partial && <p>今月の一歩は、{summary ? "まだ決めていません。" : "まだ置いていません。"}書きたくなったときで大丈夫です。</p>}
     {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
-    {m.step.reason && <p>終わると見えるもの　{m.step.reason}</p>}
+    {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
     {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
@@ -198,7 +195,7 @@ export function Assets({ view }: { view: MoneyView }) {
   const { forecast, goal, reason, saving } = m.assets;
   return <section className="mp-card">
     <h2>10年後の資産{m.age !== null && "（" + (m.age + 10) + "歳の年）"}</h2>
-    {saving === null ? forecast && <><div className="mp-amount">{forecast.text}</div><small>{forecast.source}</small></> : forecast && <>
+    {saving === null ? <div className="asset-unanswered">{labels.empty}</div> : forecast && <>
       <p>いまのペースの見込み（10年後）</p><div className="mp-amount">{forecast.text}</div>
       <small>{forecast.source}</small>
       {goal !== null && forecast.scale > 0 && <div className="mp-bars" aria-hidden>
@@ -208,7 +205,9 @@ export function Assets({ view }: { view: MoneyView }) {
       </div>}
       {forecast.comparison && <p>{forecast.comparison.replace("オレンジが差です。","")}</p>}
     </>}
-    <small>{reason}</small>
+    {(!forecast || saving !== null) && <small>{reason}</small>}
+    {forecast && saving === null && m.f.monthly_saving.marks.includes("needs_confirmation") &&
+      <small>毎月の積立は、{labels.pendingHelp}</small>}
     {edit("annual_return_rate", <>育ち方　{m.assets.rateText}
       {!m.assets.rateText.includes("仮案") && <Tag text={fieldDisplay(m.f.annual_return_rate,m.defs.annual_return_rate).badge} />}</>)}
     {pending(m.f.annual_return_rate) && <p>{labels.pendingHelp}</p>}
@@ -219,7 +218,7 @@ export function Assets({ view }: { view: MoneyView }) {
     <InputRow view={view} field="monthly_saving" />
 
     <AssetGoal view={view} />
-    {view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "assets" })}>資産の置き方について話す</button>}
+    {view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "assets" })}>資産について話す</button>}
   </section>;
 }
 
@@ -227,18 +226,13 @@ function Overview({ view }: { view: MoneyView }) {
   const { m } = view;
   const { key, routes } = savedRoute(m);
   const figures = routeFigures(m.result,m.input,routes);
-  const end = figures?.rows.at(-1);
-  const outlook = key && key !== "check" && (key === "baseline" || routes.option?.kind !== "unavailable") ?
-    end?.chosen ?? end?.continued : null;
   return <>
     <section className="mp-card plan-scenes">
       <span className="plan-badge">この計画</span>
       <PlanScenes m={m} />
     </section>
     <NextStep view={view} summary />
-    <Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required}>
-      {outlook && <p>選んだ道の{end?.year === 10 ? "10年目" : "64歳の年"}　{outlook}</p>}
-    </Estimate>
+    <Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required} />
   </>;
 }
 
@@ -253,9 +247,7 @@ export function PlanSummary(props: MoneyProps) {
         {props.onPlan && <button className="mp-row" onClick={() => props.onPlan!(view.snapshot)}>
           <span>{planTitle}{planDetail && <small>{planDetail}</small>}</span> ›</button>}
         <IncomeLinks view={view} />
-        <MissingBudgets m={view.m} />
-        {view.m.excluded.some(w => w.other) && <p>{view.m.excluded.some(w => w.budget) && view.m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{props.onBreakdown && "内訳を見ると分かります。"}</p>}
-        {props.onBreakdown && <button className="mp-link" onClick={() => props.onBreakdown!(view.snapshot)}>お金の内訳を見る ›</button>}
+        {view.m.excluded.some(w => w.other) && <p>{view.m.excluded.some(w => w.budget) && view.m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{props.tabs && "内訳を見ると分かります。"}</p>}
         {props.onPlan && view.m.income?.goal && !view.m.f.route.codes.length &&
           <button className="mp-link" onClick={() => props.onPlan!(view.snapshot)}>道を選ぶ</button>}
         {view.documents && (view.m.f.current_income.origin==="document_estimate" ||
@@ -264,8 +256,6 @@ export function PlanSummary(props: MoneyProps) {
       </section>
       {props.onEntrance && <section className="mp-card chat-links">
         <button className="mp-link" onClick={() => props.onEntrance!(view.snapshot)}>{title}</button>
-        {props.onReview && banner.answered > 0 && banner.banner && <button className="mp-link" onClick={() => props.onReview!(view.snapshot)}>
-          {copy.review[0]}</button>}
         {props.onQuestion && banner.one && <div><h2>まだ答えていない質問</h2>
           <button className="mp-chip" onClick={() => props.onQuestion!(banner.one!, view.snapshot)}>1つだけ答える</button></div>}
       </section>}

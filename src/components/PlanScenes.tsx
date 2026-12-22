@@ -129,8 +129,7 @@ export function PlanScenes({ m, done = false, edit }: { m: MoneySummary; done?: 
   return <>
     {done && <><p>ここに並ぶのは、選んだ暮らしです。この絵に向かって、一歩ずつ進んでいきましょう。</p>
       <small>描いた暮らし</small>
-      <h2>こんな毎日を、送りたい</h2>
-      <p>選んだひとつひとつを、絵にしました。</p></>}
+      <h2>こんな毎日を、送りたい</h2></>}
     <div className="scene-grid">{scenes.map(({ key, code, title, text }) =>
       <div key={key+code}>{edit ? edit(key, <>
         <Illustration category={key} code={code} />
@@ -160,12 +159,11 @@ export function Estimate({ m, route, required = m.income?.required, children }: 
   m: MoneySummary; route?: string; required?: string | null; children?: ReactNode;
 }) {
   const monthly = m.livingMonthlyYen;
-  const current = m.input.currentIncomeYen;
   return <section className="mp-card life-estimate">
-    <h2>この暮らしの目安</h2>
+    {!route && <h2>この暮らしの目安</h2>}
     {monthly !== null && <p>月{moneyText(monthly)}ほど{required && <>（必要な年収 {required}）</>}</p>}
     {!required && <p>必要な年収　{m.income?.covered || "まだ"}</p>}
-    {route && <p>選んだ道：{route}{current !== null && <>（いまの年収 {moneyText(current,true)}）</>}</p>}
+    {route && <p>選んだ道：{route}</p>}
     {monthly === null && required && <p>必要な年収 {required}</p>}
     {children}
   </section>;

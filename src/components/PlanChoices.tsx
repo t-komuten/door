@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from "react";
-import { moneyText } from "../lib/fieldDisplay";
 import { baselineShortfall, blocked, directions, enoughTitle, exclusions, growthOptions, jobs, startsWithBaseline,
   times, titles, unavailableText, type Conditions, type Growth } from "../lib/provisionalPlan";
 import { routeEstimate, starts, type Additional, type Routes, type Route, type routeFigures } from "../lib/planRoutes";
@@ -11,8 +10,7 @@ export function GrowthQuestion({ value, choose }: { value?: Growth; choose: (ans
     <p>直近3年くらいの感触で大丈夫です。</p>
     <div className="mp-chips">{growthOptions.map(([label,answer]) =>
       <button className="mp-chip" key={label} aria-pressed={value === answer} onClick={() => choose(answer)}>{label}</button>)}</div>
-    {value === 300000 ? <p>「+30万円以上」は、毎年+30万円として見込みに置きます。</p> :
-      typeof value === "number" && value > 0 && <p>今の仕事を続けた見込み　毎年+{moneyText(value)}</p>}
+    {value === 300000 && <p>「+30万円以上」は、毎年+30万円として見込みに置きます。</p>}
   </section>;
 }
 
@@ -84,19 +82,19 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
   return <>
     <div><h2>{reaches ? "今のままで届く計算です" : routes.enough ? enoughTitle : "差を埋める道を、並べました"}</h2>
       {routes.kind === "uplift" && routes.enough && <p>{baselineShortfall}</p>}
-      {routes.kind === "uplift" && !restricted && <small>不足と条件は数字で示します。</small>}
     </div>
     {keys.map(key => {
       const disabled = blocked(key,c);
       const result = key === "baseline" ? null : routeEstimate(routes,key);
       return <button key={key} className="mp-card route-card" aria-pressed={selected === key} disabled={!!disabled}
         onClick={() => select(key)}>
-        {names[key]} {key === "baseline" && <Tag text="基準線" />}{key === mark && <Tag text="仮案（おすすめではありません）" />}
+        {names[key]} {key === mark && <Tag text="仮案（おすすめではありません）" />}
         {key === selected && <Tag text="選んでいます" />}
-        {key !== "baseline" && result?.kind === "unavailable" && <small>{unavailableText(key,result)}</small>}
+        {key === "baseline" && routes.kind === "uplift" && <small>必要な年収にまだ届かない見込みです</small>}
+        {key !== "baseline" && result?.kind === "unavailable" && <small>{unavailableText(key,result).replace("効く置き方","")}</small>}
         {disabled ? <small>{disabled}</small> : <>
           {result?.kind === "uplift" && <span className="mp-lead">要る上乗せ　年 {figures!.upliftText(result.required)}</span>}
-          <small>効く時期　{key === "baseline" ? unknown ? "今の年収のまま" : "これまでの伸びのまま" : starts[key]+"年目から効く置き方"}</small>
+          <small>効く時期　{key === "baseline" ? unknown ? "今の年収のまま" : "これまでの伸びのまま" : starts[key]+"年目から"}</small>
           <small>手放すもの　{details[key][0]}</small>
           {details[key][1] && <small>根拠の強さ　{details[key][1]}</small>}
           {key === "transfer" && c.exclusion_codes.includes("no_relocate") && <small>今の地域の中だけで考えます。</small>}

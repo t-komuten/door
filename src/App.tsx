@@ -79,10 +79,7 @@ function Plan({ snapshot, client, now, careers, documents, saveText, conversatio
   switch (tab) {
     case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
-      onQuestion={question => open({ mode: "review", question })}
-      onReview={() => open({ mode: "review" })}
-      onBreakdown={() => go("money")}
-      later={[{ label: "これから ›", open: () => go("future") }]} />;
+      onQuestion={question => open({ mode: "review", question })} />;
     case "money": return <MoneyBreakdown {...props} onSummary={() => go("summary")} />;
     case "future": return <Future {...props} />;
     case "me": return <Me {...props} saveText={saveText} careers={careers} />;

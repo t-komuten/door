@@ -49,11 +49,15 @@ function Explanation({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { income: i, assumptions } = m;
   if (!assumptions) return null;
+  const omitted = assumptions.rows.filter(r => (r.key === "pension_monthly" || r.key === "spouse_income")
+    && r.note === r.label+"は"+labels.zero);
+  const combine = omitted.length === 2;
   return <section className="mp-card">
     <h2>前提</h2>
     {assumptions.rows.map(r => <div key={r.key}>
-      {edit(r.key, <><span>{r.label}<Tag text={r.badge} /></span><span>{r.value}</span></>)}
-      {r.note && <p>{r.note}</p>}
+      {edit(r.key, <><span>{r.label}<Tag text={r.badge} /></span><span>{r.key === "income_after_60" && r.value === "保つ" ? "60歳前と同じ" : r.value}</span></>)}
+      {r.note && !(combine && omitted.includes(r)) && <p>{r.note}</p>}
+      {combine && r === omitted[1] && <p>年金・配偶者の手取りは計算に入れていません。</p>}
     </div>)}
 
     {m.shortage && <p>{m.shortage}</p>}
@@ -69,7 +73,7 @@ function Difference({ view }: { view: MoneyView }) {
   return <section className="mp-card income-gap">
     {m.income && <h2>必要な年収と今の年収の差</h2>}
     {required != null && current !== null && <div className="mp-amount">
-      {current < required ? "あと年"+minimumText(required-current) : "今の年収で足りる"}</div>}
+      {current < required ? "年 "+minimumText(required-current) : "今の年収で足りる"}</div>}
     {m.income?.required ? <div>必要な年収　{m.income.required}</div> : m.income?.covered || (m.total && <><h2>必要な年収</h2>{m.reason}</>)}
     {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
     {m.income && <button className="mp-link basis-link" onClick={view.details}>根拠とグラフを見る</button>}

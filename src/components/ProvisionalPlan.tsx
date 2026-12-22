@@ -1,12 +1,12 @@
-import { Evidence, FundingPoints, IncomePair, incomeRatio, RouteStatus } from "./PlanEvidence";
+import { checkpointFigures, Evidence, FundingPoints, IncomePair, incomeRatio, RouteStatus } from "./PlanEvidence";
 import { useLayoutEffect, useRef, useState } from "react";
 import { moneyText, readNumber } from "../lib/fieldDisplay";
 import { controls, hints, textError, type Change, type Phase } from "../lib/fieldSave";
 import { NUMBER_SPECS } from "../lib/format";
 import { localMonth, moneySummary, wishKeys, type MoneySummary } from "../lib/moneySummary";
 import { pending } from "../lib/moneyAmounts";
-import { starts, planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
-import { fundingSteps, story, type Pair } from "../lib/planWords";
+import { planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
+import { fundingSteps, stepReason, story, type Pair } from "../lib/planWords";
 import { allowed, conditions, directions, exclusions, flow, growthAnswer, growthChange, jobs, times,
   removalText, routeChange, startsWithBaseline, stepChange, titles, type Conditions, type Growth, type Step, type YearAnswer } from "../lib/provisionalPlan";
 import { PlanRoad, roadLead } from "./PlanRoad";
@@ -61,7 +61,7 @@ function Life({ view }: { view: MoneyView }) {
   return <section className="life-choices">
     {comparison && <h2>{comparison}</h2>}
     <PlanScenes m={m} edit={edit} />
-    {rest.some(answered) && <div className="mp-chips"><Tag text="自分で決めた" />{rest.filter(answered).map(chip)}</div>}
+    {rest.some(answered) && <div className="mp-chips">{rest.filter(answered).map(chip)}</div>}
     {!!missing.length && <><h3>まだ決めていないこと</h3><div className="mp-chips">{missing.map(chip)}</div></>}
   </section>;
 }
@@ -73,7 +73,7 @@ function YearChoice({ title, answer, update, draft, write }: {
   const small = "できる範囲で、" + title + "。まずは1つに絞ります。";
   const wide = "一歩広げて、" + title + "。周りの仕事にも、少し広げてみます。";
   return <section className="mp-card">
-    <h2>1年目は『{title}』。これで進めますか？</h2>
+    <h2>1年目は、これで進めますか？</h2>
     <div className="mp-chips">
       {([["これで進める",title],["もう少し小さく",small],["もう少し広く",wide],["まだ決めていない",null]] as const)
         .map(([label,words]) => <button className="mp-chip" key={label} aria-pressed={answer?.words === words}
@@ -92,9 +92,9 @@ function YearChoice({ title, answer, update, draft, write }: {
 function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
   const text = value && value !== "undecided" ? value.text : null;
   return <section className="mp-card">
-    <h2>この一歩がつながる先</h2><p className="step-goal">{goal}</p>
+    <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
     {steps.map(([label,reason]) => <StepGuide key={label} label={label} reason={reason} routed={routed}
-      selected={text === label && !!value && value !== "undecided" && value.reason === reason}
+      selected={text === label && !!value && value !== "undecided" && stepReason(value.reason ?? "") === reason}
       choose={() => set({text:label,reason})} />)}
     <label>自分の言葉で書く<textarea rows={2} value={text ?? ""} onChange={e => set({ text:e.target.value })} /></label>
     {text !== null && textError(text) && <p>{textError(text)}</p>}
@@ -154,7 +154,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const edited = raw === undefined ? stored : parsed.ok ? parsed.value : null;
   const invalid = raw !== undefined && (!parsed.ok || !raw.trim());
   const r = planRoutes(m.result,input,invalid ? undefined : candidate,edited);
-  const figures = routeFigures(m.result,input,r);
+  const figures = at === "years" ? checkpointFigures(m,r) : routeFigures(m.result,input,r);
   const baseline = startsWithBaseline(r);
   const selected = funding || m.retired || at === "income" ? undefined :
     candidate && allowed(candidate,c,r) ? candidate : choice === null ? undefined :
@@ -181,10 +181,10 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const ready = at === "income" ? !needGrowth || g !== undefined || input.incomeGrowthYenPerYear !== null :
     at === "routes" ? !!selected && !error : at === "years" ? !error && !!selected && !!year && yearDraft === undefined :
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
-  const action = { life:names.income+"を見る",income:names[next],routes:"道筋を見る",
+  const action = { life:names.income+"を見る",income:names[next],routes:"道を見る",
     years:"今月の一歩へ",funding:"今月の一歩へ",step:"この一歩にする",done:"まとめで見る" };
   const wait = { life:"",funding:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
-    routes:"道を1つ選ぶと、道筋に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
+    routes:"道を1つ選ぶと、道に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
     done:"" };
   useLayoutEffect(() => { top.current?.scrollIntoView({block:"start"}); },[at,details]);
   function clear(keepStep = false) {
@@ -250,11 +250,8 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const heading = at === "years" && selected ? titles(c)[selected] : names[at];
   const road = !funding && !m.retired && (at === "income" || at === "years");
   const opening = at === "years" && !error && roadLead(r,selected,c);
-  const noun = { internal:c.exclusion_codes.includes("no_management") ? "社内での専門性の深化" : "社内での役割拡大",
-    combo:titles(c).combo, transfer:"転職", independent:"起業・独立" };
-  const explanation = at === "years" && key && (estimate?.kind === "uplift" && !estimate.difference ||
-    estimate?.kind === "reaches" && r.chosen?.length) ?
-    starts[key]+"年目の"+noun[key]+"で年収が上がった場合の、仮の見込みです。" : undefined;
+  const showStatus = road && !error && (at === "income" ? r.kind === "undetermined" :
+    !opening || (estimate?.kind === "uplift" && estimate.difference > 0));
   const count = Math.min(index+1,stages.length);
   const item = edit();
   const changes = new Map<string,string>();
@@ -281,7 +278,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     <FundingPoints text={m.income.funding.question} />
   </section>;
   const destination = selected && summary && <section className="destination">
-    <h2>{workTitle}</h2>
+    {(done || workTitle !== "10年目の仕事") && <h2>{workTitle}</h2>}
     <Tag text={!storyKey && c.direction_codes.includes("undecided") ? "まだ決めていない" : "仮案"} />
     <div className="mp-words">{words.destination[0]}</div>
     {!hideDestinationDetail && selected === "check" && <small>{words.destination[1]}</small>}
@@ -330,12 +327,13 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       </div>
       {at === "life" && <Life view={view} />}
       {at === "income" && <IncomePair m={m} required={figures?.figures.required} />}
-      {road && <PlanRoad m={m} income={at === "income"} explanation={explanation} marks={marks} figures={error ? null : figures}
+      {road && <PlanRoad m={m} income={at === "income"} marks={marks} figures={error ? null : figures}
         milestone={at === "years" ? (i,last) => <>
           {marks[i] && milestone(i)}
           {last && destination}
         </> : undefined} />}
-      {road && !error && (!opening || estimate?.kind === "uplift" && estimate.difference > 0) &&
+      {at === "income" && r.kind === "uplift" && <small>今の仕事のままでは、まだ届かない見込みです。</small>}
+      {showStatus &&
         <RouteStatus routes={r} selected={selected} c={c} growth={g} />}
       {at === "income" && m.retired && <p>65歳からの年収の目安は、この計画では出していません。空けたまま、この先へ進めます。</p>}
       {at === "income" && fromDocument && <p>書類から読み取った伸び　{moneyText(m.input.incomeGrowthYenPerYear)}
@@ -346,19 +344,24 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         <svg width="78" height="34" viewBox="0 0 78 34" aria-hidden="true">
           <path d="M7 26Q26 26 34 18T66 13" stroke="#5b7bc7" fill="none" strokeWidth="2" strokeDasharray="4 3"/>
           <circle cx="7" cy="26" r="5" fill="#5b7bc7"/><path d="M64 23V2l13 5-11 5v11Z" fill="#1e2a5a"/>
-        </svg>ここからの道のりを、次に見ていきます。
+        </svg>ここからの道を、次に選びます。
       </div>}
       {at === "funding" && fundingCard}
       {at === "routes" && <>
-        <Questions c={c} change={replace} />
         {removed && <p role="status">{removed}</p>}
         <RouteCards c={c} routes={r} figures={figures} selected={selected} growth={input.incomeGrowthYenPerYear}
           select={k => { if (k !== selected) { select(k); typeAmount(undefined); warn(""); } }} />
+        <Questions c={c} change={replace} />
         {error && <p role="alert">{error}</p>}
       </>}
       {at === "years" && accepts && <section className="mp-card adjustment">
-          <label>上乗せ（年額）<input inputMode="text" value={raw ?? (amount === null ? "" : moneyText(amount))}
-            onChange={e=>typeAmount(e.target.value)} /></label>
+          <label>上乗せ（年額）<span className="uplift-editor">
+            {/* 入力欄の実額を丸めず、仮案を編集していない間だけ概算を重ねる。 */}
+            <input inputMode="text" value={raw ?? (amount === null ? "" : moneyText(amount))}
+              onChange={e=>typeAmount(e.target.value)} />
+            {raw === undefined && estimate.kind === "uplift" && amount === estimate.required &&
+              <span aria-hidden="true">{figures!.upliftText(amount)}</span>}
+          </span></label>
           {error && <p role="alert">{error}</p>}
       </section>}
       {at === "years" && <YearChoice title={words.milestones[0][0]} answer={year} update={confirm} draft={yearDraft} write={writeYear} />}
@@ -368,7 +371,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         <section className="mp-card done-scenes"><PlanScenes m={m} done /></section>
         {current && <section className="mp-next"><h2>今月の一歩</h2>
           {current === "undecided" ? "まだ決めていない" : <>
-            <div className="mp-lead">{current.text}</div>{current.reason && <p>終わると見えるもの: {current.reason}</p>}
+            <div className="mp-lead">{current.text}</div>{current.reason && <p>終わると見えるもの: {stepReason(current.reason)}</p>}
           </>}
         </section>}
         <Estimate m={m} required={figures?.figures.required}>{basisButton}</Estimate>

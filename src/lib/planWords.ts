@@ -5,6 +5,12 @@ import type { FieldCode } from "./fieldStates";
 export type Pair = readonly [string, string];
 type Story = { destination: Pair; milestones: [Pair, Pair, Pair]; steps: [Pair, Pair, Pair] };
 const caseStep = "これまでの仕事を1つ、数字と一緒に書き出す";
+const transferReason = "切り替えで条件が上がるのか下がるのかが分かります。";
+// 保存済みの候補の説明も同じ表記で表示する。保存内容には触れない。
+export function stepReason(text: string) {
+  return text === "切り替えで条件が上がるのか下がるのか、幅の感触が自分の目で確かめられます。" ? transferReason : text;
+}
+
 const why = "足元の一歩から、進み方の感触が確かめられます。";
 
 const paths: Record<Route, Story> = {
@@ -55,13 +61,13 @@ const paths: Record<Route, Story> = {
       ["選んだ場所で、経験を活かしている", "自分で選んだ場所で、経験が積み重なっています。"],
     ],
     steps: [
-      ["気になる仕事を3つ見て、今の経験との接点と条件を書き出す", "切り替えで条件が上がるのか下がるのか、幅の感触が自分の目で確かめられます。"],
+      ["気になる仕事を3つ見て、今の経験との接点と条件を書き出す", transferReason],
       [caseStep, "外でも伝わる経験の言葉ができます。"],
       ["経験の話を聞いてもらえる相手に、相談する機会を作る", "自分の経験がどう見えるかが分かります。"],
     ],
   },
   independent: {
-    destination: ["自分の経験を、仕事として届けている", "5年目から効く置き方で、経験の届け方が形になっている姿です。"],
+    destination: ["自分の経験を、仕事として届けている", "5年目から、経験の届け方が形になっている姿です。"],
     milestones: [
       ["経験が役に立つ相手を確かめる", "払う相手の感触を持ちます。"],
       ["小さく届けた経験が増えている", "小さな形で届けたことが増えています。"],
