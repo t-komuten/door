@@ -610,9 +610,16 @@ async function planTests(App) {
         !$(".mp-chart") && text().includes("あと年約"),"gap before chart");
       if(mode==="ordinary") {
         await openEvidence();
-        // 仕様変更に伴う更新（裁定14）：必要年収より下だけを塗り、オレンジと横軸の1年目を除く。
-        check($(".mp-chart clipPath") && $(".mp-chart path[clip-path][fill='#5b7bc7']") &&
-          !$(".mp-chart path[fill='#e4572e']") && !$(".mp-chart").textContent.includes("1年目") &&
+        // 修正ラウンド2：仕様書2-10の差はオレンジ #e4572e。裁定14は範囲の限定のみで、
+        // 修正ラウンド1で青に固定したのは読み違い。必要年収の下側と選んだ道の上側の交差だけを塗る。
+        const chart=$(".mp-chart");
+        const clip=chart.querySelector("clipPath");
+        const gap=chart.querySelector("path[clip-path][fill='#e4572e']");
+        const curve=name=>[...chart.querySelectorAll("g")].find(g=>g.textContent===name).querySelector("path").getAttribute("d");
+        check(clip && gap && gap.getAttribute("clip-path")==="url(#"+clip.id+")" &&
+          clip.querySelector("path").getAttribute("d")===curve("必要な年収")+" L252,210 H56 Z" &&
+          gap.getAttribute("d")===curve("選んだ道")+" L252,0 H56 Z" &&
+          !chart.querySelector("path[fill='#5b7bc7']") && !$(".mp-chart").textContent.includes("1年目") &&
           $(".year-table").textContent.includes("1年目") && text().includes("上乗せ あと年約"),"gap on chart");
         await click("戻る");
         check($(".proposal input").value==="1円","adjustment retained");

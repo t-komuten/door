@@ -202,7 +202,12 @@ try {
   const okRoute=transfer(100000,2357143);
   const facts=evidence(okRoute);
   assert.match(facts,/約540万円.*上乗せ　年 約240万円.*この目安には入っていません。/s);
-  assert.doesNotMatch(facts,/約537万円|2,357,143円|<small>回答<|置き方|>1年目<|#e4572e/);
+  // 修正ラウンド2：裁定14は範囲の限定のみ。前回の読み違いを訂正し、仕様書2-10どおり
+  // クリップされた差だけにオレンジ #e4572e を許可する。他の要素では引き続き禁止。
+  const gapFill=/<path [^>]*clip-path="url\(#[^)]+\)"[^>]*fill="#e4572e"[^>]*>/;
+  assert.match(facts,gapFill);
+  assert.doesNotMatch(facts.replace(gapFill,""),/#e4572e/);
+  assert.doesNotMatch(facts,/約537万円|2,357,143円|<small>回答<|置き方|>1年目</);
   assert.match(facts,/60〜64歳も、60歳前と同じ年収.*85歳までの45年、月20万円の暮らし/s);
   const shown=render(okRoute);
   assert.match(shown.summary,/月20万円ほど（必要な年収 約800万円）.*選んだ道：転職する/s);

@@ -116,7 +116,7 @@ function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
         {/* 必要年収の下側と選んだ道の上側の交差。段差も折れ線と同じ経路を使う。 */}
         <defs><clipPath id={clip}><path d={path(baseline)+floor} /></clipPath></defs>
         <path d={path(lines.chosen)+" L"+x(end)+",0 H"+x(0)+" Z"} clipPath={"url(#"+clip+")"}
-          fill="#5b7bc7" fillOpacity=".18" />
+          fill="#e4572e" fillOpacity=".18" />
       </>}
       {labels.map(({name,series,stroke,dash,endY,labelY}) => <g key={name}>
         <path d={path(series,name!=="今の年収のまま（参考）")} fill="none" stroke={stroke} strokeWidth={dash ? 2 : 3} strokeDasharray={dash}/>
