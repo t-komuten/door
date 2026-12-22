@@ -191,6 +191,7 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
           <li>自分で置いた10年後の年収とは別です。</li>
           <li>{m.result.actual!.destinationAge}歳の年からは、同じ水準のまま</li>
           {comparison && <li>これまでの伸びは{routes.h===10 ? "10年目" : "64歳の年"}まで、その後は同じ</li>}
+          {comparison && !!routes.chosen?.length && <li>選んだ道の上乗せは、効き始めの年から3年かけて全額まで効いていく形です</li>}
         </>}
         <li>資産の育ち方　{m.assets.rateText}</li>
       </ul>
