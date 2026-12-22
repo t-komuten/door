@@ -849,7 +849,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 
 .stats:has(> :nth-child(3)) button.stat { padding-inline: 3px; }
 /* 3列の狭い画面では、幅の広い数字でも「およそ2,000万円」が1行に収まるようにする。 */
-.stats:has(> :nth-child(3)) strong { font-size: clamp(.6875rem,3.3vw,1.125rem); }
+.stats:has(> :nth-child(3)) strong { font-size: clamp(.6875rem,3.2vw,1.125rem); }
 .stats:not(:has(> :nth-child(3))) strong { font-size: clamp(.875rem,4.2vw,1.25rem); }
 .mp-flow .summary-links > p, .mp-flow .plan-details p { font-size: .82rem; text-wrap: pretty; }
 .mp-flow .plan-details li { text-wrap: pretty; }
