@@ -40,7 +40,9 @@ const own = fields(travel, row).wish_travel;
 assert.equal(display(own).badge, null);
 assert.ok(display(own).included);
 assert.equal(display({ ...own, origin: "range" }).origin, "回答（範囲から）");
-assert.ok(display({ ...own, origin: "range" }).value.includes("範囲"));
+// A4：代表値・範囲の出どころは維持し、範囲名の代わりに「およそ」を表示。
+const approximate = display({ ...own, origin: "range" }).value;
+assert.ok(approximate.includes("およそ年100円") && !approximate.includes("範囲"));
 assert.equal(display(fields().wish_travel).badge, labels.empty);
 assert.equal(display(fields({}, row).wish_travel).help[0], labels.budget);
 assert.equal(display({ ...own, state: "auto" }).badge, labels.auto);

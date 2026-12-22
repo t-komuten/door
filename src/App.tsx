@@ -1,3 +1,4 @@
+import { PlanHistory, useBack } from "./components/PlanHistory";
 import { SESSION_EXPIRED, sessionGuard } from "./lib/submission";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
@@ -15,7 +16,7 @@ import { EntranceQuestions } from "./components/EntranceQuestions";
 import { ProvisionalPlan } from "./components/ProvisionalPlan";
 import { PlanSummary, type MoneyProps } from "./components/PlanSummary";
 import { MoneyBreakdown } from "./components/MoneyBreakdown";
-import { Future, Me, Actions } from "./components/PlanTabs";
+import { Future, Me } from "./components/PlanTabs";
 import { revisit, type Mode } from "./lib/entrance";
 import type { Question } from "./lib/fieldDefinitions";
 import { createExportSave, type ExportSave } from "./lib/exportSave";
@@ -32,7 +33,6 @@ function TabIcon({ id }: { id: TabId }) {
     summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="m9 14 2 2 4-4" /></>),
     future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
     me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
-    actions: (<><path d="m3 6 1.5 1.5L7 5" /><path d="M11 6h10" /><path d="m3 12 1.5 1.5L7 11" /><path d="M11 12h10" /><path d="m3 18 1.5 1.5L7 17" /><path d="M11 18h10" /></>),
     money: (<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>),
   };
   return (
@@ -49,7 +49,9 @@ type Loaded = { consultation: Consultation; conversation: Conversation; saveText
 function Plan({ snapshot, client, now, careers, documents, saveText, conversation, consultation }: Loaded) {
   const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
-  const [tab, setTab] = useState<TabId>("summary");
+  const [trail, setTrail] = useState<TabId[]>(["summary"]);
+  const tab = trail.at(-1)!;
+  useBack("tabs", trail.length - 1, () => setTrail(path => path.slice(0,-1)));
   const [entrance, open] = useState<Entrance | null>(() => {
     const { fields } = readPlan(snapshot);
     return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume", first:true };
@@ -58,7 +60,7 @@ function Plan({ snapshot, client, now, careers, documents, saveText, conversatio
   function go(to: TabId) {
     plan(null);
     open(null);
-    setTab(to);
+    if (to !== tab) setTrail(path => [...path, to]);
     if (to === tab) window.scrollTo(0, 0);
   }
   if (chat) return <CoachScreen {...{ snapshot, client, now, conversation }} topic={chat}
@@ -83,7 +85,6 @@ function Plan({ snapshot, client, now, careers, documents, saveText, conversatio
     case "money": return <MoneyBreakdown {...props} onSummary={() => go("summary")} />;
     case "future": return <Future {...props} />;
     case "me": return <Me {...props} saveText={saveText} careers={careers} />;
-    case "actions": return <Actions {...props} />;
   }
 }
 
@@ -343,7 +344,7 @@ export default function App() {
             {loadError && <p className="note">{loadError}</p>}
             <button className="primary" onClick={() => beginLoad(session.user.id)}>もう一度読み込む</button>
           </section>
-        ) : loaded && <Plan key={session.user.id} {...loaded} />}
+        ) : loaded && <PlanHistory key={session.user.id}><Plan {...loaded} /></PlanHistory>}
         {msg && (
           <div className={`msg status-toast${msg.error ? " error" : ""}`}
             role={msg.error ? "alert" : "status"} aria-live={msg.error ? "assertive" : "polite"}>

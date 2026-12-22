@@ -1,3 +1,4 @@
+import { useBack } from "./PlanHistory";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { controls, type DocumentReload, type FieldClient, type Phase } from "../lib/fieldSave";
@@ -59,6 +60,7 @@ function usePrompt(documents:Documents, prompt:"gate"|"invite") {
 
 export function DocumentGate({documents,read,skip}:{documents:Documents;read:()=>void;skip:()=>void}) {
   const show = usePrompt(documents,"gate");
+  useBack("documents", !!show, skip);
   useEffect(()=>{ if (show===false) skip(); },[show,skip]);
   return <section className="card doc-flow">{show ? <>
     <h2>ここからは、今の仕事と収入です。</h2>
@@ -123,6 +125,11 @@ export function DocumentFlow(props:Props) {
       .finally(()=>{ if (active) setBusy(false); });
     return ()=>{active=false;};
   },[documents,restore]);
+  useBack("documents", material ? 0 : file ? 2 : 1, () => {
+    if (busy || locked.current) return;
+    if (file) select(undefined);
+    else close([]);
+  });
   async function read() {
     if (!file || locked.current) return;
     locked.current = true;
@@ -185,6 +192,7 @@ function Sheet({documents,client,snapshot,restore,close,material}:{material:Mate
   const reason:DocumentReload = phase.kind==="conflict" ||
     ((phase.kind==="loading" || phase.kind==="loadFailed") && phase.reason==="conflict") ? "conflict" : "uncertain";
   const ui = controls(phase,"書類",true);
+  useBack("documents", true, () => { if (ui.cancel && !ui.reload && !busy.current) close([]); });
   const years = draft?.kind==="withholding" ? draft.years : [];
   const knownYears = fields.flatMap(c=>c.document_year ? [c.document_year] : []);
   const repeated = new Set(knownYears).size!==knownYears.length ||

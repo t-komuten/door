@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { minimumText } from "../lib/moneyAmounts";
 import { moneyText } from "../lib/fieldDisplay";
 import type { MoneySummary } from "../lib/moneySummary";
 import type { Route, Routes, routeFigures } from "../lib/planRoutes";
@@ -16,6 +17,9 @@ export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) 
   const link = selected === "combo" ? "の" : "";
   if (reaches) return r.chosen.length || selected !== "baseline" ? verdict(r,selected,c) :
     "『"+name+"』の道なら、10年目には、望む暮らしに届く見込みです。";
+  if (selected !== "baseline" && option?.kind === "uplift" && option.difference > 0)
+    return name+link+"道では、あと年 "+minimumText(option.difference, option.required, option.offered)+
+      " 伸ばす分が足りず、10年目の目安にまだ届かない計算です。";
   return name+link+"道では、10年目の目安に、まだ届かない"+(selected === "baseline" ? "見込み" : "計算")+"です。";
 }
 
@@ -48,7 +52,7 @@ export function PlanRoad({ m, marks, figures, milestone, income }: {
           <h3>{y}年目{m.age !== null && "・"+(m.age+y-1)+"歳の年"}</h3>
           {row && <div>年収 {row.chosen ?? row.continued+"の見込み"}</div>}
           {milestone?.(i,last)}
-          {!income && i === 0 && <small>今月の一歩は、ここに向かう一歩です。</small>}
+          {!income && i === 0 && <small>最初の一歩は、ここに向かう一歩です。</small>}
         </div>;
       })}
     </div>

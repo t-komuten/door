@@ -43,7 +43,7 @@ export function RouteStatus({ routes, selected, c, growth }: StatusProps) {
       (growth === "declining" ? "下がり幅をこちらで置くことはしないので、" : "これまでの伸びが分からないので、")+"届くかどうかは未判定です。"}
   </small>;
   if (option?.kind === "uplift" && option.difference) return <div className="shortfall">
-    上乗せ あと年{minimumText(option.difference,option.required,option.offered)}
+    あと年 {minimumText(option.difference,option.required,option.offered)} 伸ばすと届く計算です
   </div>;
   if (option?.kind === "unavailable" && option.reason === "early" && option.remaining) {
     const {year,yen} = option.remaining;
@@ -77,26 +77,27 @@ export function checkpointFigures(m: MoneySummary, routes: Routes) {
 
 function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
   const clip = useId();
-  const income = m.income!;
   const { points, grid, baseline } = m.result.actual!.target!;
   const comparison = routes && checkpointFigures(m,routes);
   const lines = routes?.continued ? routes : null;
-  const max = comparison?.figures.max ?? Math.max(...points.concat(baseline).map(p => p.actualYen));
+  const current = points[0].actualYen;
+  const series = [
+    { name:"必要な年収", series:baseline, stroke:"#8a93a8", dash:"3 4" },
+    ...(lines ? [{name:"今の仕事を続けた見込み",series:lines.continued,stroke:"#5b7bc7",dash:"6 4"}] :
+      [{name:"今の年収のまま（参考）",series:points.map(p=>({...p,actualYen:current})),stroke:"#8a93a8",dash:"6 4"}]),
+    ...(lines?.chosen.length ? [{name:"選んだ道",series:lines.chosen,stroke:"#34519e"}] : []),
+  ];
+  const max = Math.max(1, ...series.flatMap(line => line.series.map(p => p.actualYen)));
   const end = points.at(-1)!.year;
   const x = (year: number) => 56 + 196 * year / end;
   const y = (yen: number) => 210 - 176 * yen / max;
   const step = m.result.actual!.stepped ? 61 - m.age! : undefined;
   const path = (series: typeof points, stepped = true) => series.map(({ year, actualYen }, i) => stepped && year === step ?
     "H" + x(year) + "V" + y(actualYen) : (i ? "L" : "M") + x(year) + "," + y(actualYen)).join(" ");
-  const ticks = (comparison?.figures.axis ?? income.axis)!.map(label => label.replace(/万円$/, "万"));
+  const text = comparison?.figures.text ?? ((yen: number) => minimumText(yen, m.input.currentIncomeYen));
+  const ticks = [moneyText(0), text(max / 2), text(max)].map(label => label.replace(/万円$/, "万"));
   const extra = Math.max(0, ...ticks.map(label => [...label].length * 9 - 48));
-  const named = [
-    { name:"計算上の目安", series:points, stroke:"#1e2a5a" },
-    { name:"必要な年収", series:baseline, stroke:"#8a93a8", dash:"3 4" },
-    ...(lines ? [{name:"今の仕事を続けた見込み",series:lines.continued,stroke:"#5b7bc7",dash:"6 4"}] :
-      [{name:"今の年収のまま（参考）",series:points.map(p=>({...p,actualYen:points[0].actualYen})),stroke:"#8a93a8",dash:"6 4"}]),
-    ...(lines?.chosen.length ? [{name:"選んだ道",series:lines.chosen,stroke:"#34519e"}] : []),
-  ].map(line => ({...line, endY:y(line.series.at(-1)!.actualYen)})).sort((a,b)=>a.endY-b.endY);
+  const named = series.map(line => ({...line, endY:y(line.series.at(-1)!.actualYen)})).sort((a,b)=>a.endY-b.endY);
   // 同額の線も重ならないよう、右端のラベルだけをずらす。
   let last = -30;
   const labels = named.map((line,i) => {
@@ -104,7 +105,7 @@ function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
     return {...line,labelY:last};
   });
   const rows = comparison?.rows ?? m.grid!.map(p => ({year:p.year,age:m.age!+p.year-1,
-    line:p.text.replace(/万円$/,"万"), continued:null, chosen:null}));
+    continued:moneyText(current), chosen:null}));
   const floor = " L"+x(end)+",210 H"+x(0)+" Z";
   return <>
     <svg className="mp-chart" role="img" aria-label={named.map(l=>l.name).join("、")+"の図"} viewBox={`${-extra} 0 ${356 + extra} 244`}>
@@ -125,14 +126,13 @@ function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
           {name.slice(0,6)}{name.length>6 && <tspan x="271" dy="14">{name.slice(6)}</tspan>}
         </text>
       </g>)}
-      {points.map(p => <circle key={p.year} cx={x(p.year)} cy={y(p.actualYen)} r="3" fill="white" stroke="#1e2a5a" strokeWidth="2"/>)}
       {[points[0], ...grid.filter(p => p.year !== 1)].map(p => <text key={p.year} x={x(p.year)} y={p.year ? 226 : 233}
         textAnchor="middle">{p.year ? p.year+"年目" : "いま"}</text>)}
     </svg>
     <table className="year-table">
-      <thead><tr><th>年・年齢</th><th>計算上の目安</th>{lines && <th>今の仕事</th>}{!!lines?.chosen.length && <th>選んだ道</th>}</tr></thead>
+      <thead><tr><th>年・年齢</th><th>{lines ? "今の仕事" : "今の年収のまま（参考）"}</th>{!!lines?.chosen.length && <th>選んだ道</th>}</tr></thead>
       <tbody>{rows.map(p => <tr key={p.year}><th><span className="mp-year">{p.year}年目・{p.age}歳の年</span></th>
-        <td>{p.line}</td>{p.continued && <td>{p.continued}</td>}{p.chosen && <td>{p.chosen}</td>}</tr>)}</tbody>
+        <td>{p.continued}</td>{p.chosen && <td>{p.chosen}</td>}</tr>)}</tbody>
     </table>
   </>;
 }
@@ -149,8 +149,7 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
 }) {
   const comparison = compare && routeFigures(m.result,m.input,routes);
   const i = m.income && comparison ? {...m.income, ...incomeDisplay(m.input,m.result.actual!,comparison.figures,m.income)} : m.income;
-  const uplift = amount != null && comparison && routes.option?.kind === "uplift" && amount === routes.option.required
-    ? comparison.upliftText(amount) : moneyText(amount ?? null);
+  const uplift = amount == null ? null : comparison ? comparison.upliftText(amount) : minimumText(amount);
   const chart = i?.goal && (i.chart || comparison);
   return <div className="plan-details">
     <h2>必要な年収{selected && "と選んだ道"}</h2>
@@ -165,7 +164,7 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
         {i.covered && <p>{i.covered}</p>}
         {i.goal && <div>{estimateText(i.heading)}　<strong>{i.goal}</strong> {i.targetSource && (m.result.actual?.target?.enough || i.targetSource !== "出どころ：回答") && <small>{i.targetSource.replace("出どころ：","")}</small>}</div>}
         {i.pill && <div className="mp-pill">{i.pill}</div>}
-        {amount != null && <div>上乗せ　年 {uplift}</div>}
+        {amount != null && <div>伸ばす分　年 {uplift}</div>}
         {i.funding && <FundingPoints text={i.message} />}
         {i.noGoal && <small>{estimateText(i.noGoal)}</small>}
       </>}
@@ -187,11 +186,9 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
           {m.assumptions.living && <li>{m.assumptions.living.replace(/^\d+歳から(\d+)歳になるまでの/,"$1歳までの").replace("が続く前提の概算です。","")}</li>}
         </>}
         {i?.goal && <>
-          <li>計算上の目安は、毎年同じ幅で上がる形</li>
-          <li>自分で置いた10年後の年収とは別です。</li>
           <li>{m.result.actual!.destinationAge}歳の年からは、同じ水準のまま</li>
           {comparison && <li>これまでの伸びは{routes.h===10 ? "10年目" : "64歳の年"}まで、その後は同じ</li>}
-          {comparison && !!routes.chosen?.length && <li>選んだ道の上乗せは、効き始めの年から3年かけて全額まで効いていく形です</li>}
+          {comparison && !!routes.chosen?.length && <li>選んだ道で伸ばす分は、効き始めの年から3年かけて全額まで効いていく形です</li>}
         </>}
         <li>資産の育ち方　{m.assets.rateText}</li>
       </ul>

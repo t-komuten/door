@@ -157,6 +157,13 @@ export function duplicateCareerReason(
   return earlier ? "この下書きの中に、会社名・役職・期間が同じ経歴がもう1つあります。" : null;
 }
 
+// 読み取り時と既存の職歴の表示だけで使う。本人が後から書いた編集内容は変えない。
+export function distinctAchievements(summary: string | null | undefined, achievements: string[]) {
+  const paragraphs = new Set((summary ?? "").split(/\r?\n/).map(line => line.trim()));
+  if (summary) paragraphs.add(summary.trim());
+  return achievements.filter(line => !paragraphs.has(line.trim()));
+}
+
 /** AI下書き → 編集状態。重複候補と登録済みスキルは、最初は入れない側に倒す。 */
 export function draftToEdit(draft: ExtractDraft, existing: ExistingData): DraftEdit {
   const resume = draft.kind === "resume" ? draft : null;
@@ -169,7 +176,7 @@ export function draftToEdit(draft: ExtractDraft, existing: ExistingData): DraftE
       include: true, duplicateConfirmed: false,
       company_name: c.company_name ?? "", title: c.title ?? "",
       start_ym: c.start_ym ?? "", end_ym: c.end_ym ?? "",
-      summary: c.summary ?? "", achievements: (c.achievements ?? []).join("\n"),
+      summary: c.summary ?? "", achievements: distinctAchievements(c.summary, c.achievements ?? []).join("\n"),
       confidence: c.confidence ?? "low",
     })),
     skills: (resume?.skills ?? []).map((s) => ({
