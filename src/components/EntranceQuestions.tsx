@@ -178,7 +178,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
     </Fragment>)}
     <section className="card" ref={top} tabIndex={-1}>
       {!!placed.length && key === "work_style" && <div role="status">
-        <p>書類で確かめて、あなたが承認した分を置きました。読めなかったものは、質問として残っています。</p>
+        <p>書類で確かめて、承認済みの分を置きました。読めなかったものは、質問として残っています。</p>
         {placed.map(name=><p key={name}>{name}　書類から確かめた分です。</p>)}
       </div>}
       {!single && key === "monthly_living" && <p>{copy.divider}</p>}

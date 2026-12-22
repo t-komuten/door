@@ -241,7 +241,7 @@ function story(key: StoryKey, heading: string): Definition {
 export const futureDefinitions: Record<FutureKey, Definition> = {
   target_income: { key: "target_income", kind: "number", heading: "自分で置いた10年後の年収",
     calculated: false, remove: true, empty: "まだ決めていない",
-    description: "10年後に置く、あなたが決める年収です。この数字は、必要な年収の計算には入れていません。",
+    description: "10年後に置く、自分で決める年収です。この数字は、必要な年収の計算には入れていません。",
     amount: { heading: "自分で置いた10年後の年収", spec: numbers.annualIncomeYen, step: 10 * man, unit: "", boundary: "" } },
   milestone_1_income: milestone(1, "income"), milestone_1_assets: milestone(1, "assets"),
   milestone_3_income: milestone(3, "income"), milestone_3_assets: milestone(3, "assets"),

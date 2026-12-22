@@ -90,7 +90,7 @@ function Timeline({ view }: { view: MoneyView }) {
         </div>
       </section>
     </div>
-    {remaining.some(key => f[key].text) && <section className="mp-card"><h2>あなたの言葉</h2>
+    {remaining.some(key => f[key].text) && <section className="mp-card"><h2>書いた言葉</h2>
       {remaining.map(field => <Words key={field} view={view} field={field} />)}
     </section>}
   </>;
@@ -200,7 +200,7 @@ export function Actions(props: MoneyProps) {
         <h2>話して残したこと</h2>
         {sentence && <p className="mp-words">「{sentence}」</p>}
         {changes.length > 0 && <ul>{changes.map(line => <li key={line}>{line}</li>)}</ul>}
-        <small>ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
+        <small>ここに残るのは、承認した変更と、選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
       </section>}
       <Values view={view} />
     </>;

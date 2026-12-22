@@ -175,8 +175,8 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
   const lead = { life:"選んだ暮らしを、文章にしました。",
     income:"望む暮らしに必要な年収と、今の仕事を続けた場合の見込みです。", funding:"",
-    routes:baseline ? "今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。" :
-      r.kind === "uplift" ? "今の仕事を基準に、不足の埋め方を比べます。選ぶのはあなたです。" : "",
+    routes:baseline ? "今の仕事を基準に、ほかの道も比べられます。どの道にするかは、選んでください。" :
+      r.kind === "uplift" ? "今の仕事を基準に、不足の埋め方を比べます。どの道にするかは、選んでください。" : "",
     years:"",step:"まずは、足元の一歩から。今月は、この中から1つだけ選びます。",done:"" };
   const action = { life:names.income+"を見る",income:next === "routes" ? "道を選ぶ" : names[next],routes:"道筋を見る",
     years:"今月の一歩へ",funding:"今月の一歩へ",step:"この一歩にする",done:"まとめで見る" };
@@ -386,7 +386,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
                 {milestone(i)}
               </div>)}
             </section>}
-            {!!changes.size && <section className="mp-card"><h2>今回、あなたが変えたところ</h2>
+            {!!changes.size && <section className="mp-card"><h2>今回、変えたところ</h2>
               {[...changes].map(([k,s]) => <p className="mp-words" key={k}>{s}</p>)}</section>}
           </details>
         </Estimate>
