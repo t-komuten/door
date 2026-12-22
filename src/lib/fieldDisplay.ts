@@ -239,8 +239,8 @@ export function fieldDisplay(f: Field, def: Definition) {
       continue;
     }
     included = def.calculated;
-    const range = f.origin === "range" && config && rangeLabel(config, n);
-    parts.push(range ? range + "　" + unit + text + "で置いています" : unit + text);
+    const range = !numeric && f.origin === "range" && (active.length === 1 || (config && rangeLabel(config, n)));
+    parts.push((range ? "およそ" : "") + unit + text);
   }
   if (eligible && f.key === "wish_car" && active.includes("budgetYen") && usesCarPayment(codes, f.timing)) {
     parts.push(carPaymentText(f.carPaymentCode));

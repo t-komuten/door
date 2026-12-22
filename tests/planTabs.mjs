@@ -11,7 +11,8 @@ const server = await createServer({
 try {
   const load = path => server.ssrLoadModule("/src/" + path);
   const { SavedEvidence } = await load("components/PlanEvidence.tsx");
-  const { Future, Me, Actions } = await load("components/PlanTabs.tsx");
+  const { PlanSummary } = await load("components/PlanSummary.tsx");
+  const { Future, Me } = await load("components/PlanTabs.tsx");
   const { EntranceQuestions } = await load("components/EntranceQuestions.tsx");
   const { FieldEditSheet } = await load("components/FieldEditSheet.tsx");
   const { futureDefinitions, questions, order } = await load("lib/fieldDefinitions.ts");
@@ -75,7 +76,14 @@ try {
       for (const text of [m.income.required,m.income.goal,m.income.pill]) if (text) assert.ok(detail.includes(text),text);
       if(m.income.shortNote) assert.match(detail,/64歳の年/);
       assert.doesNotMatch(detail,/計算したライン/);
-      for (const point of m.grid??[]) assert.ok(detail.includes(point.text.replace(/万円$/,"万")));
+      // B1：目安の金額列を外す。全節目は今の年収の参考額を表示。
+      if (m.income.chart) {
+        const { moneyText } = await load("lib/fieldDisplay.ts");
+        assert.match(detail,/<th>今の年収のまま（参考）<\/th>/);
+        assert.doesNotMatch(detail,/<th>計算上の目安<\/th>/);
+        const amount = moneyText(m.result.actual.target.points[0].actualYen);
+        for (const point of m.grid) assert.ok(detail.includes(point.year+"年目・"+(m.age+point.year-1)+"歳の年</span></th><td>"+amount+"</td>"));
+      }
     }
     assert.equal(detail.includes("<svg"),!!m.income?.chart);
     assert.equal(detail.includes('class="year-table"'),!!m.income?.chart);
@@ -175,13 +183,29 @@ try {
   const me = render(Me,{...ordinary,profile:{...ordinary.profile,current_job_title:"合成の仕事"}},
     {careers:[{title:"合成の経歴",achievements:[]}]});
   assert.match(me,/合成の仕事.*ここまでの道.*合成の経歴/s);
-  assert.doesNotMatch(render(Actions,empty),/考え方の方向|大事にしたいこと/);
-  assert.match(render(Actions,empty),/今月の一歩は、まだ置いていません。書きたくなったときで大丈夫です。.*自分で書く/s);
-  const previous = render(Actions,{...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
+  // F1：下書き経由の新規登録と、既に重複のある職歴の表示を別々に固定。
+  const { draftToEdit, buildImport } = await load("lib/draftImport.ts");
+  const career={company_name:"合成の会社", summary:"合成の担当業務", achievements:["合成の担当業務","別の成果","合成の担当業務の補足"]};
+  const existing={careers:[],skills:[]};
+  const draftEdit=draftToEdit({kind:"resume",careers:[career]},existing);
+  assert.deepEqual(buildImport(draftEdit,existing).payload.careers[0].achievements,career.achievements.slice(1));
+  const history=render(Me,ordinary,{careers:[career]});
+  assert.equal(history.split(">合成の担当業務<").length,2);
+  assert.match(history,/合成の担当業務<.*別の成果.*合成の担当業務の補足/);
+  assert.equal(career.achievements.length,3);
+  // C2・C3：固有の表示をまとめに移し、未回答の価値観の編集先も残す。
+  assert.doesNotMatch(render(PlanSummary,empty),/考え方の方向|話して残したこと|ここまでできたら完了/);
+  assert.match(render(PlanSummary,empty),/<button[^>]*>大事にしたいこと/);
+  const { stepReason } = await load("lib/planWords.ts");
+  assert.equal(stepReason("条件が見えれば、試算の上乗せに根拠が付きます。"),"条件が見えれば、試算の伸び分に根拠が付きます。");
+  assert.equal(stepReason("副業の上乗せという一番大きい前提、払う相手がいるかどうかが分かります。"),
+    "副業で伸ばす分という一番大きい前提、払う相手がいるかどうかが分かります。");
+  assert.match(render(PlanSummary,empty),/今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。.*自分で書く/s);
+  const previous = render(PlanSummary,{...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
     nextStep:{month:"2025-12",text:"前月の文"}}});
-  assert.match(previous,/まだ置いていません.*2025年12月の一歩.*前月の文.*合成の言葉/s);
+  assert.match(previous,/まだ決めていません.*2025年12月の一歩.*前月の文.*合成の言葉/s);
   assert.doesNotMatch(previous,/考え方の方向|合成の方向/);
   assert.doesNotMatch(previous,/決めたくなったとき/);
-  assert.match(render(Actions,{...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
+  assert.match(render(PlanSummary,{...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
   console.log("planTabs tests passed");
 } finally { await server.close(); }

@@ -143,7 +143,12 @@ with sync_playwright() as playwright:
         page.add_script_tag(content=bundle)
         page.wait_for_function("!!document.body.dataset.result", timeout=20000)
         assert not errors, errors
-        assert page.locator("body").get_attribute("data-result") == "passed", page.locator("body").inner_text()
+        result = page.locator("body").get_attribute("data-result")
+        if result != "passed":
+            # CIの注記には画面本文を含めず、失敗条件と再現時の幅だけを出す。
+            reason = page.locator("body").inner_text().partition(" D.O.O.R.")[0].split("\n")[0]
+            print(f"::error::planFlow {width}px (documents={documents}) {reason.replace('%', '%25')}", flush=True)
+        assert result == "passed", page.locator("body").inner_text()
         page.close()
         print(f"planFlow browser tests passed at {width}px (documents={documents})")
     # R2 Bの照会結果を保留し、Aが表示・記録した後に古い応答を返す。

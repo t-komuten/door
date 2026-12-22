@@ -45,8 +45,8 @@ export const questions = {
     description: "応援する場合は、留学も含めた子ども全員分の合計を聞きます。対象がいなければ、そのまま選んでください。",
     help: "子どもがいない場合は？", why: "これから応援すると選んだ場合だけ、教育費の総額を入れます。対象がなければ何も入れません。" },
   wish_oldage: { heading: "老後の暮らし", title: "老後は、どう暮らしたい？",
-    description: "通常の生活費と旅行を除く、老後全体で上乗せしたいゆとり分も聞きます。",
-    help: "ゆとり分ってなに？", why: "通常の生活費と旅行とは別に、老後全体で上乗せする分だけを置くためです。なくても大丈夫です。" },
+    description: "通常の生活費と旅行を除く、老後全体でゆとりのために使いたい額も聞きます。",
+    help: "ゆとり分ってなに？", why: "通常の生活費と旅行とは別に、老後全体のゆとり分だけを置くためです。なくても大丈夫です。" },
   wish_big: { heading: "これからやりたい大きなこと", title: "これからやりたい、大きなことは？",
     description: "家・車を除く、起業、学び直し、趣味など。旅行や教育で置いたものも、ここには入れません。",
     help: "特になくても大丈夫？", why: "家・車を除く大きなことがある場合だけ、その合計を入れます。特になければ、そのままで大丈夫です。" },
@@ -168,7 +168,7 @@ export function fieldDefinitions(age: number | null, abroad?: Definition["relate
       unknown: false, undecided: true, words: false, remove: true, calculated: false },
     wish_oldage: wish("wish_oldage", "その分は、いつごろ？", {
       heading: "老後のゆとり分は、全部でどれくらい？", unit: "", spec: budgets.oldage, step: 100 * man, ranges: amounts.oldage,
-      boundary: "通常の生活費と旅行を除く、老後全体の上乗せ分です。",
+      boundary: "通常の生活費と旅行を除く、老後全体のゆとり分です。",
       note: () => (age === null ? "年齢を入れると、65歳の年（すでに65歳以上なら今年）" : age < 65 ? "65歳の年" : "今年") +
         "に、一度きりの総額として置きます。",
     }),

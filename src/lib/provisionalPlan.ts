@@ -84,7 +84,7 @@ export function allowed(key: Route, c: Conditions, routes: Routes) {
 }
 export function unavailableText(key: keyof typeof starts, e: Extract<Estimate,{ kind:"unavailable" }>) {
   return starts[key] + (e.reason === "early" ?
-    "年目から効く置き方では、その前のお金が先に要るため、この道の上乗せの数字は出せません。" :
+    "年目から効く置き方では、その前のお金が先に要るため、この道で伸ばす分の数字は出せません。" :
     "年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。");
 }
 export const enoughTitle = "今の年収で足りるので、無理に上げていません";
@@ -107,14 +107,14 @@ export function verdict(r: Routes, key: Route | undefined, c: Conditions, growth
     const reason = unavailableText(key,e);
     if (r.kind === "reaches") return reason + baselineReaches;
     const gap = e.reason === "early" && e.remaining;
-    return reason + (gap ? "置いた上乗せでも、" + gap.year + "年目までに要るお金との差が " +
+    return reason + (gap ? "置いた伸びでも、" + gap.year + "年目までに要るお金との差が " +
       minimumText(gap.yen) + " 残る計算です。" : "") + "差は消さずに置いています。";
   }
   if (e.kind === "reaches" && !r.chosen.length) return verdict(r,"baseline",c);
   if (e.kind === "uplift" && e.difference)
-    return "この上乗せでは、届くのに要る上乗せとの差が 年 " + minimumText(e.difference,e.required,e.offered) +
+    return "この伸びでは、届くのに要る伸びとの差が 年 " + minimumText(e.difference,e.required,e.offered) +
       " 残る計算です（" + e.bindingYear + "年目が決めています）。差は消さずに置いています。";
-  return "『" + titles(c)[key] + "』で届くために必要な成長の線です。上乗せは" + starts[key] + "年目から、3年かけて少しずつ効いていきます。";
+  return "『" + titles(c)[key] + "』で届くために必要な成長の線です。伸び分は" + starts[key] + "年目から、3年かけて少しずつ効いていきます。";
 }
 // 未設定は仮案のまま判定する。本人が置いた0円とは区別する。
 export function savedRoute(m: MoneySummary) {

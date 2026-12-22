@@ -1,10 +1,11 @@
+import { useBack } from "./PlanHistory";
 import { checkpointFigures, Evidence, FundingPoints, IncomePair, incomeRatio, RouteStatus } from "./PlanEvidence";
 import { useLayoutEffect, useRef, useState } from "react";
 import { moneyText, readNumber } from "../lib/fieldDisplay";
 import { controls, hints, textError, type Change, type Phase } from "../lib/fieldSave";
 import { NUMBER_SPECS } from "../lib/format";
 import { localMonth, moneySummary, wishKeys, type MoneySummary } from "../lib/moneySummary";
-import { pending } from "../lib/moneyAmounts";
+import { minimumText, pending } from "../lib/moneyAmounts";
 import { planRoutes, routeEstimate, routeFigures, type Route } from "../lib/planRoutes";
 import { fundingSteps, stepReason, story, type Pair } from "../lib/planWords";
 import { allowed, conditions, directions, exclusions, flow, growthAnswer, growthChange, jobs, times,
@@ -93,8 +94,8 @@ function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed:
   const text = value && value !== "undecided" ? value.text : null;
   return <section className="mp-card">
     <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
-    {steps.map(([label,reason]) => <StepGuide key={label} label={label} reason={reason} routed={routed}
-      selected={text === label && !!value && value !== "undecided" && stepReason(value.reason ?? "") === reason}
+    {steps.map(([label,reason]) => <StepGuide key={label} label={label} reason={stepReason(reason)} routed={routed}
+      selected={text === label && !!value && value !== "undecided" && stepReason(value.reason ?? "") === stepReason(reason)}
       choose={() => set({text:label,reason})} />)}
     <label>自分の言葉で書く<textarea rows={2} value={text ?? ""} onChange={e => set({ text:e.target.value })} /></label>
     {text !== null && textError(text) && <p>{textError(text)}</p>}
@@ -104,7 +105,7 @@ function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed:
 }
 
 function comparison(m: MoneySummary, key: Edit["key"]) {
-  if (key === "next_step") return [m.f.next_step.month,m.f.next_step.text,m.f.next_step.reason];
+  if (key === "next_step") return [m.f.next_step.month,m.f.next_step.text,stepReason(m.f.next_step.reason ?? "")];
   if (key === "income_growth") return [growthAnswer(m.f.income_growth) === "declining" ? "下がってきている" :
     m.f.income_growth.state === "unknown" ? "分からない" : moneyText(m.f.income_growth.value)];
   const f = m.f.route, c = conditions(f);
@@ -142,6 +143,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const done = at === "done";
   const index = done ? stages.length : stages.findIndex(k => k === at);
   const next = stages[index+1] ?? "done";
+  const stageTitle = at === "step" ? "何から始める？" : names[at];
   const ui = controls(phase,names[at],true);
   const saved = m.f.route;
   const c = draft ?? conditions(saved);
@@ -166,6 +168,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
 
   const accepts = estimate && !(estimate.kind === "unavailable" && estimate.reason === "outside");
   const amount = !accepts ? null : estimate.kind === "uplift" ? estimate.offered : edited || null;
+  const preview = raw === undefined ? amount : edited;
   // 自動で置いた額にも、本人が入力した額と同じ範囲の検証を使う。
   const checked = raw === undefined && amount !== null ? readNumber(String(amount),NUMBER_SPECS.annualIncomeYen,false) : parsed;
   const error = accepts && !checked.ok ? checked.message : estimate?.kind === "uplift" && invalid ? hints.empty : "";
@@ -181,8 +184,9 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const ready = at === "income" ? !needGrowth || g !== undefined || input.incomeGrowthYenPerYear !== null :
     at === "routes" ? !!selected && !error : at === "years" ? !error && !!selected && !!year && yearDraft === undefined :
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
-  const action = { life:names.income+"を見る",income:names[next],routes:"道を見る",
-    years:"今月の一歩へ",funding:"今月の一歩へ",step:"この一歩にする",done:"まとめで見る" };
+  const toStep = "何から始めるか決める";
+  const action = { life:names.income+"を見る",income:next === "step" ? toStep : names[next],routes:"道を見る",
+    years:toStep,funding:toStep,step:"この一歩にする",done:"まとめで見る" };
   const wait = { life:"",funding:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
     routes:"道を1つ選ぶと、道に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
     done:"" };
@@ -247,7 +251,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     clear(keepStep); move(next);
   }
   const summary = at === "years" || done;
-  const heading = at === "years" && selected ? titles(c)[selected] : names[at];
+  const heading = at === "years" && selected ? titles(c)[selected] : stageTitle;
   const road = !funding && !m.retired && (at === "income" || at === "years");
   const opening = at === "years" && !error && roadLead(r,selected,c);
   const showStatus = road && !error && (at === "income" ? r.kind === "undetermined" :
@@ -263,7 +267,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     const before = original.f.route;
     if (!funding && !m.retired) {
       if (selected && before.codes[0] !== selected && (before.codes.length || (selected !== "check" && !(selected === "baseline" && baseline)))) changes.set("route",titles(c)[selected]);
-      if (amount !== null && amount !== before.upliftYen && (before.upliftYen !== null || estimate?.kind !== "uplift" || amount !== estimate.required)) changes.set("amount","上乗せ　"+moneyText(amount));
+      if (amount !== null && amount !== before.upliftYen && (before.upliftYen !== null || estimate?.kind !== "uplift" || amount !== estimate.required)) changes.set("amount","伸ばす分　"+moneyText(amount));
       if (year?.words && year.words !== before.firstYearWords && (before.firstYearCode || year.words !== words.milestones[0][0])) changes.set("year",year.words);
       if (before.directionCodes.join() !== c.direction_codes.join() && c.direction_codes.length)
         changes.set("direction",c.direction_codes.map(k=>directions[k]).join("、"));
@@ -295,6 +299,19 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
 
     </>;
   }
+  function back() {
+    if (!ui.editable || busy.current) return;
+    if (index === 0) return config.onSummary(snapshot);
+    setPhase({kind:"clean"});
+    writeYear(undefined);
+    typeAmount(undefined);
+    move(done ? "life" : stages[index-1]);
+  }
+  // 再開時に、まだ開いていない前段階の履歴をまとめて作らない。
+  const first = useRef(index);
+  useLayoutEffect(() => { first.current = Math.min(first.current, index); }, [index]);
+  useBack("page", 1 + Math.max(0,index - first.current), back);
+  useBack("details", details, () => showDetails(false));
   const basisButton = <button className="mp-link basis-link" onClick={() => showDetails(true)}>根拠とグラフを見る</button>;
   if (details) return <div className="proposal" ref={top} data-stage={at}>
     <button className="mp-link" onClick={() => showDetails(false)}>戻る</button>
@@ -355,12 +372,12 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         {error && <p role="alert">{error}</p>}
       </>}
       {at === "years" && accepts && <section className="mp-card adjustment">
-          <label>上乗せ（年額）<span className="uplift-editor">
-            {/* 入力欄の実額を丸めず、仮案を編集していない間だけ概算を重ねる。 */}
+          <label>伸ばす分（年額）<span className="uplift-editor">
+            {/* 入力欄の実額を丸めず、フォーカスがない間だけ概算を重ねる。 */}
             <input inputMode="text" value={raw ?? (amount === null ? "" : moneyText(amount))}
               onChange={e=>typeAmount(e.target.value)} />
-            {raw === undefined && estimate.kind === "uplift" && amount === estimate.required &&
-              <span aria-hidden="true">{figures!.upliftText(amount)}</span>}
+            {!invalid && preview !== null &&
+              <span aria-hidden="true">{figures?.upliftText(preview) ?? minimumText(preview)}</span>}
           </span></label>
           <small>効き始めの年から3年かけて、この額まで効いていきます</small>
           {error && <p role="alert">{error}</p>}
@@ -370,7 +387,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
         routed={!!storyKey && !funding} goal={stepGoal(storyKey,c,words,funding,m.workingYears,year?.words)} />}
       {done && <>
         <section className="mp-card done-scenes"><PlanScenes m={m} done /></section>
-        {current && <section className="mp-next"><h2>今月の一歩</h2>
+        {current && <section className="mp-next"><h2>何から始める？</h2>
           {current === "undecided" ? "まだ決めていない" : <>
             <div className="mp-lead">{current.text}</div>{current.reason && <p>終わると見えるもの: {stepReason(current.reason)}</p>}
           </>}
@@ -379,9 +396,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       </>}
       {at !== "step" && !ready && !error && <small>{wait[at]}</small>}
       <button className="primary" disabled={!ready} onClick={() => advance()}>{action[at]}</button>
-      {index > 0 && <button className="mp-link" onClick={() => {
-        if (ui.editable && !busy.current) { setPhase({kind:"clean"}); writeYear(undefined); typeAmount(undefined); move(done ? "life" : stages[index-1]); }
-      }}>{done ? "直しに戻る" : "戻る"}</button>}
+      {index > 0 && <button className="mp-link" onClick={back}>{done ? "直しに戻る" : "戻る"}</button>}
     </fieldset>
     {ui.message && <div className="mp-card" role="status">
       {at === "routes" && savedHere === "income" && <p>{controls({kind:"success"},"これまでの伸び",false).message}</p>}

@@ -238,7 +238,8 @@ assert.deepEqual(resumed.routes.chosen,planRoutes(changed.result,changed.input,"
 assert.ok(resumed.routes.option?.kind==="uplift" && resumed.routes.option.difference===0 &&
   resumed.routes.option.offered===resumed.routes.option.required);
 // 仕様§6・裁定②：未設定の仮案が届くときも必要な成長線の確定文言で示す。
-assert.equal(verdict(resumed.routes,resumed.key,c),"『社内で役割を広げる』で届くために必要な成長の線です。上乗せは1年目から、3年かけて少しずつ効いていきます。");
+// A1：成長の説明語だけを変更。必要額・到達条件は不変。
+assert.equal(verdict(resumed.routes,resumed.key,c),"『社内で役割を広げる』で届くために必要な成長の線です。伸び分は1年目から、3年かけて少しずつ効いていきます。");
 // 保存形式は全額時の年額。保存要求の値を読み戻して仮案と全ての年が一致する。
 const annual = resumed.routes.option?.kind === "uplift" ? resumed.routes.option.required : null;
 if (annual === null) throw Error("missing annual amount");
@@ -254,7 +255,8 @@ for (const upliftYen of [0,1]) {
   const placed = savedRoute({...changed,f:{...changed.f,route:{...changed.f.route,upliftYen}}});
   const option = placed.routes.option;
   assert.ok(option?.kind==="uplift" && option.offered===upliftYen && option.difference===option.required-upliftYen);
-  assert.ok(verdict(placed.routes,placed.key,c).startsWith("この上乗せでは、届くのに要る上乗せとの差が"));
+  // A1：不足時も表示語だけを変更。保存額・不足額は不変。
+  assert.ok(verdict(placed.routes,placed.key,c).startsWith("この伸びでは、届くのに要る伸びとの差が"));
 }
 for (const age of [null,40,55,56,63,64]) {
   const m = moneySummary({...empty,profile:{age} as NonNullable<Snapshot["profile"]>},"2026-04");
