@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { moneyText } from "../lib/fieldDisplay";
 import type { MoneySummary } from "../lib/moneySummary";
 import type { Route, Routes, routeFigures } from "../lib/planRoutes";
-import { titles, type Conditions } from "../lib/provisionalPlan";
+import { titles, verdict, type Conditions } from "../lib/provisionalPlan";
 
 // verdict と同じ判定済みの結果だけを読む。表示額の丸めや10年目の点で再判定しない。
 export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) {
@@ -14,8 +14,9 @@ export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) 
   const name = titles(c)[selected];
   // 「管理職にはなりたくない」の選択にかかわらず、名詞で終わるのは副業・複業の道だけ。
   const link = selected === "combo" ? "の" : "";
-  return reaches ? "『"+name+"』の道なら、10年目には、望む暮らしに届く見込みです。" :
-    name+link+"道では、10年目の目安に、まだ届かない見込みです。";
+  if (reaches) return r.chosen.length || selected !== "baseline" ? verdict(r,selected,c) :
+    "『"+name+"』の道なら、10年目には、望む暮らしに届く見込みです。";
+  return name+link+"道では、10年目の目安に、まだ届かない"+(selected === "baseline" ? "見込み" : "計算")+"です。";
 }
 
 export function RoadFlag() {
@@ -45,7 +46,7 @@ export function PlanRoad({ m, marks, figures, milestone, income }: {
           {last && !income && <RoadFlag />}
           {!income && i === 0 && <strong>次はここ</strong>}
           <h3>{y}年目{m.age !== null && "・"+(m.age+y-1)+"歳の年"}</h3>
-          {row && <div>年収 {row.chosen ?? row.continued}の見込み</div>}
+          {row && <div>年収 {row.chosen ?? row.continued+"の見込み"}</div>}
           {milestone?.(i,last)}
           {!income && i === 0 && <small>今月の一歩は、ここに向かう一歩です。</small>}
         </div>;

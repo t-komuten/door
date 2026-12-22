@@ -362,6 +362,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
             {raw === undefined && estimate.kind === "uplift" && amount === estimate.required &&
               <span aria-hidden="true">{figures!.upliftText(amount)}</span>}
           </span></label>
+          <small>効き始めの年から3年かけて、この額まで効いていきます</small>
           {error && <p role="alert">{error}</p>}
       </section>}
       {at === "years" && <YearChoice title={words.milestones[0][0]} answer={year} update={confirm} draft={yearDraft} write={writeYear} />}

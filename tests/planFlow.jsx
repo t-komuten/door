@@ -298,7 +298,8 @@ async function savedUplift(App,save) {
     check(confirmed.value.uplift_yen===upliftYen && sent.length===1,"no silent uplift change");
   }
   const routePlan={firstYearCode:"undecided"};
-  const proposed="「転職する」の上乗せの仮案で、生涯の合計に届く計算です。";
+  // 仕様§6・裁定②：保存額が未設定の到達時も、予測を避けて必要な成長線を全文検査。
+  const proposed="『転職する』で届くために必要な成長の線です。上乗せは3年目から、3年かけて少しずつ効いていきます。";
   await start(App,{age:40,current_income_yen:5000000},[...fields,row("route",["transfer"])],{...a,routePlan});
   // 仕様変更に伴う更新（裁定6）：まとめに道の名称だけを残し、10年目とグラフは詳細で検査。
   check(!$(".plan-details,.mp-chart") && !text().includes("計算上の目安の10年目") && !text().includes("選んだ道の10年目") && text().includes("選んだ道：転職する") && !text().includes("いまの年収"),"compact summary");
@@ -568,6 +569,9 @@ async function planTests(App) {
       if(mode==="ordinary") {
         check(route.value.uplift_yen>1 && $(".proposal input").value.replaceAll(",","")===route.value.uplift_yen+"円","initial uplift");
         // 仕様変更に伴う更新（裁定8・12）：編集前だけ概算を示し、入力・保存は元の金額を維持。
+        // 裁定③④：到達時の冒頭も確定文言。編集額は全額時の年額として案内する。
+        check($(".road-lead")?.textContent==="『社内で役割を広げる』で届くために必要な成長の線です。上乗せは1年目から、3年かけて少しずつ効いていきます。" &&
+          !$(".road-track").innerText.includes("見込み"),"growth line on road");
         const preview=$(".uplift-editor span");
         check(preview.innerText.startsWith("約") && preview.offsetWidth>0 && !text().includes("仮の見込みです。") &&
           text().includes("1年目は、これで進めますか？") && !text().includes("1年目は『"),"unfocused estimate");
@@ -592,11 +596,12 @@ async function planTests(App) {
         }
         if(mode==="early") {
           check(!text().includes("置いた上乗せでも") && !$(".proposal input").value,"no automatic amount");
-          for(const [value,year,gap] of [["10万円",45,"約4,870万円"],["1億円",2,"約20万円"]]) {
+          // 仕様§3：3年の段階適用で手取り累計が7万円減り、残額の概算も変わる。
+          for(const [value,year,gap] of [["10万円",45,"約4,880万円"],["1億円",2,"約20万円"]]) {
             type($(".proposal input"),value);
             await tick();
             check(text().includes(year+"年目までに要るお金との差　"+gap) &&
-              !text().includes("届く計算です"),"cumulative gap "+value);
+              !text().includes("届く計算です") && !text().includes("必要な成長の線です"),"cumulative gap "+value);
           }
         }
       }
@@ -606,7 +611,9 @@ async function planTests(App) {
         text().includes("今月の一歩は、ここに向かう一歩です。") && !$(".proposal").textContent.includes("ライン"),"year prompt");
       if(mode==="outside") check(!$(".road-lead") && text().includes("2年目・64歳の年") && !text().includes("10年目"),"short endpoint");
       if(noOutlook || empty) check(!$(".road-lead"),"no opening when undetermined");
-      if(mode==="ordinary") check($(".road-lead")?.textContent.includes("まだ届かない見込みです。") &&
+      check(text().includes("効き始めの年から3年かけて、この額まで効いていきます")===!!$(".uplift-editor"),"editor hint only when editable");
+      // 裁定③：上乗せのある道の未達文を計算として表示。現職の見込みは別途維持。
+      if(mode==="ordinary") check($(".road-lead")?.textContent.includes("まだ届かない計算です。") &&
         !$(".mp-chart") && text().includes("あと年約"),"gap before chart");
       if(mode==="ordinary") {
         await openEvidence();
@@ -670,7 +677,8 @@ async function planTests(App) {
     if(!funding && !retired) workCard(mode==="outside");
     if(mode==="unknown" || mode==="unsure") checkExplanation(declining);
     if(mode==="ordinary") check(text().includes("あと年約") && text().includes("上乗せ　年 1円"),"saved uplift gap");
-    if(mode==="early") check(text().includes("2年目までに要るお金との差　約20万円") && !text().includes("届く計算です"),"saved gap");
+    if(mode==="early") check(text().includes("2年目までに要るお金との差　約20万円") && !text().includes("届く計算です") &&
+      !text().includes("必要な成長の線です"),"saved gap");
     if(retired) check(out.state==="undecided","undecided");
     else check(!!out.value.reason===!empty,"reason");
     // 仕様変更に伴う更新：変更一覧の見出しの表示・非表示。

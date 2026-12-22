@@ -29,31 +29,74 @@ if (normal.kind !== "uplift") throw Error("uplift");
 const { internal,combo,transfer,independent } = normal.estimates;
 assert.deepEqual(internal,combo);
 if (internal.kind !== "uplift" || transfer.kind !== "uplift" || independent.kind !== "uplift") throw Error("paths");
-assert.deepEqual([internal.required,transfer.required,independent.required],[1171429,1273292,1394558]);
+// graph-growth-spec.md §3：3年で全額になるため、25年・23年・21年の上乗せは全額換算で各1年分減る。
+assert.deepEqual([internal.required,transfer.required,independent.required],[1220239,1331169,1464286]);
 for (const difference of [0,1,12345]) {
   const offered = transfer.required-difference;
   assert.deepEqual(solve({},"transfer",offered).option,
-    { kind:"uplift",required:1273292,offered,difference,bindingYear:45 });
+    { kind:"uplift",required:1331169,offered,difference,bindingYear:45 });
+}
+// 伸びなし・60歳未満の転職。3年目の一括加算や、全額に達した後の増加を検出する。
+const staged = solve({},"transfer",3000000);
+assert.deepEqual(staged.chosen?.map(p => p.actualYen),
+  [5000000,5000000,5000000,6000000,7000000,8000000,8000000,8000000,8000000,8000000,8000000]);
+assert.deepEqual(solve({},"transfer",0).chosen,[]);
+assert.deepEqual(solve({},"transfer",0).option,
+  {...transfer,offered:0,difference:transfer.required});
+
+// 各制約を別計算で検査。仮案で全て満たし、全額を1円下げると決定年に不足する。
+// 各年の手取りを「円×300」で積算して、端数の切り上げによる見かけの到達を避ける。
+for (const [age,key,start] of [[40,"internal",1],[40,"combo",1],[40,"transfer",3],[40,"independent",5],
+  [57,"transfer",3],[59,"independent",5],[60,"independent",5],[62,"transfer",3],[64,"internal",1]] as const) {
+  const input = {...base,age,incomeAfter60:0.7 as const};
+  const plan = calculateLifePlan(input);
+  const route = planRoutes(plan,input,key);
+  const e = route.option;
+  if (e?.kind !== "uplift" || !route.chosen) throw Error("missing proposal");
+  assert.equal(e.offered,e.required);
+  assert.equal(e.difference,0);
+  let total = 0, lower = 0, checked = false;
+  for (const {year,gapYen} of plan.constraints) {
+    const y = age + year - 1;
+    const percent = y >= 65 ? 0 : age < 60 && y >= 60 ? 49 : 70;
+    const parts = year < start ? 0 : year === start ? 1 : year === start+1 ? 2 : 3;
+    const gross = 5000000 * 3 + e.required * parts;
+    total += gross * percent;
+    lower += (gross - parts) * percent;
+    assert.ok(total >= gapYen * 300);
+    if (year === e.bindingYear) {
+      assert.ok(lower < gapYen * 300);
+      checked = true;
+    }
+    if (year <= route.h) {
+      const rate = age < 60 && y >= 60 ? 7 : 10;
+      assert.equal(route.chosen[year].actualYen,Math.ceil(gross * rate / 30));
+    }
+  }
+  assert.ok(checked);
 }
 // 1年目に不足。後からいくら上乗せしても埋まらない。
 const early = solve({currentIncomeYen:3300000},"transfer",10000000000);
 const beforeStart = {kind:"unavailable",reason:"early",year:1};
 assert.deepEqual(early.option,{...beforeStart,remaining:{year:2,yen:180000}});
 assert.deepEqual(early.estimates?.independent,beforeStart);
+// 60歳開始の独立は最終年だけ1/3。残額はその手取りを差し引いた後で円に切り上げる。
+assert.deepEqual(solve({age:60,currentIncomeYen:3300000},"independent",100000).option,
+  {...beforeStart,remaining:{year:25,yen:48426667}});
 for (const key of ["transfer","independent"] as const) {
   const diff = {currentIncomeYen:3300000};
   const transfer = key === "transfer";
   for (const value of [undefined,0]) assert.deepEqual(solve(diff,key,value).option,beforeStart);
-  // 45年分の支出1億800万円に対し25年分の手取り5775万円。上乗せは23年または21年だけ。
+  // 45年分の支出1億800万円に対し25年分の手取り5775万円。段階適用で上乗せは全額換算22年または20年（仕様§3）。
   assert.deepEqual(solve(diff,key,100000).option,{...beforeStart,
-    remaining:{year:45,yen:transfer ? 48640000 : 48780000}});
+    remaining:{year:45,yen:transfer ? 48710000 : 48850000}});
   for (const value of [100000000,10000000000]) {
     assert.deepEqual(solve(diff,key,value).option,{...beforeStart,
       remaining:{year:transfer ? 2 : 4,yen:transfer ? 180000 : 360000}});
   }
 }
-// 56歳開始では60歳以降だけ49%、60歳開始では全就労年が実額の70%。
-for (const [age,year,yen] of [[56,29,51890000],[60,25,48240000]]) {
+// 仕様§3の段階適用で初めの2年の手取りが合計7万円減る。56歳開始では60歳以降だけ49%、60歳開始では全就労年が実額の70%。
+for (const [age,year,yen] of [[56,29,51960000],[60,25,48310000]]) {
   assert.deepEqual(solve({age,incomeAfter60:0.7,currentIncomeYen:3300000},"transfer",100000).option,
     {...beforeStart,remaining:{year,yen}});
 }
@@ -77,7 +120,9 @@ for (const age of [51,56,59,60,62,63,64]) {
   assert.equal(r.h,h);
   assert.equal(r.continued.length,h+1);
   assert.equal(r.continued[h].actualYen,age < 60 ? 3500000 : 5000000);
-  assert.equal(r.chosen[h].actualYen,Math.ceil((5000000+r.option.required)*(age<60?7:10)/10));
+  // 仕様§4・裁定①：社内の上乗せは63歳開始で2/3、64歳開始で1/3まで。60歳の扱いは維持。
+  const finalExtra = r.option.required * (age === 64 ? 1 : age === 63 ? 2 : 3) / 3;
+  assert.equal(r.chosen[h].actualYen,Math.ceil((5000000+finalExtra)*(age<60?7:10)/10));
   if (age < 60) assert.equal(r.continued[60-age].actualYen,5000000);
   if (age >= 63) assert.deepEqual(r.estimates.transfer,{kind:"unavailable",reason:"outside",year:3});
   if (age >= 61) assert.deepEqual(r.estimates.independent,{kind:"unavailable",reason:"outside",year:5});
@@ -89,8 +134,9 @@ const enough = solve({currentIncomeYen:9000000});
 assert.ok(enough.enough && enough.kind==="reaches");
 const negative = solve({currentIncomeYen:9000000,incomeGrowthYenPerYear:-1000000});
 assert.ok(negative.enough && negative.kind==="uplift");
+// 仕様§3：減収時も段階適用後の24年分で必要な全額を逆算。
 assert.deepEqual(negative.estimates?.internal,
-  {kind:"uplift",required:4731429,offered:4731429,bindingYear:45,difference:0});
+  {kind:"uplift",required:4928572,offered:4928572,bindingYear:45,difference:0});
 assert.equal(negative.continued?.[10].actualYen,0);
 const mild = solve({currentIncomeYen:9000000,incomeGrowthYenPerYear:-100000});
 assert.ok(mild.enough && mild.kind==="reaches");
@@ -107,11 +153,15 @@ assert.equal(reaches.continued[1].actualYen,5200000);
 // 1〜10年目に1段ずつ、11〜25年目は同額。25年目まで伸ばすと誤って届くケース。
 const stopped = solve({incomeGrowthYenPerYear:100000});
 assert.equal(stopped.continued?.[10].actualYen,6000000);
-assert.deepEqual(stopped.estimates?.internal,{kind:"uplift",required:351429,offered:351429,difference:0,bindingYear:45});
+// 仕様§3：伸びは10年で止めたまま、上乗せのみ全額換算24年で逆算。
+assert.deepEqual(stopped.estimates?.internal,{kind:"uplift",required:366072,offered:366072,difference:0,bindingYear:45});
 assert.equal(solve({incomeGrowthYenPerYear:-1000000}).continued?.[6].actualYen,0);
 const nonFinal = solve({currentIncomeYen:5000000,incomeGrowthYenPerYear:-4000000,pensionMonthlyYen:300000});
 assert.equal(nonFinal.estimates?.internal.kind,"uplift");
 if(nonFinal.estimates?.internal.kind==="uplift") assert.ok(nonFinal.estimates.internal.bindingYear<=25);
+// 1年目に必要な手取り170万円を全額の1/3で補う制約が、後年の制約より厳しくなる。
+assert.deepEqual(nonFinal.estimates?.internal,
+  {kind:"uplift",required:7285715,offered:7285715,bindingYear:1,difference:0});
 for (const uplift of [1,1171428,1171429,1171430,1428571,1428572,1428573]) {
   const r=solve({},"internal",uplift);
   const figures=routeFigures(ordinary,base,r)!.figures;
@@ -187,7 +237,19 @@ assert.equal(changed.f.route.upliftYen,null);
 assert.deepEqual(resumed.routes.chosen,planRoutes(changed.result,changed.input,"internal",null).chosen);
 assert.ok(resumed.routes.option?.kind==="uplift" && resumed.routes.option.difference===0 &&
   resumed.routes.option.offered===resumed.routes.option.required);
-assert.equal(verdict(resumed.routes,resumed.key,c),"「社内で役割を広げる」の上乗せの仮案で、生涯の合計に届く計算です。");
+// 仕様§6・裁定②：未設定の仮案が届くときも必要な成長線の確定文言で示す。
+assert.equal(verdict(resumed.routes,resumed.key,c),"『社内で役割を広げる』で届くために必要な成長の線です。上乗せは1年目から、3年かけて少しずつ効いていきます。");
+// 保存形式は全額時の年額。保存要求の値を読み戻して仮案と全ての年が一致する。
+const annual = resumed.routes.option?.kind === "uplift" ? resumed.routes.option.required : null;
+if (annual === null) throw Error("missing annual amount");
+const request = routeChange(changed.f.route,c,"internal",annual);
+assert.equal(request.value?.uplift_yen,annual);
+const reloaded = moneySummary({...saved,fieldStates:[...saved.fieldStates,{...row,choice_codes:[]}],
+  profile:{age:40,current_income_yen:5000000} as NonNullable<Snapshot["profile"]>,
+  assumptions:{incomeGrowthYenPerYear:0,monthlyLivingYen:200000,
+    routePlan:{firstYearCode:"confirmed",firstYearWords:"確認",upliftYen:request.value?.uplift_yen ?? undefined}}},"2026-04");
+assert.equal(reloaded.f.route.upliftYen,annual);
+assert.deepEqual(savedRoute(reloaded).routes.chosen,resumed.routes.chosen);
 for (const upliftYen of [0,1]) {
   const placed = savedRoute({...changed,f:{...changed.f,route:{...changed.f.route,upliftYen}}});
   const option = placed.routes.option;

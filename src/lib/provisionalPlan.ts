@@ -114,7 +114,7 @@ export function verdict(r: Routes, key: Route | undefined, c: Conditions, growth
   if (e.kind === "uplift" && e.difference)
     return "この上乗せでは、届くのに要る上乗せとの差が 年 " + minimumText(e.difference,e.required,e.offered) +
       " 残る計算です（" + e.bindingYear + "年目が決めています）。差は消さずに置いています。";
-  return "「" + titles(c)[key] + "」の上乗せの仮案で、生涯の合計に届く計算です。";
+  return "『" + titles(c)[key] + "』で届くために必要な成長の線です。上乗せは" + starts[key] + "年目から、3年かけて少しずつ効いていきます。";
 }
 // 未設定は仮案のまま判定する。本人が置いた0円とは区別する。
 export function savedRoute(m: MoneySummary) {
