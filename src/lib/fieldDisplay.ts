@@ -21,6 +21,11 @@ export const timings = {
   within_1y: "1年以内", within_3y: "3年以内", within_5y: "5年以内",
   within_10y: "10年以内", timing_undecided: "決めていない",
 } satisfies Record<Timing, string>;
+// 計算結果の見出し・説明・編集時のプレビューを画面用の呼び方に揃える。
+export function estimateText(text: string) {
+  return text.replaceAll("計算したライン","計算上の目安");
+}
+
 export type Slot = "value" | "budgetYen" | "rentMonthlyYen" | "currentHomeMonthlyYen" | "rentUntilPurchaseMonthlyYen";
 export type Range = { label: string; yen: number };
 export type AmountDefinition = {

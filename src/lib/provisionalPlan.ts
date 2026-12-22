@@ -88,7 +88,7 @@ export function unavailableText(key: keyof typeof starts, e: Extract<Estimate,{ 
     "年目から効く置き方ですが、働く年数の外になるため、この道の数字は出せません。");
 }
 export const enoughTitle = "今の年収で足りるので、無理に上げていません";
-export const baselineShortfall = "これまでの伸びが続いた場合、今の仕事のままでは足りない計算です。";
+export const baselineShortfall = "これまでの伸びが続いた場合、今の仕事のままでは、必要な年収にまだ届かない見込みです。";
 const baselineReaches = "これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。";
 export function verdict(r: Routes, key: Route | undefined, c: Conditions, growth?: Growth) {
   if (r.kind === "unavailable") return "";
@@ -135,7 +135,7 @@ export function flow(m: MoneySummary) {
   else labels[labels.length-1] += "（64歳の年）";
   const timeline = labels.join("・");
   const stages = ["life","income",...(m.retired ? [] : funding ? ["funding"] as const : ["routes","years"] as const),"step"] as const;
-  const names = { life:"望む暮らし",income:funding ? "必要な年収" : "必要な年収とライン",funding:"この時期のお金",
+  const names = { life:"望む暮らし",income:"必要な年収",funding:"この時期のお金",
     routes:"届き方を選ぶ",years:timeline,step:"今月の一歩",done:"計画ができました" };
   const { route, income_growth: growth, next_step: step } = m.f;
   const { key: valid, routes } = savedRoute(m);

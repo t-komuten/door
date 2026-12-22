@@ -60,7 +60,7 @@ function options<K extends keyof typeof FIELD_CODE_RULES>(key: K, names: string[
 
 const choices = {
   family: options("family", ["ひとりで暮らしている", "パートナー", "子ども", "親", "きょうだい・親族", "どれも違う"]),
-  region: options("region", ["東京都心", "首都圏（東京近郊）", "地方都市", "地方・郊外", "どれも違う"]),
+  region: options("region", ["東京都心", "首都圏（東京郊外・神奈川・埼玉・千葉など）", "地方都市", "地方・郊外", "どれも違う"]),
   work_style: options("work_style", ["会社員", "会社員（管理職）", "会社員（役員）", "副業・事業もしている", "自営業・フリーランス", "経営者", "今は働いていない", "どれも違う"]),
   housing: options("housing", ["買う", "買い替える", "二拠点で買う", "今の家に住み続ける", "賃貸でいく", "買わない", "どれも違う"]),
   wish_car: options("wish_car", ["今の車を維持", "買い替える", "新たに買う", "2台持ち", "持たない（カーシェア等）", "どれも違う"]),

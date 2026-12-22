@@ -20,10 +20,21 @@ type Props = {
 };
 
 function Choices({ def, draft, pick }: { def: Definition; draft: Draft; pick: (code: string) => void }) {
-  return <div className="fe-chips">{optionsFor(def).map(o =>
-    <button type="button" className="fe-chip" key={o.code} data-muted={o.dashed}
-      aria-pressed={o.code === "undecided" ? draft.state === "undecided" : draft.codes.includes(o.code)}
-      onClick={() => pick(o.code)}>{o.label}</button>)}</div>;
+  // 選択中の表示だけを区別し、保存値・自由記述には持ち込まない。
+  const [area, setArea] = useState<string>();
+  return <div className="fe-chips">{optionsFor(def).map(o => {
+    const active = o.code === "undecided" ? draft.state === "undecided" : draft.codes.includes(o.code);
+    if (def.key === "region" && o.code === "greater_tokyo") {
+      return ["東京郊外（多摩など23区外）", "首都圏（神奈川・埼玉・千葉など）"].map(label =>
+        <button type="button" className="fe-chip" key={label} aria-pressed={active && area === label}
+          onClick={() => {
+            setArea(label);
+            if (!active || area === label) pick(o.code);
+          }}>{label}</button>);
+    }
+    return <button type="button" className="fe-chip" key={o.code} data-muted={o.dashed}
+      aria-pressed={active} onClick={() => pick(o.code)}>{o.label}</button>;
+  })}</div>;
 }
 
 type NumberPrompt = Extract<ReturnType<typeof prompt>, { kind: "number" }>;
@@ -127,6 +138,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
   function bubble(k: EntranceKey) {
     return <div className="eq-reply">
       <button disabled={!editBubble} onClick={() => open(k)}>
+        {k === "region" && fields.region.codes.includes("greater_tokyo") && "いまの地域: "}
         <FieldStatus field={fields[k]} definition={defs[k]} /> ✎
       </button>
       {notice?.key === k && <FieldNotice message={notice.message} />}
@@ -158,7 +170,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
     {!single && <div className="card"><strong>{copy.hello}</strong><p>{copy.start}</p></div>}
     {!single && log.map(k => <Fragment key={k}>
       {k === "monthly_living" && <p>{copy.divider}</p>}
-      <div className="card"><strong>{questions[k].title}</strong><p>{questions[k].description}</p></div>
+      <div className="card"><strong>{questions[k].title}</strong>{k !== "region" && <p>{questions[k].description}</p>}</div>
       {hasAnswer(fields[k]) ? bubble(k) :
         <div className="eq-reply"><button disabled={!editBubble} onClick={() => open(k)}>
           {k === "age" ? "入れずに進みました" : "飛ばしました"} ✎</button></div>}
@@ -177,7 +189,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
             <div className="eq-reply"><button disabled={!editable} onClick={() => set(reconsider(s))}>
               {details} {s.abroad && draftText(s.abroad, defs.education_abroad)} ✎</button></div>
           </>}
-          <h2>{q.heading}</h2><p>{q.description}</p>
+          <h2>{q.heading}</h2>{key !== "region" && <p>{q.description}</p>}
         </>}
         {review ? <>
           {bubble(key)}
@@ -193,7 +205,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
         </> : <fieldset disabled={!editable}>
           {q.kind === "choice" && <>
             {!ruleFor(key)?.single && <p>あてはまるものをいくつでも</p>}
-            <Choices def={defs[key]} draft={d} pick={code => update(choose(key, d, code))} />
+            <Choices key={key} def={defs[key]} draft={d} pick={code => update(choose(key, d, code))} />
             {d.codes.includes("children") && <>
               <p>子どもの数（任意）</p><div className="fe-chips">
                 {defs[key].childCounts?.map(c => <button className="fe-chip" key={c.count}

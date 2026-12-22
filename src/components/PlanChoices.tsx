@@ -8,7 +8,7 @@ import { Tag } from "./PlanSummary";
 export function GrowthQuestion({ value, choose }: { value?: Growth; choose: (answer: Growth) => void }) {
   return <section className="mp-card">
     <h2>これまで、年収はどう伸びてきましたか？</h2>
-    <p>今の仕事を続けた見込みを置くためだけに聞きます。直近3年くらいの感触で大丈夫です。分からなければ、未判定のまま進めます。</p>
+    <p>今の仕事を続けた場合の見込みを出すために聞きます。直近3年くらいの感触で大丈夫です。分からなければ、『分からない』で進めます。</p>
     <div className="mp-chips">{growthOptions.map(([label,answer]) =>
       <button className="mp-chip" key={label} aria-pressed={value === answer} onClick={() => choose(answer)}>{label}</button>)}</div>
     {value === 300000 ? <p>「+30万円以上」は、毎年+30万円として見込みに置きます。それより大きく伸びてきた場合も、30万円より多くは置きません。</p> :
