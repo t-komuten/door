@@ -200,7 +200,8 @@ function boundaries(entrance) {
   }
 }
 const enoughTitle="今の年収で足りるので、無理に上げていません";
-const baselineLead="今の仕事を基準に、ほかの道も比べられます。選ぶのはあなたです。";
+// 仕様変更に伴う更新：道を選ぶときの案内。
+const baselineLead="今の仕事を基準に、ほかの道も比べられます。どの道にするかは、選んでください。";
 // 仕様変更に伴う更新：未達の確定文言。
 const shortfall="これまでの伸びが続いた場合、今の仕事のままでは、必要な年収にまだ届かない見込みです。";
 const definition="各道の数字は、その道が効き始める時期から、生涯の合計に届くのに要る年収の上乗せを、仮に置いたものです。効き始めが遅い道ほど、大きくなります。この道で実際にいくらになるかの見込みではありません。数字は直せます。";
@@ -597,13 +598,15 @@ async function planTests(App) {
     if(mode==="early") check(text().includes("2年目までに要るお金との差が 約20万円") && !text().includes("届く計算です"),"saved gap");
     if(retired) check(out.state==="undecided","undecided");
     else check(!!out.value.reason===!empty,"reason");
-    if(funding || retired) check(sent.length===1 && !$(".mp-chart") && !text().includes("今回、あなたが変えたところ"),"step only");
-    if(mode==="ordinary") check(text().includes("今回、あなたが変えたところ"),"session changes");
+    // 仕様変更に伴う更新：変更一覧の見出しの表示・非表示。
+    if(funding || retired) check(sent.length===1 && !$(".mp-chart") && !text().includes("今回、変えたところ"),"step only");
+    if(mode==="ordinary") check(text().includes("今回、変えたところ"),"session changes");
     await click("まとめで見る");
     check($(".tabs") && button("完成した計画を見る"),"return");
     await click("完成した計画を見る");
     at("done");
-    check(!text().includes("今回、あなたが変えたところ"),"no persisted changes");
+    // 仕様変更に伴う更新：再表示時の変更一覧の見出し。
+    check(!text().includes("今回、変えたところ"),"no persisted changes");
     await click("まとめで見る");
     await click("やること",".tabs button");
     check(!/考え方の方向|合成の方向/.test(text()),"no old directions");
@@ -1557,8 +1560,9 @@ async function chatTests(App) {
     await click(label);
     await wait(()=>$(".coach-screen") && text().includes("今月の残り　"+remaining+"回"),"server usage");
     const note=$(".coach-note");
+    // 仕様変更に伴う更新：承認時の注意書き。
     check(note.querySelectorAll("p").length===3 && note.querySelectorAll("strong").length===1 &&
-      note.querySelector("p:first-child strong").textContent==="変わるのは、承認カードであなたが1項目ずつ承認したときだけです。" &&
+      note.querySelector("p:first-child strong").textContent==="変わるのは、承認カードで1項目ずつ承認したときだけです。" &&
       note.textContent.includes("別の利用者でログインし直すと消えます。") && !note.textContent.includes("30回"),"consent text");
     if(remaining && $(".coach-chips")) await wait(()=>!$(".coach-chips button").disabled,"notice presented");
     check(!$(".tabs") && !$(".coach-screen [aria-label*=閉じる]") && text().includes("55日間") &&
@@ -1732,8 +1736,9 @@ async function chatTests(App) {
   await back();
   check($(".mp-next").textContent.includes(selected) && !$(".mp-hero").textContent.includes(selected),"sentence location");
   await tab("やること");
+  // 仕様変更に伴う更新：保存した一文の注記。
   check(text().includes("話して残したこと") && text().includes("続けたい暮らしを、月35万円に変えた") &&
-    text().includes("ここに残るのは、承認した変更と、あなたが選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。") &&
+    text().includes("ここに残るのは、承認した変更と、選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。") &&
     text().split(selected).length===2 && !text().includes("月35万円にする"),"only saved summary");
   await tab("まとめ");
   await open();

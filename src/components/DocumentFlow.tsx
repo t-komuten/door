@@ -139,7 +139,7 @@ export function DocumentFlow(props:Props) {
       <p>選んだ書類は、読み取りのためにGoogleのAIへ送られます。書類全体が送られますが、氏名・住所・生年月日・連絡先は、読み取る項目に入れません。</p>
       <p><strong>Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。この分は、D.O.O.R.では消せません。</strong></p>
       <p>D.O.O.R.のデータベースには、書類の原本は残しません。残るのは、読み取った候補と、同意した記録です。</p>
-      <p>読み取った候補は、あなたが「使う」を選んだ分だけ計画に入ります。選ぶまでは計画は変わりません。</p>
+      <p>読み取った候補は、「使う」を選んだ分だけ計画に入ります。選ぶまでは計画は変わりません。</p>
       <button className="primary" disabled={busy} onClick={read}>{busy ? "読み取っています…" : "同意して読み取る"}</button>
       <button className="fe-link" disabled={busy} onClick={()=>select(undefined)}>やめておく</button>
     </> : <>

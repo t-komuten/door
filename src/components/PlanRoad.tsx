@@ -52,12 +52,12 @@ export function PlanRoad({ m, marks, figures, milestone, income, explanation }: 
     </div>
     {required && <div className="road-goal">
       <h3>{income && flag}必要な年収 {required}</h3>
-      {m.livingMonthlyYen !== null && <div>あなたが描いた暮らしのための目安（月{moneyText(m.livingMonthlyYen)}ほど）</div>}
+      {m.livingMonthlyYen !== null && <div>描いた暮らしのための目安（月{moneyText(m.livingMonthlyYen)}ほど）</div>}
       {!!scenes.length && <p>その暮らしの中身：{scenes.slice(0,3).map((scene,i) =>
         <span key={scene.key+scene.code}>{i > 0 && "／"}{scene.title}{i === 2 && scenes.length > 3 && " ほか"}</span>)}</p>}
       {milestone && <MissingBudgets m={m} />}
       {income && <small>{incomeNote}</small>}
     </div>}
-    {m.income && <small>数字は、あなたの回答をもとにした目安です。根拠は、知りたいときに開いて見られます。</small>}
+    {m.income && <small>数字は、回答をもとにした目安です。根拠は、知りたいときに開いて見られます。</small>}
   </section>;
 }

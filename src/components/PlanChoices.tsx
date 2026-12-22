@@ -85,7 +85,7 @@ export function RouteCards({ c, routes, figures, selected, select, growth }: {
     <div><h2>{reaches ? "今のままで届く計算です" : routes.enough ? enoughTitle : "差を埋める道を、並べました"}</h2>
       {routes.kind === "uplift" && routes.enough && <p>{baselineShortfall}</p>}
       {routes.kind === "uplift" && !restricted && <>
-        {!routes.enough && <p>不足と条件は数字で示します。どの道にするかは、あなたが選んでください。</p>}
+        {!routes.enough && <p>不足と条件は数字で示します。どの道にするかは、選んでください。</p>}
         <p>各道の数字は、その道が効き始める時期から、生涯の合計に届くのに要る年収の上乗せを、仮に置いたものです。効き始めが遅い道ほど、大きくなります。この道で実際にいくらになるかの見込みではありません。数字は直せます。</p>
       </>}
       <small>仮案の印はおすすめではありません。今の会社の中と副業の範囲で、計画の下書きに使った道です。転職と起業・独立は相手しだいで大きく変わるので、印を付けていません。</small>
