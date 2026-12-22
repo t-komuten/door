@@ -410,7 +410,7 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-words, .mp-lead, .mp-flow .field-status { white-space: pre-wrap; }
 .mp-words, .mp-lead { display: block; }
 .mp-lead { font-size: clamp(1.25rem,5vw,1.6rem); font-weight: 900; }
-.mp-chips, .mp-legend, .mp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.mp-chips, .mp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .mp-head { justify-content: space-between; margin-top: 0; }
 .mp-flow .mp-chip, .mp-pill { border-radius: 999px; padding: 8px 14px; font-size: .875rem; background: white; color: #1e2a5a; }
 .mp-flow .mp-chip { border: 1px solid #c3cfe0; }
@@ -422,22 +422,12 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-row > :last-child { flex-shrink: 0; }
 .mp-row > .field-status { flex: 1; text-align: right; }
 .mp-flow .mp-amount { font-size: clamp(1.5rem,7vw,2.5rem); font-weight: 900; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.mp-result { margin: 20px 0 12px; }
 .mp-chart { width: 100%; display: block; }
 .mp-chart text { font: 10px system-ui,sans-serif; fill: #5b6172; }
-.mp-legend { font-size: .75rem; }
-.mp-legend span::before { content: ""; display: inline-block; width: 18px; border-top: 3px solid #1e2a5a; margin-right: 5px; vertical-align: middle; }
-.mp-legend span:nth-child(2)::before { border-top: 2px dashed #8a93a8; }
-.mp-legend span:nth-child(3)::before { border-top: 2px dotted #8a93a8; }
-.mp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap: 6px; margin: 16px 0; }
-.mp-grid > div { border-radius: 14px; background: #eef2fd; padding: 10px 4px; text-align: center; font-size: .8rem; }
-.mp-grid .mp-year { white-space: nowrap; }
-.mp-grid small { margin: 0; font-size: .68rem; }
-.mp-bars > div, .mp-stack { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
+.mp-bars > div { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
 .mp-bars span { background: #5b7bc7; }
 .mp-bars span + span { background: #8a93a8; }
 .mp-bars > div + div span { background: #1e2a5a; }
-.mp-stack { height: 36px; margin: 18px 0; }
 .mp-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 @media (max-width: 380px) {
   .mp-flow { padding: 10px; }
@@ -547,8 +537,6 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .proposal button:disabled { cursor: default; opacity: .65; }
 .proposal fieldset:disabled button { opacity: 1; }
 .proposal textarea { min-height: 6em; }
-.mp-legend[data-continued="true"] span:nth-child(2)::before { border-color: #5b7bc7; }
-.mp-legend span:nth-child(4)::before { border-color: #34519e; }
 
 /* 書類の確認。長い職歴・金額でも選択を同じ行の中に保つ。 */
 .doc-flow { color: #1e2a5a; overflow-wrap: anywhere; line-height: 1.65; }
@@ -681,10 +669,6 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .link-sent .resend { display: block; width: 100%; border: 1px solid #34519e; color: #34519e; padding: 12px;
   background: transparent; border-radius: 16px; font: inherit; cursor: pointer; }
 .link-sent .mp-link { color: #34519e; text-decoration: underline; background: transparent; border: 0; padding: 10px 0; }
-/* 下線の語と後続の句読点を同じ行内で禁則処理する。 */
-.proposal .life-edit > span { word-break: keep-all; }
-.proposal .mp-quote.life-edit { color: #1e2a5a; font-weight: 400; }
-.proposal .life-edit > span, .proposal .mp-chip.life-edit { font-weight: 700; color: #34519e; text-decoration: underline dotted; text-underline-offset: .3em; }
 .proposal .progress > div { background: #34519e; }
 .proposal[data-stage=done] .tab-heading::before { display: none; }
 .proposal[data-stage=done] .tab-heading, .done-scenes, .plan-scenes { text-align: center; }
@@ -704,7 +688,6 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .plan-scenes + .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
 :is(.plan-scenes,.done-scenes) + .mp-next :is(h2,p,.mp-quote) { color: inherit; }
 :is(.plan-scenes,.done-scenes) + .mp-next .mp-lead { font-size: 1.12rem; margin-top: 6px; }
-.mp-flow .plan-details > summary { color: #34519e; padding: 10px 0; margin: 0; text-decoration: underline; }
 .proposal .road-lead { color: #1e2a5a; font-size: 1.06rem; font-weight: 700; }
 .tab-heading p, .step-guide strong { text-wrap: balance; }
 .road-track { margin-left: 12px; }
@@ -720,13 +703,12 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
   width: 18px; height: 18px; left: -9px; top: 4px; }
 .road-stop strong { display: inline-block; margin-bottom: 6px; padding: 1px 10px; font-size: .82rem;
   border: 2px solid #e4572e; border-radius: 18px; }
+[data-stage=income] .road-stop:last-child::before { background: #1e2a5a; border-color: #1e2a5a; }
 .road-flag { width: 24px; position: absolute; left: -6px; top: 0; color: #1e2a5a; z-index: 1; }
-.road-goal .road-flag { position: static; vertical-align: middle; margin-right: 6px; }
 .road h3 { margin: 0; }
 .road-stop .mp-words { margin-top: 6px; font-weight: 700; }
 .road-goal { border-top: 1px solid #8fa3e8; padding-top: 16px; font-size: .88rem; }
 .road-goal + small { margin-bottom: 0; }
-.proposal .mp-row:has(.step-guide) { border: 1px solid #d8dce8; color: #1e2a5a; margin: 0 0 16px; padding: 16px; }
 .proposal .mp-row[aria-pressed=true]:has(.step-guide) { background: #f6f7fa; }
 .step-guide { font-weight: 400; }
 .step-guide::before { content: ""; float: right; margin: 3px 0 6px 12px; width: 20px; height: 20px;
@@ -736,3 +718,136 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .step-guide small { margin: 14px 0 2px; color: #34519e; font-weight: 700; }
 .step-item { display: block; padding-left: 1em; text-indent: -1em; }
 .step-item::before { content: "・"; color: #34519e; }
+
+/* 確認では回答そのものを押す。文章の下線や鉛筆は使わない。 */
+.plan-main:has(.proposal:not([data-stage=done])) { padding-bottom: 0; }
+.proposal fieldset { gap: 12px; }
+.life-choices h2 { text-align: left; font-size: 1.2rem; }
+.life-choices .scene-grid { gap: 10px; margin: 12px 0; }
+.life-choices .scene-grid > div { display: flex; }
+.mp-flow .scene-choice {
+  width: 100%; text-align: center; background: white; border: 1px solid #c3cfe0;
+  border-radius: 18px; padding: 8px; color: #1e2a5a; line-height: 1.45;
+}
+.scene-choice strong { font-size: .91rem; color: #34519e; }
+.scene-choice .scene-art { width: 92px; margin: 0 auto 5px; }
+.scene-choice > span { display: block; margin-top: 4px; font-weight: 400; color: #5b6172; font-size: .78rem; }
+.life-choices h3 { margin-top: 12px; font-size: .875rem; }
+.life-choices .mp-chips { margin: 6px 0; }
+.life-choices .mp-chip.life-edit { text-decoration: none; padding: 5px 10px; font-size: .8rem; }
+.income-pair { display: grid; grid-template-columns: 3fr 2fr; align-items: center; gap: 8px; }
+.income-pair strong { display: block; font-size: 1.85rem; line-height: 1.3; }
+.income-pair > div + div { padding-left: 12px; border-left: 1px solid #d8dce8; font-size: .85rem; }
+.income-pair b { display: block; font-size: 1.08rem; }
+.income-pair small { grid-column: 1/-1; margin: 0; }
+.income-pair .mp-pill { margin: 8px 0 0; font-weight: 700; padding: 4px 10px; }
+.road-preview { display: flex; align-items: center; gap: 10px; font-size: .85rem; }
+.road-preview svg { flex: none; }
+.mp-flow .road-stop { padding-bottom: 15px; }
+.road-stop h3 { margin: 0; }
+.road-goal h3 { margin-top: 0; }
+.road-stop .mp-words { margin: 2px 0; font-size: .94rem; }
+.road-stop small { margin: 2px 0; }
+.mp-flow .road-goal { padding-top: 12px; }
+[data-stage=income] .road-stop:last-child { padding-bottom: 0; }
+.mp-flow .condition-rows { padding-block: 6px; }
+.condition-rows button.mp-row { padding: 6px 0; min-height: 46px; font-size: .85rem; }
+.condition-rows > div:first-child button.mp-row { border: 0; }
+.condition-rows .mp-row span { font-size: .77rem; background: #eef2fd; color: #34519e; border-radius: 14px; padding: 4px 8px; }
+.mp-flow button.route-card { padding: 12px 16px; }
+.route-card small { margin: 2px 0; }
+.route-card .mp-lead { font-size: 1.1rem; }
+.step-option { border: 1px solid #d8dce8; border-radius: 14px; margin-bottom: 10px; }
+.proposal .step-option button.mp-row { margin: 0; padding: 10px 12px 4px; border: 0; }
+.proposal .step-option summary { margin: 0; padding: 8px 12px; color: #34519e; font-size: .82rem; }
+.completion { display: block; padding-top: 8px; font-size: .875rem; }
+.step-option .completion { padding: 0 12px 12px; }
+[data-stage=step] .mp-card { padding: 14px; }
+.plan-details { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.plan-details > small { margin: 0; }
+.plan-details ul { padding-left: 1.25em; margin-bottom: 0; }
+.plan-details li { margin-top: .5em; font-size: .875rem; }
+.plan-details .mp-chart text { font-size: 12px; font-weight: 700; }
+.plan-details .mp-card:has(svg) { padding: 12px; }
+.plan-details .mp-card div > small { display: inline-block; margin: 4px; border: 1px solid #c3cfe0; padding: 1px 6px; border-radius: 12px; }
+.year-table { width: 100%; border-collapse: collapse; font-size: .76rem; text-align: right; font-variant-numeric: tabular-nums; }
+.year-table :is(th,td) { border-bottom: 1px solid #e3e9f4; padding: 10px 2px; }
+.year-table th:first-child { text-align: left; }
+.year-table th { font-weight: 600; }
+.year-table td:last-child { font-weight: 800; }
+.summary-links .mp-row { border: none; padding-top: 0; }
+.mp-flow .summary-links .mp-link, .income-gap .mp-link { margin-right: 12px; }
+.mp-flow .chat-links { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.chat-links > div { width: 100%; display: flex; align-items: center; justify-content: space-between; }
+.chat-links h2 { font-size: .9rem; }
+.mp-flow .position-card h2 { color: #1e2a5a; }
+.mp-flow .next-stop strong { display: inline-block; border: 2px solid #e4572e; border-radius: 14px; padding: 0 10px; font-size: .82rem; margin-bottom: 6px; }
+.mp-flow .timeline h2 { font-size: .9rem; }
+.timeline .stage-rows { margin-top: 4px; }
+.mp-flow:has(.stats,.timeline,.income-gap) { gap: 10px; }
+.mp-flow:has(.stats,.timeline,.income-gap) .mp-row { padding-block: 6px; min-height: 42px; font-size: .85rem; }
+.mp-flow:has(.stats) button > span[aria-hidden=true] { display: none; }
+.mp-flow:has(.stats) button.mp-row::after { content: "›"; color: #34519e; }
+.mp-flow:has(.stats) .mp-hero { padding-block: 12px; }
+.mp-flow:has(.stats) .mp-chip { padding: 6px 10px; }
+.income-gap .mp-amount { margin-bottom: 8px; }
+.mp-flow:has(.income-gap) .mp-card:not(.income-gap) .mp-amount { font-size: 1.15rem; }
+.mp-flow .doc-entry > button { display: block; }
+.position-card .edit-age { color: inherit; font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.mp-flow .field-tag:not([data-auto=true],[data-empty=true]) { border-style: solid; }
+.mp-flow .future-life .mp-chip.unanswered { border-style: dashed; }
+.mp-flow .future-life .mp-chips { gap: 5px; margin-block: 4px; }
+.mp-flow:has(.timeline) > .basis-link { margin-block: 0; padding-block: 4px; }
+.mp-flow:has(.timeline) { gap: 6px; }
+.mp-flow .timeline section { padding-bottom: 6px; }
+.mp-flow .next-stop h2 { font-size: 1rem; }
+.mp-flow .timeline .stage-income { font-size: .9rem; }
+.road-stop .destination h2 { font-size: .9rem; }
+.road-stop .field-tag { float: right; margin-left: 6px; }
+.mp-flow .adjustment { padding-block: 10px; }
+.proposal .adjustment label { display: flex; gap: 10px; align-items: center; margin: 0; }
+.uplift-editor { position: relative; flex: 1; min-width: 0; }
+.proposal .adjustment input { width: 100%; margin: 0; }
+.uplift-editor input:not(:focus):has(+ span) { color: transparent; }
+.uplift-editor input:focus + span { display: none; }
+.uplift-editor > span { position: absolute; inset: 0; display: flex; align-items: center; padding-inline: 12px; pointer-events: none; }
+.proposal[data-stage=years] .road-stop { padding-bottom: 10px; }
+.proposal[data-stage=step] fieldset { gap: 8px; }
+.proposal[data-stage=step] .mp-card { padding: 10px 8px; }
+.proposal[data-stage=step] .mp-card > label { margin-top: 6px; }
+.proposal[data-stage=step] textarea { min-height: 3em; padding-block: 4px; }
+.mp-flow .step-goal { margin: 4px 0 10px; font-size: .86rem; text-wrap: pretty; }
+.proposal[data-stage=step] .mp-card > h2 { font-size: .92rem; }
+.mp-flow .step-goal[data-checkpoint=true] {
+  font-size: clamp(.6875rem, 2.82vw, .86rem); font-feature-settings: "palt"; letter-spacing: -.03em;
+}
+.step-option .step-guide { font-size: .875rem; line-height: 1.45; }
+.step-option .step-guide strong { font-size: .96rem; line-height: 1.4; }
+.step-option .step-guide small { display: inline; margin-right: 8px; }
+.timeline section > .stage-time { float: left; margin-right: 10px; }
+.timeline .stage-actions { flex-wrap: wrap; gap: 0 12px; }
+.timeline .stage-time + h2 { text-wrap: pretty; }
+.timeline .stage-rows, .timeline .stage-actions, .timeline .stage-income { clear: both; }
+.timeline section:has(.road-flag)::before { display: none; }
+.timeline .road-flag { left: -3px; }
+.mp-flow:has(.timeline) .stage-add { min-height: 36px; }
+.mp-flow:has(.timeline) .mp-card, .mp-flow:has(.stats) .mp-card,
+.mp-flow:has(.income-gap) .mp-card { padding-block: 10px; }
+.mp-flow .future-life :is(.mp-chip,p) { font-size: .79rem; margin-block: 3px; }
+.mp-flow .future-life .mp-chip { padding: 4px 8px; }
+.future-life .mp-chip [aria-hidden] { display: none; }
+.mp-flow:has(.income-gap) :is(p,small) { margin-block: 4px; font-size: .82rem; }
+.proposal[data-stage=income] fieldset { gap: 10px; }
+.year-table .mp-year { white-space: nowrap; font-size: .74rem; }
+.summary-links .mp-row > span, .condition-rows .mp-row > span,
+.step-option .mp-row .step-guide { min-width: 0; flex-shrink: 1; }
+
+.stats strong.unanswered { font-size: .9rem; text-wrap: balance; }
+.mp-flow .summary-links > p, .mp-flow .plan-details p { font-size: .82rem; text-wrap: pretty; }
+.mp-flow .plan-details li { text-wrap: pretty; }
+.mp-flow .income-pair strong:only-child { font-size: 1.25rem; }
+.mp-flow .income-pair .without-amount { grid-column: 1/-1; }
+.mp-flow .funding-points { padding-left: 1.2em; font-size: .875rem; }
+.mp-flow .funding-points li { margin: .3em 0; }
+.mp-flow .mp-next .mp-quote:has(.mp-lead) > [aria-hidden] { float: right; }
+.mp-flow .mp-next .mp-quote:has(.mp-lead) > .mp-lead { display: inline; }

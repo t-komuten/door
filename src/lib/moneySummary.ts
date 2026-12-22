@@ -322,7 +322,7 @@ export function moneySummary(snapshot: Snapshot, month: string) {
   const answered = !!banner.answered || Object.keys(defs).some(k => hasAnswer(f[k as MoneyKey])) || !!plan.legacyDecideFirst;
   const values = f.values.items;
   return { input, result, f, defs, assets, income, grid: income?.grid, total, expenses, retired, shortfall, banner, age, livingMonthlyYen, values,
-    hello: answered ? "チャットで答えた、あなたの計画です。" : "あなたの計画です。",
+    hello: answered ? "チャットで答えた、いまの計画です。" : "いまの計画です。",
     intro: livingMonthlyYen !== null ? "選んだ暮らしを、ここに置いています。" : "答えたことが、ここに並びます。",
     step: step(plan, month), wishes: wishesView, excluded: total ? wishesView.filter(w => w.excluded).map(w =>
       w.key === "housing" && expenses.some(e => e.key === "purchase") ? { ...w, label: costNames.prePurchaseRent } : w) : [],

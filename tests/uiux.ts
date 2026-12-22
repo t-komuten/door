@@ -105,7 +105,9 @@ assert.ok(app.includes("もう一度読み込む"));
 
 const planTabs = readFileSync("src/components/PlanTabs.tsx", "utf8");
 const summary = readFileSync("src/components/PlanSummary.tsx", "utf8");
-const screens = app + planTabs + summary + readFileSync("src/components/EntranceQuestions.tsx","utf8") +
+// 仕様変更に伴う更新：詳細に集約したグラフも表示と重複の検査対象。
+const evidence = readFileSync("src/components/PlanEvidence.tsx","utf8");
+const screens = app + planTabs + summary + evidence + readFileSync("src/components/EntranceQuestions.tsx","utf8") +
   readFileSync("src/components/MoneyBreakdown.tsx","utf8");
 assert.ok(planTabs.includes("tenYears.primary") && planTabs.includes("tenYears.secondary"));
 assert.equal(screens.includes("「まとめ」の冒頭と壁打ちに出ます"), false);
@@ -118,7 +120,7 @@ assert.equal(ui.includes("青線＝参考・段階案"), false);
 assert.equal(ui.includes("破線＝目標ペース"), false);
 assert.ok(ui.includes("実線＝今のペース"));
 assert.ok(summary.includes("forecast.comparison") && summary.includes("forecast.diff"));
-assert.equal((summary.match(/<IncomeChart /g) ?? []).length, 1);
+assert.equal(((summary + evidence).match(/<IncomeChart /g) ?? []).length, 1);
 assert.ok(planTabs.includes("f.target_income") && planTabs.includes("f.target_assets"));
 assert.equal(/CompareBars|TryNumbers|試す|精度|プロフィールを保存|月の生活費|未保存の変更が含まれています|chooseWish|toggleWish|withWishChoice|editWishNote/.test(screens), false);
 assert.ok(app.includes("status-toast") && summary.includes("<FieldNotice"));
@@ -154,9 +156,10 @@ for (const message of ["今月の壁打ち上限に達しました。", "壁打�
 for (const phrase of [
   "承認していないAI下書きは画面の中だけにあり、再読み込みで消えます",
   "「D.O.O.R.と話す」の会話について",
-  "話すたびに、あなたが書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。",
+  // 仕様変更に伴う更新：送信内容と保存内容の説明。
+  "話すたびに、書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。",
   "D.O.O.R.の側では、会話の本文と、承認していない提案を、データベースに保存しません。",
-  "残るのは、承認カードであなたが承認した変更と、あなたが選んだ一文（1つだけ）です。新しく一文を選ぶと、前の一文と入れ替わります。",
+  "残るのは、承認カードで承認した変更と、選んだ一文（1つだけ）です。新しく一文を選ぶと、前の一文と入れ替わります。",
 ]) assert.ok(handling.includes(phrase),phrase);
 assert.ok(!handling.includes("壁打ちの結果") && !/数えていません|月30回/.test(chatScreen));
 for (const phrase of ["画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直す", "送った内容が55日間残ります。この分は、D.O.O.R.では消せません。"]) {

@@ -10,6 +10,7 @@ const server = await createServer({
 });
 try {
   const load = path => server.ssrLoadModule("/src/" + path);
+  const { SavedEvidence } = await load("components/PlanEvidence.tsx");
   const { Future, Me, Actions } = await load("components/PlanTabs.tsx");
   const { EntranceQuestions } = await load("components/EntranceQuestions.tsx");
   const { FieldEditSheet } = await load("components/FieldEditSheet.tsx");
@@ -66,19 +67,22 @@ try {
     {...ordinary,profile:{...ordinary.profile,current_assets_yen:500000000}},
     ...[null,55,56,64,65,85].map(age=>({...ordinary,profile:{...ordinary.profile,age}}))]) {
     const m = model(s), html = render(Future,s);
+    // 仕様変更に伴う更新：これからは次の地点、目安・64歳終点・各年の数値は詳細へ。
+    const detail=renderToStaticMarkup(createElement(SavedEvidence,{m}));
     if (!m.income) assert.ok(m.reason && html.includes(m.reason));
     else {
-      // 仕様変更に伴う更新：共通の年収カードの表示名だけを置換し、本文全文・金額の照合は維持。
-      const message=m.income.message.replaceAll("計算したライン","計算上の目安");
-      for (const text of [message,m.income.goal,m.income.shortNote,m.income.pill]) if (text) assert.ok(html.includes(text),text);
-      assert.doesNotMatch(html,/計算したライン/);
-      for (const point of m.grid??[]) assert.ok(html.includes(point.text.replace(/万円$/,"万")));
+      assert.match(html,/根拠とグラフを見る/);
+      for (const text of [m.income.required,m.income.goal,m.income.pill]) if (text) assert.ok(detail.includes(text),text);
+      if(m.income.shortNote) assert.match(detail,/64歳の年/);
+      assert.doesNotMatch(detail,/計算したライン/);
+      for (const point of m.grid??[]) assert.ok(detail.includes(point.text.replace(/万円$/,"万")));
     }
-    assert.equal(html.includes("<svg"),!!m.income?.chart);
-    assert.equal(html.includes('class="mp-grid"'),!!m.income?.chart);
-    assert.match(html,/自分で置いた10年後の年収/);
-    assert.match(html,/途中の数字は、置きたくなったときで大丈夫です。/);
-    assert.doesNotMatch(html,/[135]年後の(資産|年収)|あなたの言葉/);
+    assert.equal(detail.includes("<svg"),!!m.income?.chart);
+    assert.equal(detail.includes('class="year-table"'),!!m.income?.chart);
+    assert.match(html,/次はここ.*自分で置いた10年後の年収/s);
+    assert.doesNotMatch(html,/mp-chart|途中の数字は、置きたくなったときで大丈夫です。/);
+    // 仕様変更に伴う更新：自由記述の見出しの非表示。
+    assert.doesNotMatch(html,/[135]年後の(資産|年収)|書いた言葉/);
   }
   const car = {...ordinary, assumptions:{...ordinary.assumptions,carPaymentCode:"cash",
     wishTiming:{car:"within_1y"},wantDetails:{car:{budgetYen:3000000}}},
@@ -125,14 +129,16 @@ try {
   for (const data of [{},{targetIncomeYen:9870000},manual,{targetIncomeYen:0}]) {
     const s = {...car,assumptions:{...car.assumptions,...data}};
     const html = render(Future,s);
-    assert.ok(html.includes(model(s).income.funding.question));
+    // 仕様変更に伴う更新：箇条書きの区切りだけ外し、資金の問いの全文を照合。
+    assert.ok(html.replaceAll("</li><li>","").includes(model(s).income.funding.question));
     assert.deepEqual(stageActions(html),Array(data===manual ? 2 : 3).fill("資産を置く"));
     // 仕様変更に伴う更新：資金の問いのときは改称後も到達点を隠す。
     assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|計算したラインの|計算上の目安の|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
     assert.equal(html.includes("自分で置いた数字は、そのまま残しています。"),!!Object.keys(data).length);
     if (data===manual) assert.match(html,/752万円/);
   }
-  const tail = "チャットで答えたことが、そのままここに並びます。触るとその1つだけ直せます。決めていないものは、計算に入れていません。";
+  // 仕様変更に伴う更新：操作注記を削除し、未設定の除外は維持。
+  const tail = "決めていないものは、計算に入れていません。";
   const foot = (fieldStates,assumptions,expected) => {
     const html = render(Future,{...empty,fieldStates,assumptions});
     assert.equal(html.split(tail).length,2);
@@ -161,7 +167,8 @@ try {
   for (const t of ["主の文","別の文","いまの文","次の文",long,"612万円","752万円","987万円","1,234万円",
     "以前の文は500文字より長いため、この画面では直せません。文はそのまま残しています。"]) assert.ok(future.includes(t),t);
   assert.doesNotMatch(future,/975万円|3年後の年収/);
-  assert.ok(future.indexOf("主の文")<future.indexOf("あなたの言葉") && future.indexOf("別の文")>future.indexOf("あなたの言葉"));
+  // 仕様変更に伴う更新：自由記述の見出しの位置。
+  assert.ok(future.indexOf("主の文")<future.indexOf("書いた言葉") && future.indexOf("別の文")>future.indexOf("書いた言葉"));
   assert.ok(!future.match(/<button\b[^>]*>.*?<\/button>/gs).some(b=>b.includes(long)));
   assert.equal(render(Future,{...words,assumptions:{...words.assumptions,scene:"別の文"}}).split("別の文").length,2);
   assert.doesNotMatch(render(Me,empty),/0円|ここまでの道|大事にしたいこと/);
