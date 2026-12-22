@@ -311,7 +311,8 @@ const phases: [Phase, string, Omit<ReturnType<typeof controls>, "message">][] = 
   [{ kind: "unchanged" }, "保存されていませんでした。直した内容は、この画面に残っています。", { ...editable, retry: retrySave }],
   [{ kind: "conflict" }, "この項目は、別の画面で先に保存されていました。直した内容は、この画面に残っています。最新の内容を読み込んで、見比べてください。", reloadable],
   [{ kind: "uncertain" }, "保存できたか確かめられませんでした。直した内容は、この画面に残っています。最新の内容を読み込んで確かめてください。", reloadable],
-  [{ kind: "compare" }, "いま保存されている内容を読み込みました。あなたが直した内容も残っています。見比べて、どちらにするか選んでください。",
+  // 仕様変更に伴う更新：保存内容を見比べる案内。
+  [{ kind: "compare" }, "いま保存されている内容を読み込みました。直した内容も残っています。見比べて、どちらにするか選んでください。",
     { ...inactive, cancel: true, compare: true }],
   [{ kind: "expired" }, "ログインが切れました。もう一度ログインリンクを開いてください。", { ...inactive, cancel: true }],
   [{ kind: "loading", reason: "conflict" }, loadingHelp, inactive],

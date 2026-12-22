@@ -349,8 +349,8 @@ export default function Onboarding({ initial, initialAssump, onFinish, step: raw
             <p className="greeting-text">
               <strong>入力、おつかれさまでした。</strong>
               {plan.ageMissing
-                ? "あなたの答えをまとめました。年齢を入れると、必要な年収が出ます。"
-                : "あなたの答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。"}
+                ? "答えをまとめました。年齢を入れると、必要な年収が出ます。"
+                : "答えから、必要な年収と10年後の姿を逆算しました。あとは結果を見るだけです。"}
               一歩ずつ進めば、その先で扉が開きます。
             </p>
           </section>

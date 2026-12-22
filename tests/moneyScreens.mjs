@@ -167,7 +167,8 @@ try {
   const many = [row("housing",["buy","second_home"]),row("wish_travel",["yearly_1"]),school];
   const summary = render({...empty,fieldStates:many}).summary;
   assert.equal(summary.match(/class="scene-art"/g).length,4);
-  assert.match(summary,/あなたの計画.*scene-grid.*今月の一歩.*この暮らしの目安/s);
+  // 仕様変更に伴う更新：まとめのバッジ。
+  assert.match(summary,/この計画.*scene-grid.*今月の一歩.*この暮らしの目安/s);
   const sample = (age, income=5000000, growth=0) => moneySummary({...ordinary,
     profile:{...ordinary.profile,age,current_income_yen:income},
     assumptions:{monthlyLivingYen:200000,incomeGrowthYenPerYear:growth},

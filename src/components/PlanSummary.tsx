@@ -305,7 +305,7 @@ function Overview({ view }: { view: MoneyView }) {
     end?.chosen ?? end?.continued : null;
   return <>
     <section className="mp-card plan-scenes">
-      <span className="plan-badge">あなたの計画</span>
+      <span className="plan-badge">この計画</span>
       <PlanScenes m={m} />
     </section>
     <NextStep view={view} summary />

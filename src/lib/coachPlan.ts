@@ -69,7 +69,7 @@ export function opening(topic: Topic, m: MoneySummary, materials: CoachMaterials
     case "monthly_step": {
       const quote = words.scene ?? words.origin;
       return { title: "今月の一歩", chips: ["今月、何から始めよう", "10年後の姿がまだぼんやりしている", "仕事の幅を広げたい"],
-        text: "こんにちは。あなたの計画を見ながら話せます。\n" +
+        text: "こんにちは。いまの計画を見ながら話せます。\n" +
           (quote ? "「" + quote + "」——" : "") + "いま、この道のどこが気になっていますか？" };
     }
     case "target_income": {
@@ -87,13 +87,13 @@ export function opening(topic: Topic, m: MoneySummary, materials: CoachMaterials
       return { title: "続けたい暮らし", chips: ["暮らしの置き方に迷っている", "今の置き方でいいか確かめたい"],
         text: m.livingMonthlyYen === null ? "続けたい暮らしは、まだ置いていません。どんな暮らしを続けたいですか？" :
           "続けたい暮らしは、月" + moneyText(m.livingMonthlyYen) + "（" + source + "）で置いています。\n" +
-          "変えたくなったら、あなたの言葉で額を書いてください。変える前に、計画のどこが変わるかをカードで見せます。" };
+          "変えたくなったら、額を言葉で書いてください。変える前に、計画のどこが変わるかをカードで見せます。" };
     }
     case "assets":
       return { title: "10年後の資産", chips: ["目標の置き方に迷っている", "見込みとの差が気になる"],
         text: (m.assets.forecast ? "いまのペースの見込みは、計算では" + m.assets.forecast.text + "です。" : m.assets.reason) +
           "\n" + (numbers.target_assets_yen == null ? "目標は、置きたくなったときで大丈夫です。" :
-            "自分で決めた目標は" + moneyText(numbers.target_assets_yen) + "です。\n置き直したくなったら、あなたの言葉で額を書いてください。") };
+            "自分で決めた目標は" + moneyText(numbers.target_assets_yen) + "です。\n置き直したくなったら、額を言葉で書いてください。") };
     case "item": {
       const title = name(m, topic.item_key);
       return { title, chips: ["今の置き方でいいか確かめたい", "どこから考えよう"],

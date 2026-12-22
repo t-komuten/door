@@ -39,7 +39,8 @@ function preview(s: Snapshot, key: MoneyKey, edit: (d: Draft) => Draft) {
 const remove = (d: Draft) => answer(d, "unset");
 const number = (v: string) => (d: Draft) => enter(d, "value", v);
 
-assert.equal(view(empty).hello, "あなたの計画です。");
+// 仕様変更に伴う更新：未回答時の挨拶。
+assert.equal(view(empty).hello, "いまの計画です。");
 assert.equal(view(empty).income, null);
 assert.equal(view(sample(null)).assets.forecast?.text, "約0円");
 assert.equal(view(sample(null)).total, null);

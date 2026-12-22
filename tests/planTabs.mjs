@@ -78,7 +78,8 @@ try {
     assert.equal(html.includes('class="mp-grid"'),!!m.income?.chart);
     assert.match(html,/自分で置いた10年後の年収/);
     assert.match(html,/途中の数字は、置きたくなったときで大丈夫です。/);
-    assert.doesNotMatch(html,/[135]年後の(資産|年収)|あなたの言葉/);
+    // 仕様変更に伴う更新：自由記述の見出しの非表示。
+    assert.doesNotMatch(html,/[135]年後の(資産|年収)|書いた言葉/);
   }
   const car = {...ordinary, assumptions:{...ordinary.assumptions,carPaymentCode:"cash",
     wishTiming:{car:"within_1y"},wantDetails:{car:{budgetYen:3000000}}},
@@ -161,7 +162,8 @@ try {
   for (const t of ["主の文","別の文","いまの文","次の文",long,"612万円","752万円","987万円","1,234万円",
     "以前の文は500文字より長いため、この画面では直せません。文はそのまま残しています。"]) assert.ok(future.includes(t),t);
   assert.doesNotMatch(future,/975万円|3年後の年収/);
-  assert.ok(future.indexOf("主の文")<future.indexOf("あなたの言葉") && future.indexOf("別の文")>future.indexOf("あなたの言葉"));
+  // 仕様変更に伴う更新：自由記述の見出しの位置。
+  assert.ok(future.indexOf("主の文")<future.indexOf("書いた言葉") && future.indexOf("別の文")>future.indexOf("書いた言葉"));
   assert.ok(!future.match(/<button\b[^>]*>.*?<\/button>/gs).some(b=>b.includes(long)));
   assert.equal(render(Future,{...words,assumptions:{...words.assumptions,scene:"別の文"}}).split("別の文").length,2);
   assert.doesNotMatch(render(Me,empty),/0円|ここまでの道|大事にしたいこと/);

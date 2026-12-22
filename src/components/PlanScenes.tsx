@@ -126,8 +126,8 @@ export function PlanScenes({ m, done = false }: { m: MoneySummary; done?: boolea
   const scenes = scenesFor(m);
   if (!scenes.length) return done ? <p>{m.intro}</p> : null;
   return <>
-    {done && <><p>ここに並ぶのは、あなたが選んだ暮らしです。この絵に向かって、一歩ずつ進んでいきましょう。</p>
-      <small>あなたが描いた暮らし</small>
+    {done && <><p>ここに並ぶのは、選んだ暮らしです。この絵に向かって、一歩ずつ進んでいきましょう。</p>
+      <small>描いた暮らし</small>
       <h2>こんな毎日を、送りたい</h2>
       <p>選んだひとつひとつを、絵にしました。</p></>}
     <div className="scene-grid">{scenes.map(({ key, code, title, text }) =>
