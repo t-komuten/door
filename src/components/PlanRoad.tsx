@@ -14,7 +14,7 @@ export function roadLead(r: Routes, selected: Route | undefined, c: Conditions) 
   const name = titles(c)[selected];
   // 「管理職にはなりたくない」の選択にかかわらず、名詞で終わるのは副業・複業の道だけ。
   const link = selected === "combo" ? "の" : "";
-  if (reaches) return r.chosen.length ? verdict(r,selected,c) :
+  if (reaches) return r.chosen.length || selected !== "baseline" ? verdict(r,selected,c) :
     "『"+name+"』の道なら、10年目には、望む暮らしに届く見込みです。";
   return name+link+"道では、10年目の目安に、まだ届かない"+(selected === "baseline" ? "見込み" : "計算")+"です。";
 }

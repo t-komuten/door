@@ -256,7 +256,9 @@ try {
   const missing=model();
   assert.equal(roadLead(planRoutes(missing.result,missing.input),"baseline",c),null);
   const reached=sample(40,9000000);
-  assert.match(roadLead(planRoutes(reached.result,reached.input,"transfer"),"transfer",c),/望む暮らしに届く見込みです。/);
+  // m1：上乗せなしで届く場合は転職の効果と誤解されないよう、根拠・詳細と同じ現職の到達文を検査する。
+  assert.equal(roadLead(planRoutes(reached.result,reached.input,"transfer"),"transfer",c),
+    "これまでの伸びが続いた場合、今の仕事のままで生涯の合計に届く計算です。");
   // 裁定③：未達時は現職のみ見込み、上乗せの道は計算。管理職を避ける場合も含む全7名称で固定。
   const expert = {...c,exclusion_codes:["no_management"]};
   for (const [key,preferences,phrase] of [
