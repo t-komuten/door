@@ -1,10 +1,15 @@
+import { conditions, flow, growthAnswer, savedRoute } from "../lib/provisionalPlan";
+import { story } from "../lib/planWords";
+import { checkpointFigures } from "./PlanEvidence";
+import { RoadFlag } from "./PlanRoad";
+import { Completion } from "./StepGuide";
 import { useState } from "react";
 import { outputFacts } from "../lib/exportDocs";
 import { loadedOutput } from "../lib/userData";
 import type { ExportSave } from "../lib/exportSave";
 import ExportDocs from "./ExportDocs";
 import { futureYears, type StoryKey } from "../lib/fieldDefinitions";
-import { fieldDisplay, labels } from "../lib/fieldDisplay";
+import { fieldDisplay } from "../lib/fieldDisplay";
 import { hasAnswer } from "../lib/fieldSave";
 import { pending } from "../lib/moneyAmounts";
 import { savedConversation } from "../lib/coachPlan";
@@ -12,7 +17,7 @@ import { wishKeys } from "../lib/moneySummary";
 import { readPlan } from "../lib/readAdapter";
 import type { Career } from "../lib/types";
 import { DocumentEntry } from "./DocumentFlow";
-import { IncomeCard, InputRow, MoneyPage, NextStep, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
+import { Hero, IncomeLinks, InputRow, MoneyPage, NextStep, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
 function Values({ view }: { view: MoneyView }) {
   const { m, edit } = view;
@@ -42,7 +47,15 @@ function Timeline({ view }: { view: MoneyView }) {
   const { snapshot, m } = view;
   const { tenYears, currentJobTitle } = readPlan(snapshot);
   const { f, age } = m;
+  const { key: route, routes } = savedRoute(m);
+  const figures = checkpointFigures(m,routes);
+  const c = conditions(f.route);
+  const words = story(route,c.direction_codes,c.exclusion_codes.includes("no_management"),flow(m).workTitle,growthAnswer(f.income_growth));
   const funding = !!m.income?.funding;
+  const onRoad = route && route !== "check" && !funding && !m.retired;
+  const goal = onRoad && figures?.rows.find(p => p.year === 10);
+  const firstTitle = f.route.firstYearWords ?? (f.route.firstYearCode === "undecided" ?
+    "この1年は、まだ決めていない" : words.milestones[0][0]);
   const manualIncome = futureYears.some(y => {
     const field = f[`milestone_${y}_income`];
     return field.manual === true && field.value !== null;
@@ -55,10 +68,14 @@ function Timeline({ view }: { view: MoneyView }) {
   return <>
     {funding && (f.target_income.value !== null || manualIncome) &&
       <p>自分で置いた数字は、そのまま残しています。</p>}
-    <div className="stage-key"><span>自分で決めた</span><span>まだ決めていない</span></div>
+    <section className="mp-card next-stop">
+      <strong>次はここ</strong>
+      <h2>{route && !funding && !m.retired ? firstTitle : m.step.current ?? "まだ決めていない"}</h2>
+      {route && !funding && !m.retired && !f.route.firstYearCode && <Tag text="仮案" />}
+    </section>
     <div className="timeline">
       <section>{time(0)}<h2>{currentJobTitle || "いまの現在地"}</h2>
-        <p>ここが道のはじまりです。</p>
+
         <div className="stage-rows">
           <InputRow view={view} field="current_income" />
           <InputRow view={view} field="current_assets" />
@@ -69,12 +86,15 @@ function Timeline({ view }: { view: MoneyView }) {
         const visible = keys.filter(key => !funding || key.endsWith("_assets"));
         const saved = visible.filter(key => f[key].manual === true && f[key].value !== null);
         const empty = visible.filter(key => !saved.includes(key));
+        const point = onRoad && figures?.rows.find(p => p.year === year);
         return <section key={year} data-year={year} data-set={!!saved.length}>
-          {time(year)}<h2>{stages[year]}</h2>
-          {year === 1 && <p>途中の数字は、置きたくなったときで大丈夫です。</p>}
+          {/* 年齢は道に統一。本人の年次目標の対象年齢は編集シートで示す。 */}
+          {point ? <div className="stage-time">{point.year}年目・{point.age}歳の年</div> : time(year)}
+          <h2>{!point ? stages[year] : year === 1 ? firstTitle : words.milestones[futureYears.indexOf(year)][0]}</h2>
+          {point && <div className="stage-income">年収　{point.chosen ?? point.continued} <Tag text="仮案" /></div>}
           {saved.length > 0 && <div className="stage-rows">{saved.map(key =>
-            <InputRow view={view} field={key} key={key} />)}</div>}
-          {empty.length > 0 && <div className="stage-actions" role="group" aria-label={age === null ? year + "年後" : (age + year) + "歳の年"}>
+            <InputRow view={view} field={key} key={key} label={point ? year+"年後の"+(key.endsWith("_income") ? "年収" : "資産") : undefined} />)}</div>}
+          {empty.length > 0 && <div className="stage-actions" role="group" aria-label={point || age === null ? year + "年後" : (age + year) + "歳の年"}>
             {empty.map(key => <span key={key}>
               {view.edit(key, key.endsWith("_income") ? "年収を置く" : "資産を置く", "stage-add")}
             </span>)}
@@ -82,7 +102,12 @@ function Timeline({ view }: { view: MoneyView }) {
         </section>;
       })}
       <section data-set={!!tenYears.primary || (!funding && f.target_income.value !== null) || f.target_assets.value !== null}>
-        {time(10)}<h2>10年後の暮らし</h2>
+        {goal ? <>
+          <RoadFlag />
+          <div className="stage-time">10年目・{goal.age}歳の年</div>
+          <h2>10年後の暮らし</h2>
+          <div className="stage-income">年収　{goal.chosen ?? goal.continued} <Tag text="仮案" /></div>
+        </> : <>{time(10)}<h2>10年後の暮らし</h2></>}
         {tenYears.primary && <Words view={view} field={tenYears.primary} />}
         <div className="stage-rows">
           {!funding && <InputRow view={view} field="target_income" />}
@@ -105,23 +130,29 @@ function LivingNote({ view }: { view: MoneyView }) {
   // 4Eと同じ予算未設定の判定を、合計の有無にかかわらず使う。
   const names = view.m.wishes.filter(w => w.budget).map(w => livingLabels[w.key]);
   return <>
-    <p>チャットで答えたことが、そのままここに並びます。触るとその1つだけ直せます。決めていないものは、計算に入れていません。</p>
+    <p>決めていないものは、計算に入れていません。</p>
     {names.length > 0 && <p>金額を置いていない希望（{names.join("・")}）は、希望として残しています。</p>}
   </>;
 }
 
 export function Future(props: MoneyProps) {
-  return <MoneyPage props={props} hideTapNote>{view => <>
-    <div className="tab-heading"><h1>これから</h1>
-      <p>いまから10年後までの道です。途中の点は、未来の時点。気になる数字だけ、触って直せます。</p></div>
-    <IncomeCard view={view} future />
+  function chip(view: MoneyView, key: "monthly_living" | keyof typeof livingLabels, label: string) {
+    const field = view.m.f[key];
+    const decided = hasAnswer(field) && !pending(field) && field.state !== "undecided" && field.state !== "unknown";
+    return view.edit(key, label, decided ? "mp-chip" : "mp-chip unanswered");
+  }
+  return <MoneyPage props={props}>{view => <>
+    <div className="tab-heading"><h1>これから</h1></div>
     <Timeline view={view} />
-    <section className="mp-card"><h2>これからの暮らし</h2>
-      <InputRow view={view} field="monthly_living" label="続けたい暮らし" />
-      {wishKeys.map(key => <div key={key}>
-        <InputRow view={view} field={key} label={livingLabels[key]} />
-        {view.m.f[key].legacyNote && <p className="mp-words">「{view.m.f[key].legacyNote}」</p>}
-      </div>)}
+    <IncomeLinks view={view} />
+    <section className="mp-card future-life"><h2>これからの暮らし</h2>
+      <div className="mp-chips">
+        {chip(view,"monthly_living","続けたい暮らし")}
+        {wishKeys.map(key => <span key={key}>
+          {chip(view,key,livingLabels[key])}
+          {view.m.f[key].legacyNote && <span className="mp-words">「{view.m.f[key].legacyNote}」</span>}
+        </span>)}
+      </div>
       <LivingNote view={view} />
     </section>
   </>}</MoneyPage>;
@@ -129,7 +160,7 @@ export function Future(props: MoneyProps) {
 
 export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Career[]; saveText?: ExportSave }) {
   const [output, showOutput] = useState(false);
-  return <MoneyPage props={output ? {...props, tabs:undefined} : props} hideTapNote>{view => {
+  return <MoneyPage props={output ? {...props, tabs:undefined} : props}>{view => {
     const { m, edit } = view;
     const { currentJobTitle } = readPlan(view.snapshot);
     if (output && saveText && view.documents) {
@@ -144,17 +175,32 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
           return result;
         }} />;
     }
-    const facts = (["age", "family", "region"] as const).flatMap(key => {
+    const showAge = !pending(m.f.age) && m.age !== null;
+    const facts = (["family", "region"] as const).flatMap(key => {
       const f = m.f[key];
       return !pending(f) && hasAnswer(f) ? fieldDisplay(f, m.defs[key]).value || [] : [];
     });
     return <>
-      <div className="tab-heading"><h1>いまの私</h1><p>道のはじまり、いまの現在地です。</p></div>
-      <section className="mp-next position-card">
-        <h2>{facts.join(" ・ ") || "チャットで答えた現在地"}</h2>
-        <div className="mp-lead">{currentJobTitle || "いまの現在地"}</div>
-        <p>今のことが、ここに集まります。直したくなったら、触った1つだけ直せます。</p>
+      <div className="tab-heading"><h1>いまの私</h1></div>
+      <div className="stats">
+        {(["current_income","current_assets","monthly_saving"] as const).map(key => {
+          const field = m.f[key];
+          const d = fieldDisplay(field, m.defs[key]);
+          return <div key={key}>{edit(key, <>
+            <span>{key === "monthly_saving" ? "毎月の積立" : m.defs[key].heading}</span>
+            <strong className={hasAnswer(field) ? undefined : "unanswered"}>{d.value || (hasAnswer(field) ? d.badge : "まだ答えていない")}</strong>
+            {hasAnswer(field) && <Tag text={d.origin || d.badge} />}
+          </>, "stat")}</div>;
+        })}
+      </div>
+      <section className="mp-card position-card">
+        <h2>{showAge && edit("age", <>今の年齢　{fieldDisplay(m.f.age,m.defs.age).value}</>, "edit-age")}
+          {showAge && facts.length > 0 && " ・ "}{facts.join(" ・ ") || (!showAge && "チャットで答えた現在地")}</h2>
+        <div>{currentJobTitle || "いまの現在地"}</div>
+        {!showAge && <InputRow view={view} field="age" />}
+        {(["family","region","work_style"] as const).map(field => <InputRow key={field} view={view} field={field} />)}
       </section>
+      <Hero view={view} />
       {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
       {saveText && view.documents && <section className="mp-card">
         <h2>今の材料</h2>
@@ -162,22 +208,6 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
           実績の1枚・職務経歴書<span aria-hidden>›</span>
         </button>
       </section>}
-      <div className="stats">
-        {(["current_income","current_assets","monthly_saving"] as const).map(key => {
-          const field = m.f[key];
-          const d = fieldDisplay(field, m.defs[key]);
-          return <div key={key}>{edit(key, <>
-            <span>{key === "monthly_saving" ? "今の月の積立" : m.defs[key].heading}</span>
-            <strong>{d.value || (hasAnswer(field) ? d.badge : "まだ")}</strong>
-            <Tag text={hasAnswer(field) ? d.origin || d.badge : labels.pending} />
-          </>, "stat")}</div>;
-        })}
-      </div>
-      <section className="mp-card"><h2>今のこと</h2>
-        {(["age","family","region","work_style"] as const).map(field =>
-          <InputRow key={field} view={view} field={field} />)}
-      </section>
-      <Values view={view} />
       {!!careers.length && <section className="mp-card"><h2>ここまでの道</h2>
         <div className="careers">{careers.map((c,i) => <section key={c.id ?? i}>
           <div className="stage-time">{[c.start_ym, c.end_ym].filter(Boolean).join(" 〜 ")}</div>
@@ -191,11 +221,15 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
 }
 
 export function Actions(props: MoneyProps) {
-  return <MoneyPage props={props} hideTapNote>{view => {
+  return <MoneyPage props={props}>{view => {
     const { sentence, changes } = savedConversation(view.m);
     return <>
-      <div className="tab-heading"><h1>やること</h1><p>道の先ではなく、足元の一歩から。</p></div>
+      <div className="tab-heading"><h1>やること</h1></div>
       <NextStep view={view} />
+      {view.m.step.current && view.m.step.reason && <section className="mp-card">
+        <h2>ここまでできたら完了</h2>
+        <Completion label={view.m.step.current} routed={!!savedRoute(view.m).key && !view.m.income?.funding} />
+      </section>}
       {(sentence || changes.length > 0) && <section className="mp-card">
         <h2>話して残したこと</h2>
         {sentence && <p className="mp-words">「{sentence}」</p>}

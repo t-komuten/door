@@ -136,7 +136,7 @@ export function flow(m: MoneySummary) {
   const timeline = labels.join("・");
   const stages = ["life","income",...(m.retired ? [] : funding ? ["funding"] as const : ["routes","years"] as const),"step"] as const;
   const names = { life:"望む暮らし",income:"必要な年収",funding:"この時期のお金",
-    routes:"届き方を選ぶ",years:timeline,step:"今月の一歩",done:"計画ができました" };
+    routes:"道を選ぶ",years:timeline,step:"今月の一歩",done:"計画ができました" };
   const { route, income_growth: growth, next_step: step } = m.f;
   const { key: valid, routes } = savedRoute(m);
   const needsAmount = routes.option?.kind === "uplift" && route.upliftYen === null;

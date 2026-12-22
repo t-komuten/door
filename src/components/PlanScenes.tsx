@@ -1,3 +1,4 @@
+import type { MoneyView } from "./PlanSummary";
 import type { ReactNode } from "react";
 import { moneyText } from "../lib/fieldDisplay";
 import { pending } from "../lib/moneyAmounts";
@@ -122,20 +123,23 @@ function Illustration({ category, code }: { category: Wish; code: string }) {
   </svg>;
 }
 
-export function PlanScenes({ m, done = false }: { m: MoneySummary; done?: boolean }) {
+export function PlanScenes({ m, done = false, edit }: { m: MoneySummary; done?: boolean; edit?: MoneyView["edit"] }) {
   const scenes = scenesFor(m);
   if (!scenes.length) return done ? <p>{m.intro}</p> : null;
   return <>
     {done && <><p>ここに並ぶのは、選んだ暮らしです。この絵に向かって、一歩ずつ進んでいきましょう。</p>
       <small>描いた暮らし</small>
-      <h2>こんな毎日を、送りたい</h2>
-      <p>選んだひとつひとつを、絵にしました。</p></>}
+      <h2>こんな毎日を、送りたい</h2></>}
     <div className="scene-grid">{scenes.map(({ key, code, title, text }) =>
-      <div key={key+code}>
+      <div key={key+code}>{edit ? edit(key, <>
+        <Illustration category={key} code={code} />
+        <strong>{code === "other" && /[円¥￥万億]|[0-9０-９]{3}/u.test(title) ? (m.defs[key].shortName ?? m.defs[key].heading) : title} ›</strong>
+        {text && <span>{text}</span>}
+      </>, "scene-choice life-edit") : <>
         <Illustration category={key} code={code} />
         <h3>{title.split(/(?<=老後は)/u).map((part,i) => <span key={i}>{part}</span>)}</h3>
         {text && <p>{text.split(/(?<=、|。)/u).map((part,i) => <span key={i}>{part}</span>)}</p>}
-      </div>)}</div>
+      </>}</div>)}</div>
   </>;
 }
 
@@ -151,20 +155,16 @@ export function MissingBudgets({ m }: { m: MoneySummary }) {
     <p key={w.key}>{w.label}は、金額がまだ決まっていないため、この目安には入っていません。</p>)}</>;
 }
 
-export const incomeNote = "必要な年収は、税金や社会保険料を引く前の金額です。毎月ではない大きな支出も含むため、月額の12倍とは違う額になります。";
-
 export function Estimate({ m, route, required = m.income?.required, children }: {
   m: MoneySummary; route?: string; required?: string | null; children?: ReactNode;
 }) {
   const monthly = m.livingMonthlyYen;
-  const current = m.input.currentIncomeYen;
   return <section className="mp-card life-estimate">
-    <h2>この暮らしの目安</h2>
+    {!route && <h2>この暮らしの目安</h2>}
     {monthly !== null && <p>月{moneyText(monthly)}ほど{required && <>（必要な年収 {required}）</>}</p>}
     {!required && <p>必要な年収　{m.income?.covered || "まだ"}</p>}
-    {route && <p>選んだ道：{route}{current !== null && <>（いまの年収 {moneyText(current,true)}）</>}</p>}
-    {monthly !== null && <small>金額は、上の暮らしをもとにした、おおよその目安です。</small>}
-    {monthly !== null && required && <small>{incomeNote}</small>}
+    {route && <p>選んだ道：{route}</p>}
+    {monthly === null && required && <p>必要な年収 {required}</p>}
     {children}
   </section>;
 }

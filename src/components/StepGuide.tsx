@@ -1,5 +1,5 @@
-import { starts, type Route } from "../lib/planRoutes";
-import { directions, titles, type Conditions } from "../lib/provisionalPlan";
+import { type Route } from "../lib/planRoutes";
+import { directions, type Conditions } from "../lib/provisionalPlan";
 import type { story } from "../lib/planWords";
 
 const completion: Record<string,string> = {
@@ -20,34 +20,35 @@ const completion: Record<string,string> = {
 };
 
 export function stepGoal(route: Route | undefined, c: Conditions, words: ReturnType<typeof story>,
-  funding: boolean, workingYears?: number | null, firstYearWords?: string | null) {
+  funding: boolean, _workingYears?: number | null, firstYearWords?: string | null) {
   if (funding) return "大きな出費の時期と条件を確かめるための一歩です。";
   if (route === "check") return "道を選ぶ前に、これまでの伸びを確かめるための一歩です。確かめた数字で、道の比べ方ができます。";
   if (!route) return c.direction_codes.length && !c.direction_codes.includes("undecided") ?
     "残しておきたい可能性『"+c.direction_codes.map(k => directions[k]).join("、")+"』に向けた一歩です。" :
     "進み方を決める前に、足元の材料を揃える一歩です。";
-  const first = "選んだ道『"+titles(c)[route]+"』の、1年目『"+(firstYearWords ?? words.milestones[0][0])+"』";
-  if (workingYears === 1) return first+"に向けた一歩です。";
-  const next = route === "independent" ? starts.independent : starts.transfer;
-  // 次の節目よりも先に64歳になる場合は、道の終点を指す。
-  const short = workingYears != null && workingYears > 0 && workingYears < next;
-  const goal = short ? "64歳の年『"+words.destination[0]+"』" :
-    next+"年目『"+words.milestones[next === starts.transfer ? 1 : 2][0]+"』";
-  return first+"を通って、"+goal+"へ向かう一歩です。";
+  return "1年目『"+(firstYearWords ?? words.milestones[0][0])+"』につながる一歩です。";
 }
 
-export function StepGuide({ label, reason, goal, routed }: {
-  label: string; reason: string; goal: string; routed: boolean;
-}) {
+export function Completion({ label, routed }: { label: string; routed: boolean }) {
   // 同じ題でも、方向だけのときは題を完了形にする。
-  const items = routed ? completion[label].split("／") :
+  const items = routed && Object.hasOwn(completion,label) ? completion[label].split("／") :
     [label.replace(/書き出す$/, "書き出した").replace(/置く$/, "置いた").replace(/おく$/, "おいた")
       .replace(/作る$/, "作った").replace(/見る$/, "見た").replace(/確かめる$/, "確かめた")];
-  return <span className="step-guide">
-    <strong>{label}</strong>
-    <small>この一歩がつながる先</small>{goal}
-    <small>ここまでできたら完了</small>
+  return <span className="completion">
     {items.map(item => <span className="step-item" key={item}>{item}</span>)}
-    <small>終わると見えるもの</small>{reason}
   </span>;
+}
+
+export function StepGuide({ label, reason, routed, selected, choose }: {
+  label: string; reason: string; routed: boolean; selected: boolean; choose: () => void;
+}) {
+  return <div className="step-option">
+    <button className="mp-row" aria-pressed={selected} onClick={choose}>
+      <span className="step-guide"><strong>{label}</strong>
+        <small>終わると見えるもの</small>{reason}</span>
+    </button>
+    <details><summary>ここまでできたら完了</summary>
+      <Completion label={label} routed={routed} />
+    </details>
+  </div>;
 }
