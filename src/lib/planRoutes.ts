@@ -18,6 +18,11 @@ function outside(key: Additional, years: number) {
   return year > years ? { kind: "unavailable" as const, reason: "outside" as const, year } : null;
 }
 
+// 全額の何分の一が効くかを三分の一単位で数え、逆算の途中で円や割合を丸めない。
+function upliftThirds(year: number, start: number) {
+  return Math.min(3, Math.max(0, year - start + 1));
+}
+
 export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, edited: number | null = null) {
   const { age, currentIncomeYen: current, incomeGrowthYenPerYear: growth } = input;
   const { actual, constraints, cashflow, reason } = plan;
@@ -49,24 +54,24 @@ export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, e
     if (unavailable) return unavailable;
     if (reaches) return { kind: "reaches" };
     const placed = selected === key && edited !== null && edited > 0 ? edited : null;
-    let sum = 0, max = 0, bindingYear = 0;
+    let weightedThirds = 0, max = 0, bindingYear = 0;
     let earlyYear = 0, residual = 0, residualYear = 0;
     for (const { year, p, missing } of gaps) {
-      if (year >= start) sum += p;
+      weightedThirds += p * upliftThirds(year, start);
       if (missing <= 0) continue;
-      if (!sum && !earlyYear) earlyYear = year;
+      if (!weightedThirds && !earlyYear) earlyYear = year;
       if (earlyYear) {
         // 解なしの場合は年額でなく手取り累積の残り。最大になる最初の年を採る。
         if (placed === null) return { kind: "unavailable", reason: "early", year: earlyYear };
-        const left = missing - sum * placed;
+        const left = missing * 3 - weightedThirds * placed;
         if (left > residual) { residual = left; residualYear = year; }
         continue;
       }
-      const lower = missing / sum;
+      const lower = missing * 3 / weightedThirds;
       if (lower > max) { max = lower; bindingYear = year; }
     }
     if (earlyYear) return { kind: "unavailable", reason: "early", year: earlyYear,
-      remaining: { yen: Math.ceil(residual / 100), year: residualYear } };
+      remaining: { yen: Math.ceil(residual / (100 * 3)), year: residualYear } };
     const required = Math.ceil(max);
     const offered = selected === key && edited !== null ? edited : required;
     return { kind: "uplift", required, bindingYear, offered, difference: Math.max(0, required - offered) };
@@ -80,7 +85,7 @@ export function planRoutes(plan: Plan, input: LifePlanInput, selected?: Route, e
   const plot = Array.from({ length: h + 1 }, (_, year) => year);
   const continued = plot.map(t => point(t, 0));
   const chosen = path && amount !== null && amount > 0 && start <= years ?
-    plot.map(t => point(t, t >= start ? amount : 0)) : [];
+    plot.map(t => point(t, amount * upliftThirds(t, start) / 3)) : [];
   return { kind: reaches ? "reaches" as const : "uplift" as const, enough: target.enough,
     estimates, continued, chosen, option, h };
 }
