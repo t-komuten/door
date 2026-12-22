@@ -19,15 +19,21 @@ const completion: Record<string,string> = {
   "今の仕事で頼まれることを3つ書き出す": "頼まれることを3つ、書き出す",
 };
 
-export function stepGoal(route: Route | undefined, c: Conditions, words: ReturnType<typeof story>, funding: boolean) {
+export function stepGoal(route: Route | undefined, c: Conditions, words: ReturnType<typeof story>,
+  funding: boolean, workingYears?: number | null, firstYearWords?: string | null) {
   if (funding) return "大きな出費の時期と条件を確かめるための一歩です。";
   if (route === "check") return "道を選ぶ前に、これまでの伸びを確かめるための一歩です。確かめた数字で、道の比べ方ができます。";
   if (!route) return c.direction_codes.length && !c.direction_codes.includes("undecided") ?
     "残しておきたい可能性『"+c.direction_codes.map(k => directions[k]).join("、")+"』に向けた一歩です。" :
     "進み方を決める前に、足元の材料を揃える一歩です。";
-  const start = route === "baseline" ? 1 : starts[route];
-  const milestone = words.milestones[start === 1 ? 0 : start === 3 ? 1 : 2];
-  return "選んだ道『"+titles(c)[route]+"』の、"+start+"年目のチェックポイント『"+milestone[0]+"』に向けた一歩です。";
+  const first = "選んだ道『"+titles(c)[route]+"』の、1年目『"+(firstYearWords ?? words.milestones[0][0])+"』";
+  if (workingYears === 1) return first+"に向けた一歩です。";
+  const next = route === "independent" ? starts.independent : starts.transfer;
+  // 次の節目よりも先に64歳になる場合は、道の終点を指す。
+  const short = workingYears != null && workingYears > 0 && workingYears < next;
+  const goal = short ? "64歳の年『"+words.destination[0]+"』" :
+    next+"年目『"+words.milestones[next === starts.transfer ? 1 : 2][0]+"』";
+  return first+"を通って、"+goal+"へ向かう一歩です。";
 }
 
 export function StepGuide({ label, reason, goal, routed }: {

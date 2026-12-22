@@ -68,7 +68,10 @@ try {
     const m = model(s), html = render(Future,s);
     if (!m.income) assert.ok(m.reason && html.includes(m.reason));
     else {
-      for (const text of [m.income.message,m.income.goal,m.income.shortNote,m.income.pill]) if (text) assert.ok(html.includes(text),text);
+      // 仕様変更に伴う更新：共通の年収カードの表示名だけを置換し、本文全文・金額の照合は維持。
+      const message=m.income.message.replaceAll("計算したライン","計算上の目安");
+      for (const text of [message,m.income.goal,m.income.shortNote,m.income.pill]) if (text) assert.ok(html.includes(text),text);
+      assert.doesNotMatch(html,/計算したライン/);
       for (const point of m.grid??[]) assert.ok(html.includes(point.text.replace(/万円$/,"万")));
     }
     assert.equal(html.includes("<svg"),!!m.income?.chart);
@@ -124,7 +127,8 @@ try {
     const html = render(Future,s);
     assert.ok(html.includes(model(s).income.funding.question));
     assert.deepEqual(stageActions(html),Array(data===manual ? 2 : 3).fill("資産を置く"));
-    assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|計算したラインの|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
+    // 仕様変更に伴う更新：資金の問いのときは改称後も到達点を隠す。
+    assert.doesNotMatch(html,/10年後の年収|年後の目標|65歳までの目標|計算したラインの|計算上の目安の|1年後の年収|<svg|mp-grid|987万円|612万円|975万円/);
     assert.equal(html.includes("自分で置いた数字は、そのまま残しています。"),!!Object.keys(data).length);
     if (data===manual) assert.match(html,/752万円/);
   }

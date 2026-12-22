@@ -317,9 +317,8 @@ export default function App() {
               <h1>メールを送りました</h1>
               {resent && <p role="status">もう一度送りました。</p>}
               <p className="lead">{sentTo} にログインリンクを送りました。メールを開いて、リンクを押してください。</p>
-              <p>メールが届かないときは、迷惑メールフォルダを確認してください。見つからなければ、もう一度送れます。</p>
-              <button className="primary" disabled={busy} onClick={sendLink}>もう一度送る</button>
-              <p>メールアドレスを間違えたときは、入れ直せます。</p>
+              <p className="mail-help">メールが届かないときは、迷惑メールフォルダを確認してください。見つからなければ、<span>もう一度送れます。</span></p>
+              <button className="resend" disabled={busy} onClick={sendLink}>もう一度送る</button>
               <button className="mp-link" disabled={busy} onClick={() => {
                 setSentTo(""); setResent(false); setMsg(null);
               }}>メールアドレスを入れ直す</button>

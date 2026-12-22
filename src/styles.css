@@ -428,13 +428,13 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-legend { font-size: .75rem; }
 .mp-legend span::before { content: ""; display: inline-block; width: 18px; border-top: 3px solid #1e2a5a; margin-right: 5px; vertical-align: middle; }
 .mp-legend span:nth-child(2)::before { border-top: 2px dashed #8a93a8; }
-.mp-legend span:nth-child(3)::before { border-top: 2px dotted #e4572e; }
+.mp-legend span:nth-child(3)::before { border-top: 2px dotted #8a93a8; }
 .mp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,92px),1fr)); gap: 6px; margin: 16px 0; }
 .mp-grid > div { border-radius: 14px; background: #eef2fd; padding: 10px 4px; text-align: center; font-size: .8rem; }
 .mp-grid small { margin: 0; font-size: .68rem; }
 .mp-bars > div, .mp-stack { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
 .mp-bars span { background: #5b7bc7; }
-.mp-bars span + span { background: #e4572e; }
+.mp-bars span + span { background: #8a93a8; }
 .mp-bars > div + div span { background: #1e2a5a; }
 .mp-stack { height: 36px; margin: 18px 0; }
 .mp-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
@@ -671,15 +671,21 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .consult [role=alert] p { margin-top: 4px; }
 
 /* 選んだ暮らし、一歩、目安 */
-.link-sent { overflow-wrap: anywhere; }
-.link-sent .mp-link { color: #34519e; text-decoration: underline; background: white; border: 0; padding: 10px 0; }
-.proposal .life-edit { color: #34519e; text-decoration: underline dotted; text-underline-offset: .3em; }
+.link-sent, .entrance, .mp-flow { word-break: auto-phrase; line-break: strict; text-wrap: pretty; overflow-wrap: anywhere; }
+.link-sent .mail-help span, .proposal .life-edit > span, .road-goal p span, .scene-grid span {
+  display: inline-block; max-width: 100%; vertical-align: top;
+}
+.link-sent .lead { color: #5b6172; }
+.link-sent .mail-help { color: #1e2a5a; font-weight: 700; }
+.link-sent .resend { display: block; width: 100%; border: 1px solid #34519e; color: #34519e; padding: 12px;
+  background: transparent; border-radius: 16px; font: inherit; cursor: pointer; }
+.link-sent .mp-link { color: #34519e; text-decoration: underline; background: transparent; border: 0; padding: 10px 0; }
+.proposal .mp-quote.life-edit { color: #1e2a5a; font-weight: 400; }
+.proposal .life-edit > span, .proposal .mp-chip.life-edit { font-weight: 700; color: #34519e; text-decoration: underline dotted; text-underline-offset: .3em; }
 .proposal .progress > div { background: #34519e; }
 .proposal[data-stage=done] .tab-heading::before { display: none; }
 .proposal[data-stage=done] .tab-heading, .done-scenes, .plan-scenes { text-align: center; }
-.celebration { width: 100px; height: 25px; margin: 6px auto 10px; overflow: hidden; }
-.celebration::before { content: ""; display: block; margin: auto; width: 94px; height: 94px;
-  border: 5px dotted #e4572e; border-radius: 50%; }
+.celebration { display: block; width: 100px; margin: 6px auto 10px; fill: #5b7bc7; }
 .plan-badge, .done-scenes > small { display: inline-block; color: #34519e; letter-spacing: .12em; font-weight: 700; }
 .plan-badge { border: 1px solid #8fa3e8; border-radius: 20px; padding: 4px 16px; font-size: .8rem; }
 .done-scenes > small { margin: 18px auto 4px; }
@@ -695,21 +701,24 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .plan-scenes + .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
 :is(.plan-scenes,.done-scenes) + .mp-next :is(h2,p,.mp-quote) { color: inherit; }
 :is(.plan-scenes,.done-scenes) + .mp-next .mp-lead { font-size: 1.12rem; margin-top: 6px; }
-.proposal .plan-details > summary { color: #34519e; padding: 10px 0; margin: 0; text-decoration: underline; }
+.mp-flow .plan-details > summary { color: #34519e; padding: 10px 0; margin: 0; text-decoration: underline; }
 .proposal .road-lead { color: #1e2a5a; font-size: 1.06rem; font-weight: 700; }
+.tab-heading p, .step-guide strong { text-wrap: balance; }
 .road-track { margin-left: 12px; }
+.road h2 + .road-track { margin-top: 16px; }
 .road-stop { position: relative; padding: 0 0 26px 26px; font-size: .9rem; }
 .road-stop:not(:last-child)::after { content: ""; position: absolute; left: -1px; top: 12px; bottom: -12px;
   width: 2px; background: #8fa3e8; }
 .road-stop::before { content: ""; box-sizing: border-box; position: absolute; left: -6px; top: 6px;
   width: 12px; height: 12px; border: 2px solid #5b7bc7; border-radius: 50%; background: white; z-index: 1; }
 .road-stop.here::before { background: #5b7bc7; }
-.road-stop:last-child::before { display: none; }
+.road-stop:has(.road-flag)::before { display: none; }
 .road-stop[data-next=true]::before { background: #e4572e; border: 3px solid white; outline: 2px solid #e4572e;
   width: 18px; height: 18px; left: -9px; top: 4px; }
 .road-stop strong { display: inline-block; margin-bottom: 6px; padding: 1px 10px; font-size: .82rem;
   border: 2px solid #e4572e; border-radius: 18px; }
 .road-flag { width: 24px; position: absolute; left: -6px; top: 0; color: #1e2a5a; z-index: 1; }
+.road-goal .road-flag { position: static; vertical-align: middle; margin-right: 6px; }
 .road h3 { margin: 0; }
 .road-stop .mp-words { margin-top: 6px; font-weight: 700; }
 .road-goal { border-top: 1px solid #8fa3e8; padding-top: 16px; font-size: .88rem; }
@@ -717,6 +726,9 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .proposal .mp-row:has(.step-guide) { border: 1px solid #d8dce8; color: #1e2a5a; margin: 0 0 16px; padding: 16px; }
 .proposal .mp-row[aria-pressed=true]:has(.step-guide) { background: #f6f7fa; }
 .step-guide { font-weight: 400; }
+.step-guide::before { content: ""; float: right; margin: 3px 0 6px 12px; width: 20px; height: 20px;
+  border: 2px solid #34519e; border-radius: 50%; }
+[aria-pressed=true] > .step-guide::before { background: #34519e; box-shadow: inset 0 0 0 4px white; }
 .step-guide strong { display: block; font-size: 1.04rem; line-height: 1.55; }
 .step-guide small { margin: 14px 0 2px; color: #34519e; font-weight: 700; }
 .step-item { display: block; padding-left: 1em; text-indent: -1em; }

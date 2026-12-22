@@ -138,6 +138,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
   function bubble(k: EntranceKey) {
     return <div className="eq-reply">
       <button disabled={!editBubble} onClick={() => open(k)}>
+        {k === "region" && fields.region.codes.includes("greater_tokyo") && "いまの地域: "}
         <FieldStatus field={fields[k]} definition={defs[k]} /> ✎
       </button>
       {notice?.key === k && <FieldNotice message={notice.message} />}
@@ -169,7 +170,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
     {!single && <div className="card"><strong>{copy.hello}</strong><p>{copy.start}</p></div>}
     {!single && log.map(k => <Fragment key={k}>
       {k === "monthly_living" && <p>{copy.divider}</p>}
-      <div className="card"><strong>{questions[k].title}</strong><p>{questions[k].description}</p></div>
+      <div className="card"><strong>{questions[k].title}</strong>{k !== "region" && <p>{questions[k].description}</p>}</div>
       {hasAnswer(fields[k]) ? bubble(k) :
         <div className="eq-reply"><button disabled={!editBubble} onClick={() => open(k)}>
           {k === "age" ? "入れずに進みました" : "飛ばしました"} ✎</button></div>}
@@ -188,7 +189,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
             <div className="eq-reply"><button disabled={!editable} onClick={() => set(reconsider(s))}>
               {details} {s.abroad && draftText(s.abroad, defs.education_abroad)} ✎</button></div>
           </>}
-          <h2>{q.heading}</h2><p>{q.description}</p>
+          <h2>{q.heading}</h2>{key !== "region" && <p>{q.description}</p>}
         </>}
         {review ? <>
           {bubble(key)}

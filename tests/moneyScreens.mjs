@@ -46,14 +46,20 @@ try {
     assert.doesNotMatch(summary,/仮案から、計画を完成させる|届き方を考える/);
     const m = moneySummary(initial, "2026-01");
     for (const html of [summary, breakdown]) {
-      assert.ok(html.includes(m.assets.forecast.text));
+      // 仕様変更に伴う更新：未回答ならまとめの予測額だけを伏せ、内訳と明示0円では金額を維持。
+      if (html === summary) {
+        assert.ok(html.includes("まだ答えていない") && !html.includes(m.assets.forecast.text));
+        assert.ok(render({...initial,profile:{...initial.profile,monthly_saving_yen:0}}).summary.includes(m.assets.forecast.text));
+      } else assert.ok(html.includes(m.assets.forecast.text));
       assert.doesNotMatch(html, /mp-bars|これまでの伸び/);
       if (m.income) assert.ok(html.includes(m.income.goal) && html.includes(m.income.required));
     }
     // 仕様変更に伴う更新：暮らしの挿絵もSVG。従来のグラフと段差だけを明示的に検査。
     assert.equal(summary.includes('<svg class="mp-chart"'), age !== null && age < 65);
     assert.equal(breakdown.includes("60歳以降の収入"), age !== null && age < 60);
-    assert.equal(summary.includes("計算したラインの64歳の年"), age >= 56 && age < 65);
+    // 仕様変更に伴う更新：詳細内も「計算上の目安」に統一し、64歳の終点を維持。
+    assert.doesNotMatch(summary,/ライン/);
+    assert.equal(summary.includes("計算上の目安の64歳の年"), age >= 56 && age < 65);
     if (age >= 51 && age < 60) assert.equal(summary.match(/<svg class="mp-chart".*?<\/svg>/s)?.[0].match(/<path d="[^"]+V/g)?.length, 2);
     if (age === null) assert.doesNotMatch(breakdown, /mp-stack/);
     if (age === 40) {
@@ -100,7 +106,8 @@ try {
           if (rows.length) assert.ok(rows[0].includes(current_income_yen ? "500万円" : "0円"));
         }
         if (current_income_yen === null && assumptions.monthlyLivingYen !== undefined)
-          assert.doesNotMatch(screens.summary, /足りないものを1つだけ聞く/);
+          // 仕様変更に伴う更新：改称後も退職後に不要な1問を出さない。
+          assert.doesNotMatch(screens.summary, /足りないものを1つだけ聞く|まだ答えていない質問に、1つだけ答える/);
       }
     }
     const zeros = render({ ...ordinary, profile: { ...EMPTY_PROFILE, age },
@@ -123,13 +130,22 @@ try {
 
   const row = (field_key,choice_codes=[],state="confirmed") => ({field_key,choice_codes,state,origin:"direct",version:1});
   const { PlanRoad, roadLead } = await server.ssrLoadModule("/src/components/PlanRoad.tsx");
-  const { scenesFor } = await server.ssrLoadModule("/src/components/PlanScenes.tsx");
+  const { scenesFor, MissingBudgets } = await server.ssrLoadModule("/src/components/PlanScenes.tsx");
   const { FIELD_CODE_RULES } = await server.ssrLoadModule("/src/lib/fieldStates.ts");
   const { planRoutes, routeFigures } = await server.ssrLoadModule("/src/lib/planRoutes.ts");
   const { conditions, flow, verdict } = await server.ssrLoadModule("/src/lib/provisionalPlan.ts");
   const { StepGuide, stepGoal } = await server.ssrLoadModule("/src/components/StepGuide.tsx");
   const { story, fundingSteps } = await server.ssrLoadModule("/src/lib/planWords.ts");
   const model = (...fieldStates) => moneySummary({...empty,fieldStates},"2026-01");
+  // 複数の未定額は各1文。否定、未選択、明示0円には足さない。
+  const omissionsText = m => renderToStaticMarkup(createElement(MissingBudgets,{m}));
+  const missingText="は、金額がまだ決まっていないため、この目安には入っていません。";
+  assert.equal(omissionsText(model(row("wish_travel",["yearly_1"]),row("wish_oldage",["rural_slow"]))),
+    "<p>旅行"+missingText+"</p><p>老後のゆとり"+missingText+"</p>");
+  assert.equal(omissionsText(model(row("wish_travel",["no_travel"]))),"");
+  assert.equal(omissionsText(model(row("housing",["stay_current"]))),"<p>住まい"+missingText+"</p>");
+  assert.equal(omissionsText(moneySummary({...empty,assumptions:{housingRent:{currentHomeMonthlyYen:0}},
+    fieldStates:[row("housing",["stay_current"])]},"2026-01")),"");
   const omissions = ["not_buy","no_travel","no_children","not_applicable","nothing","other"];
   for (const key of ["housing","wish_car","wish_travel","wish_education","wish_oldage","wish_big"]) {
     for (const code of FIELD_CODE_RULES[key].codes) {
@@ -156,8 +172,9 @@ try {
     fieldStates:[row("age"),row("monthly_living"),row("income_after_60",["keep"]),...many]},"2026-01");
   const m = sample(40);
   const c = conditions(m.f.route);
+  // 仕様変更に伴う更新：T1の説明をまとめと必要な年収の両方で固定。
   assert.match(render({...ordinary,profile:{...ordinary.profile,current_income_yen:5000000}}).summary,
-    /金額は、上の暮らしをもとにした、おおよその目安です。<\/small><small>月額は、毎月の暮らしにかかるお金の目安です。必要年収は、税金や社会保険料を差し引く前の額面で、家の購入など毎月ではない大きな支出も含めて計算しているため、月額の12倍とは一致しません。/);
+    /金額は、上の暮らしをもとにした、おおよその目安です。<\/small><small>必要な年収は、税金や社会保険料を引く前の金額です。毎月ではない大きな支出も含むため、月額の12倍とは違う額になります。/);
   const missing=model();
   assert.equal(roadLead(planRoutes(missing.result,missing.input),"baseline",c),null);
   const reached=sample(40,9000000);
@@ -177,7 +194,12 @@ try {
     if (age>55 || growth===null) assert.equal(lead,null);
     else assert.match(lead,r.kind==="reaches"?/望む暮らしに届く見込みです。/:/まだ届かない見込みです。/);
     const road=renderToStaticMarkup(createElement(PlanRoad,{m:plan,marks:flow(plan).marks,figures:routeFigures(plan.result,plan.input,r)}));
-    assert.match(road,/その暮らしの中身：家を買って暮らす、二つの拠点で暮らす、年に1回、旅に出るほか/);
+    // 仕様変更に伴う更新：区切り、旗の位置、未選択時の付記と代替表示の除外。
+    assert.match(road.replace(/<\/?span>/g,""),/その暮らしの中身：家を買って暮らす／二つの拠点で暮らす／年に1回、旅に出る ほか/);
+    const incomeRoad=renderToStaticMarkup(createElement(PlanRoad,{m:plan,marks:flow(plan).marks,figures:null,income:true}));
+    assert.match(incomeRoad,/今の仕事を続けた見込み.*road-track.*road-goal.*road-flag.*月額の12倍とは違う額になります。/s);
+    assert.doesNotMatch(incomeRoad,/ライン|今月の一歩は|計算上の目安/);
+    assert.equal(incomeRoad.match(/road-flag/g).length,1);
     assert.equal(road.match(/次はここ/g).length,1);
     assert.equal(road.match(/road-flag/g).length,1);
     if(age>55) {
@@ -185,10 +207,18 @@ try {
       assert.equal(road.match(/・64歳の年/g).length,1);
     }
   }
-  for (const [key,year] of [["baseline",1],["internal",1],["combo",1],["transfer",3],["independent",5],["check",null]]) {
+  // 仕様変更に伴う更新：全て1年目を経由し、3・5年目または64歳の終点へ。
+  for (const [key,year] of [["baseline",3],["internal",3],["combo",3],["transfer",3],["independent",5],["check",null]]) {
     const words=story(key,[],false,"10年目の仕事",0);
     const goal=stepGoal(key,c,words,false);
-    if(year) assert.ok(goal.includes(year+"年目のチェックポイント『"+words.milestones[[1,3,5].indexOf(year)][0]+"』"));
+    if(year) {
+      assert.ok(goal.includes("1年目『"+words.milestones[0][0]+"』を通って、"+year+"年目『"+words.milestones[[1,3,5].indexOf(year)][0]+"』へ向かう一歩です。"));
+      const short=story(key,[],false,"64歳の年の仕事",0);
+      assert.ok(stepGoal(key,c,short,false,year-1).includes("64歳の年『"+short.destination[0]+"』へ向かう一歩です。"));
+      const one=stepGoal(key,c,short,false,1,"本人の言葉");
+      assert.match(one,/1年目『本人の言葉』に向けた一歩です。$/);
+      assert.doesNotMatch(one,/3年目|5年目|通って/);
+    }
     else assert.match(goal,/道を選ぶ前に、これまでの伸びを確かめる/);
     for(const [label,reason] of words.steps) {
       const html=renderToStaticMarkup(createElement(StepGuide,{goal,label,reason,routed:true}));
@@ -238,7 +268,8 @@ try {
       assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上げる置き方では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
         "まず、この時期のお金をどう用意するかを見ます。</p>" + (summary ? "<p>" + premise + "</p>" : "") + "<p>" + full + "</p>"));
       // 仕様変更に伴う更新：資金繰りの車の挿絵と詳細グラフを区別。
-      assert.doesNotMatch(html,/3,220万|32,142,858|計算したラインの10年目|計算したラインの64歳の年|mp-pill|mp-grid|<svg class="mp-chart"|<table|おすすめ|推奨/);
+      // 仕様変更に伴う更新：改称後も資金の問いでは到達点を表示しない。
+      assert.doesNotMatch(html,/3,220万|32,142,858|計算したライン|計算上の目安の10年目|計算上の目安の64歳の年|mp-pill|mp-grid|<svg class="mp-chart"|<table|おすすめ|推奨/);
       for (const b of buttons(html)) assert.doesNotMatch(b,/借りる|収入のあて|約780万円|mp-result|mp-amount/);
     }
     const chips = screens.summary.split(full+"</p>")[1].split("</div>")[0];
@@ -262,7 +293,9 @@ try {
     assert.match(summary,/<span>必要な年収<\/span><\/div><div class="mp-grid">/);
     assert.equal(occurrences(summary,">約750万</"),2);
     assert.doesNotMatch(summary.replace(/<svg.*?<\/svg>/gs,""),/#e4572e|gap-amount|gap-legend/);
-    assert.match(summary,/<svg class="mp-chart".*?stroke="#e4572e".*?<\/svg>/s);
+    // 仕様変更に伴う更新：目安とグラフは詳細内。必要額の線は灰色、終点は右揃え。
+    assert.match(summary,/<details class="plan-details"><summary>根拠とグラフを見る<\/summary>.*計算上の目安の10年目.*<svg class="mp-chart".*?stroke="#8a93a8" stroke-dasharray="3 4".*?text-anchor="end">10年目<\/text>.*?<\/svg>.*?mp-grid.*?<\/details>/s);
+    assert.doesNotMatch(summary,/#e4572e/);
     for (const html of [summary,breakdown]) for (const b of buttons(html))
       assert.doesNotMatch(b,/約750万円|約710万円|mp-result|mp-amount|働く年数|生涯に必要なお金/);
   }
@@ -326,21 +359,26 @@ try {
   const only = render(house,{onBreakdown:noop}).summary;
   assert.doesNotMatch(only,/ほかにも、/);
   assert.equal(occurrences(only,"合計に入れていないものがあります。根拠を見ると分かります。"),1);
+  // 仕様変更に伴う更新：既存の一歩があるときは改称後の空表示も出さない。
   for (const nextStep of [{month:"2026-01"},{text:"一歩"},{month:"bad",text:"一歩"}]) {
-    assert.doesNotMatch(render({...empty,assumptions:{nextStep}}).summary,/まだ置いていません/);
+    assert.doesNotMatch(render({...empty,assumptions:{nextStep}}).summary,/まだ置いていません|今月の一歩は、まだ決めていません/);
   }
   const assets = {...ordinary,profile:{...ordinary.profile,current_assets_yen:1000000},
     assumptions:{...ordinary.assumptions,targetAssetsYen:2000000,annualReturnRate:0}};
+  // 仕様変更に伴う更新：未回答と0円を区別し、明示0円で従来の比率・差額を維持。差は灰色。
+  assert.doesNotMatch(render(assets).summary,/mp-bars|いまのペースの見込み/);
+  assets.profile.monthly_saving_yen=0;
   const bars = render(assets).summary;
   assert.match(bars,/class="mp-bars".*?width:50%.*?width:50%.*?width:100%/);
   assert.match(bars,/目標を直す・外す/);
   const css = readFileSync("src/styles.css","utf8");
-  assert.match(css,/\.mp-bars span \+ span\s*\{\s*background: #e4572e;/);
+  assert.match(css,/\.mp-bars span \+ span\s*\{\s*background: #8a93a8;/);
   assert.doesNotMatch(css,/\.mp-[^{]+\{[^}]*\scolor:\s*#e4572e/);
   for (const current_assets_yen of [0,2000000,2500000]) {
     const html = render({...assets,profile:{...assets.profile,current_assets_yen}}).summary;
     assert.match(html,current_assets_yen === 0 ? /mp-bars.*?width:0%.*?width:100%/ : /mp-bars.*?width:100%.*?width:0%/);
-    assert.equal(html.includes("オレンジが差です。"),current_assets_yen === 0);
+    assert.doesNotMatch(html,/オレンジが差です。/);
+    assert.equal(html.includes("いまのペースの見込みとの差は"),current_assets_yen === 0);
   }
   for (const monthly_saving_yen of [5000,0,null,"bad"]) {
     const saving = render({...assets,profile:{...assets.profile,monthly_saving_yen},fieldStates:[row("monthly_saving",[],"unconfirmed")]});

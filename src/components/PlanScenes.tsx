@@ -133,10 +133,25 @@ export function PlanScenes({ m, done = false }: { m: MoneySummary; done?: boolea
     <div className="scene-grid">{scenes.map(({ key, code, title, text }) =>
       <div key={key+code}>
         <Illustration category={key} code={code} />
-        <h3>{title}</h3>{text && <p>{text}</p>}
+        <h3>{title.split(/(?<=老後は)/u).map((part,i) => <span key={i}>{part}</span>)}</h3>
+        {text && <p>{text.split(/(?<=、|。)/u).map((part,i) => <span key={i}>{part}</span>)}</p>}
       </div>)}</div>
   </>;
 }
+
+// 家賃・今の家の費用は予算欄とは別。購入時期だけの未定や明示0円とは区別する。
+export function budgetMissing(m: MoneySummary, wish: MoneySummary["wishes"][number]) {
+  const home = m.f.housing;
+  return wish.budget || (wish.key === "housing" && home.marks.includes("amount_unreflected") &&
+    (home.codes.includes("rent") || home.codes.includes("stay_current")));
+}
+
+export function MissingBudgets({ m }: { m: MoneySummary }) {
+  return <>{m.wishes.filter(w => w.excluded && budgetMissing(m,w)).map(w =>
+    <p key={w.key}>{w.label}は、金額がまだ決まっていないため、この目安には入っていません。</p>)}</>;
+}
+
+export const incomeNote = "必要な年収は、税金や社会保険料を引く前の金額です。毎月ではない大きな支出も含むため、月額の12倍とは違う額になります。";
 
 export function Estimate({ m, route, required = m.income?.required, children }: {
   m: MoneySummary; route?: string; required?: string | null; children?: ReactNode;
@@ -149,7 +164,7 @@ export function Estimate({ m, route, required = m.income?.required, children }: 
     {!required && <p>必要な年収　{m.income?.covered || "まだ"}</p>}
     {route && <p>選んだ道：{route}{current !== null && <>（いまの年収 {moneyText(current,true)}）</>}</p>}
     {monthly !== null && <small>金額は、上の暮らしをもとにした、おおよその目安です。</small>}
-    {monthly !== null && required && <small>月額は、毎月の暮らしにかかるお金の目安です。必要年収は、税金や社会保険料を差し引く前の額面で、家の購入など毎月ではない大きな支出も含めて計算しているため、月額の12倍とは一致しません。</small>}
+    {monthly !== null && required && <small>{incomeNote}</small>}
     {children}
   </section>;
 }
