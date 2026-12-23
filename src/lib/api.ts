@@ -1,4 +1,4 @@
-import { coachHistory } from "./coachCheck";
+import { coachHistory, inspectReflection, type ReflectionInput } from "./coachCheck";
 import type { CoachMaterials } from "./coachMaterials";
 import type { CoachTopic } from "./coachPlan";
 import { prepareDocument } from "./documentFile";
@@ -36,4 +36,12 @@ export async function coach<T extends CoachTopic>(
     history: coachHistory(history).map(({ role, text }) => ({ role, text })),
   });
   return result;
+}
+
+// チャットの表示可否とは独立。材料の提示後に本人がAIを選んだ場合だけ呼ぶ。
+export async function reflectionDraft(submit: Submit, reflection: ReflectionInput, idempotencyKey: string) {
+  const { result } = await invoke<{result: unknown}>(submit, "coach", {
+    topic: "reflection", reflection, consent: true, idempotencyKey,
+  });
+  return inspectReflection(result, reflection);
 }

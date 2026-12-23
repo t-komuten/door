@@ -1,3 +1,6 @@
+import { GoalArea } from "./components/GoalArea";
+import { goalService, type GoalService } from "./lib/goals";
+import { localMonth } from "./lib/moneySummary";
 import { PlanHistory, useBack } from "./components/PlanHistory";
 import { SESSION_EXPIRED, sessionGuard } from "./lib/submission";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -33,6 +36,7 @@ function TabIcon({ id }: { id: TabId }) {
     summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="m9 14 2 2 4-4" /></>),
     future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
     me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
+    actions: (<><rect x="4" y="3" width="16" height="18" rx="3" /><path d="m8 11 3 3 5-6M8 17h8"/></>),
     money: (<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>),
   };
   return (
@@ -44,9 +48,19 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 type Entrance = { first?: boolean; mode: Mode; question?: Question };
-type Loaded = { consultation: Consultation; conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Loaded = { goals: GoalService; consultation: Consultation; conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ snapshot, client, now, careers, documents, saveText, conversation, consultation }: Loaded) {
+function Plan({ goals, snapshot, client, now: initialNow, careers, documents, saveText, conversation, consultation }: Loaded) {
+  const [now, setNow] = useState(initialNow);
+  useEffect(() => {
+    const update = () => {
+      const date = new Date();
+      if (localMonth(date) !== localMonth(now)) setNow(date);
+    };
+    const timer = setInterval(update,60000);
+    window.addEventListener("focus",update);
+    return () => { clearInterval(timer); window.removeEventListener("focus",update); };
+  },[now]);
   const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
   const [trail, setTrail] = useState<TabId[]>(["summary"]);
@@ -79,9 +93,12 @@ function Plan({ snapshot, client, now, careers, documents, saveText, conversatio
   </nav>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
-    case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
+    case "actions":
+    case "summary": return <GoalArea key={localMonth(now)} {...{goals,snapshot,now,tabs}} actions={tab==="actions"} usage={conversation.usage}>
+      {entry => <PlanSummary {...props} reflectionEntry={entry} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
-      onQuestion={question => open({ mode: "review", question })} />;
+      onQuestion={question => open({ mode: "review", question })} />}
+    </GoalArea>;
     case "money": return <MoneyBreakdown {...props} onSummary={() => go("summary")} />;
     case "future": return <Future {...props} />;
     case "me": return <Me {...props} saveText={saveText} careers={careers} />;
@@ -203,7 +220,7 @@ export default function App() {
         return entranceReply(raw, entranceAmounts(topic.entrance.answers, history));
       } : null,
     };
-    setLoaded({ snapshot: result.data.snapshot, consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
+    setLoaded({ snapshot: result.data.snapshot, goals:goalService(db,userId,submit,client), consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }

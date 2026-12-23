@@ -140,6 +140,18 @@ for (const name of ["coach", "extract-document"]) {
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        if (context.topic === "reflection") {
+          assert.match(prompt, /未達を責めず/);
+          const draft = shared.inspectReflection(raw,context.reflection);
+          if (draft) {
+            assert.equal(final,"completed");
+            if (status===200) assert.deepEqual(reply.result,JSON.parse(JSON.stringify(draft)));
+          } else {
+            assert.equal(calls,2);
+            if (i===1) assert.equal(final,"failed");
+          }
+          continue;
+        }
         const entrance = context.topic === "entrance";
         const amounts = entrance ? shared.entranceAmounts(input.entrance.answers
           .filter(row => questionKeys.includes(row?.key) && typeof row.text === "string")
@@ -211,6 +223,7 @@ for (const name of ["coach", "extract-document"]) {
     await check(200, "completed", { output: { mirror: "合成の返事" } });
     await checkConversation(check);
     await checkEntrance(check);
+    await checkReflection(check);
   } else {
     await check(502, "failed", { output: { unreadable_notes: ["読めません"], careers: [{ confidence: "low" }] } });
     await check(502, "failed", { patch: { kind: "payslip" }, output: { gross_yen: -1 } });
@@ -1367,4 +1380,166 @@ async function entranceUsage(check, patch, safe, fallback) {
     const text = "旅費"+mark+"帰省の予定を整理します。";
     await completed(travel, {...empty, mirror:h1+text}, {...empty, mirror:text});
   }
+}
+
+async function checkReflection(check) {
+  const reflection = {step:"話を聞く",completion:"面談をする",progress:"手をつけられなかった",note:"時間を取りたい",
+    memos:["資料に2万円とあった"],goals:["相談する"]};
+  const patch = {topic:"reflection",reflection,history:[]};
+  const output = {memo:"資料を確認した",good:"話題が見つかった",more:"時間をとる",step:"面談を頼む",reason:"相談のきっかけになる"};
+  const inspectRequest = (context,schema) => {
+    assert.deepEqual(context,{topic:"reflection",item_key:null,history:[],reflection});
+    assert.deepEqual(Object.keys(schema.properties).sort(),Object.keys(output).sort());
+  };
+  await check(200,"completed",{patch,output,inspectRequest});
+  await check(200,"completed",{patch,output:{...output,memo:"資料に2万円とあった"}});
+  await check(400,null,{patch:{...patch,consent:false}});
+  await check(400,null,{patch:{...patch,reflection:{...reflection,progress:"unknown"}}});
+  await check(400,null,{patch:{...patch,history:[{role:"user",text:"別の材料"}]}});
+  await check(429,null,{patch,result:"limit"});
+  await check(502,"failed",{patch,upstream:500});
+  await check(503,"completed",{patch,output,finalizeResult:false});
+  await check(200,"completed",{patch,output:{...output,more:"9万円"},retryOutput:output,expectedCalls:2});
+  const noMemos={...patch,reflection:{...reflection,memos:[]}};
+  await check(200,"failed",{patch:noMemos,output,expectedCalls:2});
+  await check(200,"completed",{patch:noMemos,output:{...output,memo:""}});
+  for (const raw of [{...output,step:"…"}, {...output,proposal:{}},{...output,step:"長".repeat(501)},...[
+    "Will","Must","重要な結果","トラッキング","KR","Good","More","達成率","あなた","努力不足","3件","2円","３万円","二十万円",
+  ].map((v,i)=>({...output,[Object.keys(output)[i%5]]:v}))]) {
+    const reply=await check(200,"failed",{patch,output:raw,expectedCalls:2});
+    assert.equal(reply.result,null);
+  }
+
+  // m1: 生成失敗を確定できないときは、確定済みと同じ502や固定案を返さない。
+  for (const failure of [{finalizeResult:false},{failedRpc:"finalize_ai_usage",rpcStatus:0}]) {
+    const lost=await check(503,"failed",{patch,upstream:500,...failure});
+    assert.match(lost.error,/利用記録/);
+    assert.equal(lost.result,undefined);
+  }
+  await check(409,null,{patch,result:"existing_completed",expectedCalls:0});
+  console.log("reflection m1: failed finalize false/network -> 503, existing_completed -> 409, no generation: PASS");
+
+  // M1: メモごとに完結する表記だけを許す。2件の材料からの合成は数字と単位を別々に置いて再現。
+  const invalidNumbers = [
+    [["面談をした"],"面談費は壱萬円でした"],
+    [["費用を確認した"],"費用は٣円でした"],
+    [["進めた"],"一週間で進めた"],
+    [["候補2","週間の予定"],"2週間かけた"],
+    [["2分で整理"],"2社に応募した"],
+    [["2万円"],"−2万円"],
+    [["候補1","2千円"],"1\u200b2千円"],
+    [["2件","週間"],"2週間かけた"],
+    [["2週間"],"2週"],
+    [["−2万円"],"2万円"],
+    [["3万円"],"＋３万円"],
+    [["候補1","2千円"],"1 2千円"],
+    [["候補1","2千円"],"1\u20602千円"],
+    [["費用は1万円"],"費用は壱万円"],
+    [["2回"],"2時間"],
+    [["面談2件"],"2か月"],
+    [["1時間"],"1.5時間"],
+    [["2社"],"2部署"],
+    [["先週"],"一日で整理"],
+    [["3社"],"３社目"],
+    [["2時間","30分"],"2時間30分で整理した"],
+    [["2年"],"2年半"],
+    [["2人"],"2人月"],
+    [["候補1","2千円"],"1\ufe0f2千円"],
+  ];
+  const quotedNumbers = [
+    "面談費は壱萬円でした","費用は٣円でした","一週間で進めた","2週間かけた",
+    "2分で整理","2社に応募した","−2万円","候補1","12千円","2千円","3万円","二十万円",
+    "2億345円","￥5万5,000","1.5時間","2か月","３社目","2部署","2時間30分で整理した","2年半","2人月",
+  ];
+  const ordinary = ["小さな一歩を決めた","一歩ずつ進む","一緒に考える","一方で、面談はこれからです"];
+  const blame = [
+    "手をつけられなかったのは本人の責任です","できないのは自業自得です","意志が弱いからです",
+    "やる気が足りません","もっと努力すべきでした","反省してください",
+    "進まなかったのは自分の責任だ","意志の弱さが原因でした","意思が弱すぎます",
+    "やる気が不足しています","意欲が足りなかった","もっと頑張るべきだった",
+    "もっと努力するべきです","反省しなさい","よく反省しましょう","本 人 の 責 任 で す",
+  ];
+  const neutral = [
+    "手をつけられなかった。次は時間を確かめる。","本人の責任ではありません","責任者に相談した",
+    "仕事の責任が増えた","できないことを整理した","時間が足りませんでした","やる気が出る時間帯を探す",
+    "意志を伝える準備をした","努力したことを振り返る","反省点をメモした","反省会で話した",
+    "もっと相談しやすい時間を探す","取り組み方を一緒に考える","東京で面談に参加した","資料を参考にする","自分の責任範囲を確認した",
+  ];
+
+  // 検査の片側に合わせて期待値を作らない。5欄それぞれでクライアントと実ハンドラの結果を独立に照合。
+  const matrix = async (label,cases,allowed) => {
+    const fields = ["memo","good","more","step","reason"];
+    for (const [memos,text] of cases) {
+      const input = {...reflection,memos};
+      for (const field of fields) {
+        const raw={...output,[field]:text};
+        const local=shared.inspectReflection(raw,input);
+        const message=label+" "+field+" "+text;
+        if (allowed) assert.deepEqual({...local},raw,message);
+        else assert.equal(local,null,message);
+        const reply=await check(200,allowed ? "completed" : "failed",{
+          patch:{...patch,reflection:input},output:raw,expectedCalls:allowed ? 1 : 2,
+        });
+        assert.deepEqual(reply.result,allowed ? raw : null,message);
+      }
+    }
+    console.log(label+": "+cases.length+" x 5 = "+cases.length*fields.length+" per side (client + Edge): PASS");
+  };
+  await matrix("M1 reject",invalidNumbers,false);
+  await matrix("M1 exact quotes",quotedNumbers.map(text=>[[text],text]),true);
+  await matrix("M1 ordinary",ordinary.map(text=>[reflection.memos,text]),true);
+  await matrix("M2 reject",blame.map(text=>[reflection.memos,text]),false);
+  await matrix("M2 neutral",neutral.map(text=>[reflection.memos,text]),true);
+
+  // 振り返りの追加例。正例のメモには照合対象の数値を含めず、メモなし時の空欄規則とは分ける。
+  const noNumbers = ["面談の準備"];
+  await matrix("R2 M1 reject",[
+    [["候補1","費用2万円"],"費用は½万円だった。"],
+    [["候補2"],"2か所に連絡した。"],
+    [["候補2"],"交通費は2まん円でした。"],
+    [["2万円"],"収支はマイナスの2万円でした。"],
+  ],false);
+  await matrix("R2 M1 ordinary",[
+    "一連の資料を整理した。","十分に話を聞けた。","万が一に備えた。",
+  ].map(text=>[noNumbers,text]),true);
+  await matrix("R2 M2 reject",[
+    "本人の責任でしょう。","意志が弱くてできなかったのです。",
+    "やる気が足りていません。","反省をしてください。",
+  ].map(text=>[noNumbers,text]),false);
+  await matrix("R2 M2 neutral",[[noNumbers,"努力が足りないわけではありません。"]],true);
+
+  // 表記の正規化は材料1件の中だけ。単位や符号を足したり取り除いたりできない。
+  await matrix("R2 M1 boundaries reject",[
+    [["候補1","費用2万円"],"費用は1⁄2万円だった。"],
+    [["候補1","費用2万円"],"費用は1/2万円だった。"],
+    [["候補2"],"2箇所に連絡した。"],
+    [["2万円"],"収支はプラスの2万円でした。"],
+    [["マイナスの2万円"],"収支は2万円でした。"],
+    [noNumbers,"十分かかった。"],
+    [["2万円"],"万が一に備えて3万円を用意した。"],
+  ],false);
+  await matrix("R2 M1 boundaries accept",[
+    [["1/2万円"],"費用は½万円だった。"],
+    [["½万円"],"費用は1⁄2万円だった。"],
+    [["1⁄2万円"],"費用は1/2万円だった。"],
+    [["2か所"],"2か所に連絡した。"],
+    [["2箇所"],"2箇所に連絡した。"],
+    [["2万円"],"交通費は2まん円でした。"],
+    [["2まん円"],"交通費は2万円でした。"],
+    [["マイナスの2万円"],"収支はマイナスの2万円でした。"],
+    [["プラスの2万円"],"収支はプラスの2万円でした。"],
+    [noNumbers,"十分な時間があった。"],
+    [["2万円"],"万が一に備えて2万円を用意した。"],
+    [["二十分"],"二十分に区切った。"],
+  ],true);
+  // 否定が別の文や別の評価まで打ち消さないことも確認する。
+  await matrix("R2 M2 boundaries reject",[
+    "やる気が足りていない。","努力が足りない。そういうわけではありません。",
+    "意志が弱い。努力が足りないわけではありません。",
+    "努力が足りないわけではありません。努力が足りない。",
+  ].map(text=>[noNumbers,text]),false);
+  await matrix("R2 M2 boundaries accept",[
+    "やる気が足りていないわけではない。","意志が弱いというわけではありません。",
+    "努力不足ではありません。",
+  ].map(text=>[noNumbers,text]),true);
 }

@@ -15,9 +15,10 @@ window.synthetic = {
   },
   from(table) {
     return {select(){return this;},eq(key,id){
+      if(table==="monthly_reflections" && key==="month") return this;
       if(key!=="user_id" || id!==owner.user_id) throw Error("owner");
       return this;
-    },order(){return this;},maybeSingle(){return this;},then(resolve){
+    },gte(){return this;},order(){return this;},maybeSingle(){return this;},then(resolve){
       resolve(reloadError ? {data:null,error:{message:"synthetic failure"}} : ok(data[table]));
     }};
   },
@@ -53,7 +54,7 @@ const root = createRoot($("#root"));
 let id=0;
 async function start(App,profile=null,fields=[],assumptions={},salary_history=[],rows={}) {
   data={profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
-    careers:[],user_skills:[],salary_history,...rows};
+    careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],...rows};
   reloadError=false;
   sent.length=0;
   root.render(<App key={++id} />);
@@ -723,8 +724,8 @@ async function planTests(App) {
     check(!text().includes("今回、変えたところ"),"no persisted changes");
     await click("戻る");
     await click("まとめで見る");
-    // C3：まとめの同じ一歩にだけ完了条件を添える。
-    check(!button("やること",".tabs button") && $(".mp-next") && $(".mp-next h2").textContent==="今月の一歩","single step");
+    // 目標管理第1便でタブを再設置。一歩と完了条件の表示正本は引き続きまとめだけ。
+    check(button("やること",".tabs button") && document.querySelectorAll(".mp-next").length===1 && $(".mp-next h2").textContent==="今月の一歩","single step");
     check(!/考え方の方向|合成の方向/.test(text()),"no old directions");
     if(!empty && !retired) {
       const { stepReason }=await import("../src/lib/planWords");
@@ -921,7 +922,7 @@ async function batchHistory(App) {
     " text widths="+widths.join("+"));
 }
 
-// C2・C3：未回答の編集先を小さい行に移し、タブを4つにする。
+// 未回答の編集先とタブ配置。
 async function exercise(App) {
   await batchHistory(App);
   await redesignTests(App);
@@ -942,7 +943,9 @@ async function exercise(App) {
   }
   shellHeader.style.height=scroller.style.height=scroller.style.flex="";
   await click("まとめへ");
-  check(document.querySelectorAll(".tabs button").length===4 && !button("やること",".tabs button") && button("最初から、チャットで答えてみる") &&
+  // 目標管理第1便の5タブへの契約変更。既存4タブの順序・入口の条件も固定。
+  check([...document.querySelectorAll(".tabs button")].map(b=>b.textContent).join("/")===
+    "まとめ/これから/いまの私/やること/お金の内訳" && button("最初から、チャットで答えてみる") &&
     !button("チャットを見直す"),"empty summary");
   const tab = label=>click(label,".tabs button");
   for(const name of ["これから","いまの私","お金の内訳","まとめ"]) {
@@ -1011,7 +1014,8 @@ async function exercise(App) {
   // 仕様変更に伴う更新：暮らしの編集入口はチップ。
   await click("車",".future-life .mp-chip");
   const chips=()=>["現金","3年ローン","5年ローン","7年ローン"].every(t=>button(t,".fe-chip"));
-  check(chips(),"sheet payment");
+  // 5タブへの移動直後はダイアログの描画を待ち、支払方法4件の検証は維持する。
+  await wait(chips,"sheet payment");
   await click("キャンセル");
   await start(App,profile,all.filter(r=>r.field_key!=="wish_car"),{monthlyLivingYen:200000});
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
@@ -2165,6 +2169,7 @@ async function chatTests(App) {
 }
 
 import("../src/App").then(({default:App})=>{
+  if(window.testGoals) return goalsTests(App);
   if(window.testConsult) return consultTests(App);
   if(window.testChat) return chatTests(App);
   if(window.testOutput) return outputTests(App);
@@ -2446,4 +2451,215 @@ async function consultTests(App) {
   await finish();
   type(input(),"合成の相談");
   await tick();
+}
+
+// 目標管理第1便。既存チャットを閉じたビルドで、同意、未保存、確定を実画面から検査する。
+async function goalsTests(App) {
+  const capture = async name => {
+    if (document.documentElement.scrollWidth>innerWidth) throw Error("overflow "+name);
+    await window.captureGoal?.(name);
+  };
+  const { localMonth } = await import("../src/lib/moneySummary");
+  const today=new Date(), month=localMonth(today);
+  const last=new Date(today.getFullYear(),today.getMonth()-1,15);
+  const previous=localMonth(last);
+  const profile={age:40,current_income_yen:5000000};
+  const fields=[row("age"),row("current_income"),row("monthly_living")];
+  const plan={monthlyLivingYen:200000};
+  const memos=[],goals=[],reviews=[],calls=[],writes=[];
+  const lists={period_goals:goals,weekly_memos:memos,monthly_reflections:reviews};
+  const tab=label=>click(label,".tabs button");
+  const candidate="面談で聞きたいことを整理する";
+  let fail=false;
+  // m1: サーバー確定後に応答を失う。既存キーでは再生成も再計上もされない。
+  const completed = new Set();
+  let loseReply=false;
+  window.synthetic.functions={invoke:async(name,{body})=>{
+    calls.push({name,body});
+    if (loseReply) {
+      if (completed.has(body.idempotencyKey)) return {data:null,error:{message:"existing_completed"}};
+      completed.add(body.idempotencyKey);
+      throw Error("synthetic response lost");
+    }
+    if(fail) return ok({result:null});
+    return ok({result:{memo:"面談の話が出た。",good:"次の話題が見つかった。",more:"面談の時間をとる。",
+      step:candidate,reason:"次の相談の準備になります。"}});
+  }};
+  window.synthetic.rpc=async(name,p)=>{
+    if (name==="my_ai_usage") return ok([{kind:"coach",remaining:24,monthly_limit:30}]);
+    if (name==="document_prompt_available" || name==="claim_document_prompt") return ok(false);
+    writes.push({name,p});
+    if (name==="add_period_goal") {
+      goals.push({...owner,id:String(writes.length),text:p.p_text,tag:p.p_tag,status:"active",
+        period_start:p.p_start,period_end:"2099-12-31"});
+    } else if (name==="change_period_goal") {
+      const i=goals.findIndex(g=>g.id===p.p_id);
+      if (p.p_action==="delete") goals.splice(i,1);
+      else goals[i].status="done";
+    } else if (name==="add_weekly_memo") memos.push({...owner,text:p.p_text,created_at:today.toISOString()});
+    else if (name==="finish_reflection") {
+      reviews.push({...owner,month:p.p_month});
+      if(p.p_step) {
+        data.plans={...data.plans,version:2,assumptions:{...plan,nextStep:{month,text:p.p_step}}};
+        data.field_states=[...fields,{...row("next_step"),version:2}];
+        return ok(2);
+      }
+    } else throw Error("unexpected write "+name);
+    return ok(null);
+  };
+  const enter=async()=>{
+    await wait(()=>$(".review-link"),"review link");
+    await click("先月を振り返る");
+    await wait(()=>text().includes("24回"),"usage");
+    check(text().includes("55日間") && $(".reflection textarea"),"initial consent + note");
+  };
+  await start(App,profile,fields,plan,[],lists);
+  await wait(()=>$(".review-link"),"open");
+  check(!(await import("../src/lib/supabase")).coachEnabled && $(".mp-flow").firstElementChild.matches(".review-link"),"separate entry");
+  if (window.testGoals==="reload") {
+    check(!text().includes(candidate) && !$("textarea") && !reviews.length,"no draft on reload");
+    return;
+  }
+  await tab("やること");
+  check(!$(".mp-next") && $(".goals .mp-chip") && text().includes("自分で書く"),"choices with empty plan");
+  check(new Set([...document.querySelectorAll(".tabs button")].map(b=>b.offsetTop)).size===1,"five tabs on one row");
+  await capture("01-actions-empty");
+  await enter();
+  check(!button("できた") && !button("AIを使わずに進む").disabled,"no previous step");
+  await capture("02-reflection-empty");
+  await click("AIを使わずに進む");
+  check(!calls.length && !writes.length && !$("#block-memo").value,"no AI or memo");
+  await capture("03-empty-draft");
+  await click("今月の一歩へ");
+  await click("自分で書く");
+  await capture("04-own-step");
+  await click("今月は決めない");
+  check(writes.length===1 && writes[0].p.p_step===null && writes[0].p.p_result===null &&
+    data.plans.version===1,"optional blank and no step");
+  await click("閉じる");
+  check(!$(".review-link"),"completed hidden");
+  reviews.length=0;
+  await start(App,profile,fields,plan,[],lists);
+  await tab("やること");
+  await click("これまでの仕事を1つ");
+  type($(".goals textarea"),"面談で来期の役割を相談する");
+  await click("3か月");
+  await click("仕事で求められている");
+  await capture("05-goal");
+  await click("目標を残す");
+  check(goals.length===1 && goals[0].tag==="work" && writes.at(-1).p.p_months===3 &&
+    writes.at(-1).p.p_start===month+"-01","period and tag");
+  await click("目標を立てる");
+  await click("今の仕事で");
+  await click("半年");
+  await click("目標を残す");
+  check(goals[1].tag===null && document.querySelectorAll(".goal-row")[0].textContent.includes(goals[0].text),"order");
+  await click("完了にする",".goal-row:last-child button");
+  await capture("06-goals-done");
+  check(goals[1].status==="done","done");
+  await click("消す",".goal-row:last-child button");
+  await click("目標を消す");
+  check(goals.length===1,"delete");
+  type($('textarea[aria-label="今週のメモ"]'),"面談で、来期の役割の話が出た");
+  await tick();
+  await capture("07-weekly-memo");
+  await click("残す");
+  check(memos.length===1 && text().includes(today.getDate()+"日"),"memo saved");
+  await capture("08-actions");
+  // 同じ本人の記録を前月の合成データとして再読込。月曜が前月でも投稿日で分ける。
+  memos[0].created_at=last.toISOString();
+  goals[0].period_start=previous+"-01";
+  const old={month:previous,text:"役割を広げる条件を、上司に1つ聞く"};
+  fields.push(row("income_growth"),row("income_after_60",["keep"]),row("route",["transfer"]));
+  Object.assign(plan,{incomeGrowthYenPerYear:0,routePlan:{upliftYen:1234567,firstYearCode:"confirmed",firstYearWords:"経験を言葉にする"}});
+  const resume=()=>start(App,profile,[...fields,row("next_step")],{...plan,nextStep:old},[],lists);
+  await resume();
+  await capture("09-summary");
+  await tab("やること");
+  check(!text().includes(memos[0].text),"previous memo hidden");
+  await enter();
+  for(const label of ["できた","途中まで","手をつけられなかった"]){
+    await click(label);
+    check(text().includes("分かりました。次に進みます。") && button(label).getAttribute("aria-pressed")==="true","same response");
+  }
+  await capture("10-progress");
+  check(!calls.length,"consent before send");
+  await click("AIで下書きを作る");
+  check(!calls[0].body.reflection.note && calls[0].body.reflection.memos.length===1,"note optional");
+  await click("今月の一歩へ");
+  await click("閉じる");
+  const saved=writes.length;
+  loseReply=true;
+  await enter();
+  await click("途中まで");
+  await click("AIで下書きを作る");
+  await wait(()=>text().includes("メモから続けられます"),"lost reply fallback");
+  const first=calls.at(-1).body.idempotencyKey;
+  await click("‹ 戻る");
+  await click("AIで下書きを作る");
+  await wait(()=>text().includes("メモから続けられます"),"existing reservation fallback");
+  check(first && calls.length===3 && calls.at(-1).body.idempotencyKey===first && completed.size===1 &&
+    writes.length===saved && !reviews.length,"same key, one completed, no save");
+  await click("閉じる");
+  loseReply=false;
+  await resume();
+  await enter();
+  await click("手をつけられなかった");
+  type($(".reflection textarea"),"時間を取りたい");
+  await tick();
+  await click("AIで下書きを作る");
+  const {body,name}=calls.at(-1);
+  check(body.idempotencyKey && body.idempotencyKey!==first && !("idempotencyKey" in body.reflection),"new flow, new key");
+  check(name==="coach" && body.topic==="reflection" && body.consent && body.reflection.step===old.text &&
+    body.reflection.completion && body.reflection.progress==="手をつけられなかった" && body.reflection.note==="時間を取りたい" &&
+    body.reflection.goals[0]===goals[0].text && !body.numbers && !body.history,"materials only");
+  check(writes.length===saved && !reviews.length && document.querySelectorAll(".tentative").length===3,"not committed");
+  await capture("11-draft");
+  type($("#block-good"),"話したいことが見つかった。");
+  await click("消す","section:has(#block-more) button");
+  await click("今月の一歩へ");
+  check(text().includes(candidate) && writes.length===saved && text().includes("1年目の『経験を言葉にする』につながります"),"candidate only");
+  await capture("12-approve");
+  await click("これにする");
+  await wait(()=>text().includes("振り返りを残しました"),"complete");
+  const end=writes.at(-1);
+  check(writes.length===saved+1 && end.name==="finish_reflection" && end.p.p_step===candidate &&
+    end.p.p_note==="時間を取りたい" && end.p.p_more==="" && end.p.p_good==="話したいことが見つかった。" &&
+    end.p.p_month===previous && end.p.p_expected_plan_version===1 && end.p.p_expected_field_version===1,"atomic approval");
+  await capture("13-complete");
+  await click("閉じる");
+  check(!$(".review-link") && $(".mp-next").innerText.includes(candidate) && !text().includes("話して残したこと"),"published");
+  await capture("14-approved-summary");
+  await tab("やること");
+  check(!$(".review-link"),"both links gone");
+  await click("目標を立てる");
+  await click("働く場所の切り替えに向けた準備を進める");
+  await click("1年");
+  await capture("21-goal-from-route");
+  await click("目標を残す");
+  check(writes.at(-1).p.p_months===12 && writes.at(-1).p.p_year===3,"milestone goal");
+  reviews.length=0;
+  fail=true;
+  await start(App,profile,[...fields,row("next_step")],{...plan,nextStep:{month,text:"今月の予定"}},[],lists);
+  await enter();
+  await click("AIで下書きを作る");
+  check($("#block-memo").value===memos[0].text && text().includes("メモから続けられます"),"local fallback");
+  await capture("15-fallback");
+  await click("今月の一歩へ");
+  check(text().includes("今月の予定") && text().includes("入れ替わります"),"replacement notice");
+  await capture("16-replace");
+  await click("自分で書く");
+  type($(".reflection textarea"),"自分で決めた予定");
+  await tick();
+  await click("この一歩にする");
+  check(writes.at(-1).p.p_step==="自分で決めた予定","own words");
+  reviews.length=0; fail=false;
+  await resume();
+  await enter();
+  await click("途中まで");
+  const before=writes.length;
+  await click("AIで下書きを作る");
+  await click("今月の一歩へ");
+  check(writes.length===before && !reviews.length && !JSON.stringify([data,localStorage,sessionStorage,history.state]).includes(candidate),
+    "no draft storage before reload");
 }

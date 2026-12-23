@@ -27,6 +27,7 @@ export type MoneyProps = {
   client: FieldClient;
   now: Date;
   talk?: (topic: Topic) => void;
+  reflectionEntry?: ReactNode;
   tabs?: ReactNode; documents?: Documents;
   onPlan?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
@@ -246,6 +247,7 @@ export function PlanSummary(props: MoneyProps) {
     const [planTitle, planDetail] = flow(view.m).banner;
     const [title] = banner.banner ?? copy.review;
     return <>
+      {props.reflectionEntry}
       <Overview view={view} />
       <section className="mp-card summary-links">
         {props.onPlan && <button className="mp-row" onClick={() => props.onPlan!(view.snapshot)}>
