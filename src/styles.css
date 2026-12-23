@@ -460,8 +460,12 @@ header .brand, .header-logout { color: #1e2a5a; }
 .mp-flow > [role=status] { position: fixed; left: 50%; transform: translateX(-50%); z-index: 25;
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
-nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
+.plan-nav { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto; }
+.plan-nav .coach-open { position: absolute; right: 16px; bottom: calc(100% + 16px);
+  width: 58px; height: 58px; padding: 0; margin: 0; border: 0; border-radius: 50%;
+  background: #1e2a5a; display: grid; place-items: center; cursor: pointer; }
+.plan-main:has(.plan-nav) { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
+nav.tabs { position: static; background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -581,7 +585,6 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 /* 自由チャット。会話だけがスクロールし、入力欄と残り回数を画面内に保つ。 */
 .shell:has(.coach-screen) > header { display: none; }
 .shell:has(.coach-screen) .plan-main { padding: 0; }
-.mp-next .coach-open { display: block; margin-top: 14px; font-weight: 800; }
 button.coach-link { border: 0; background: none; color: #34519e; font: inherit; font-size: .875rem;
   padding: 8px 0; text-decoration: underline; text-underline-offset: 3px; }
 .coach-screen { display: flex; flex-direction: column; height: 100dvh; color: #1e2a5a;
@@ -891,7 +894,6 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 }
 
 /* IA2: keep the goal and its one current step on a single surface. */
-.goals .mp-head button.coach-open { background: #1e2a5a; border-radius: 50%; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; }
 .goals .goal-row strong, .goals .goal-row small, .daily small { display:block; }
 .goal-steps .goal-row > .mp-row { align-items: center; padding-block: 12px; }
 .goal-steps .goal-row:first-child > .mp-row { border: 0; }

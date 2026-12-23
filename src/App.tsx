@@ -97,11 +97,19 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
     onPlan={() => plan("start")} onSummary={() => go("summary")} />;
 
   // タブもシートと同じ境界に置き、開いている間は遷移先を作らない。
-  const tabs = <nav className="tabs">
-    {TABS.map(t => <button key={t.id} type="button" onClick={() => go(t.id)} aria-pressed={tab === t.id}>
-      <TabIcon id={t.id} /><span className="tab-label">{t.label}</span>
-    </button>)}
-  </nav>;
+  const tabs = <div className="plan-nav">
+    <button type="button" className="mini coach-open" aria-label="AIと話す" onClick={() => talk({ topic: "monthly_step" })}>
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.2 0-2.4-.25-3.4-.7L3 20l.8-5.6A8.5 8.5 0 1 1 21 11.5z" fill="#fff"/>
+        <text x="12.3" y="14.6" textAnchor="middle" fontFamily="'Zen Kaku Gothic New', sans-serif" fontSize="8.5" fontWeight="900" fill="#1e2a5a">AI</text>
+      </svg>
+    </button>
+    <nav className="tabs">
+      {TABS.map(t => <button key={t.id} type="button" onClick={() => go(t.id)} aria-pressed={tab === t.id}>
+        <TabIcon id={t.id} /><span className="tab-label">{t.label}</span>
+      </button>)}
+    </nav>
+  </div>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
     case "records": return <DailyRecords key={localMonth(now)} {...props} goals={goals} />;

@@ -2638,6 +2638,22 @@ async function goalsTests(App) {
     check(!text().includes(candidate) && !$("textarea") && !reviews.length,"no draft on reload");
     return;
   }
+  // IA2 追加決定：5画面とも同じ位置に1つ。入口を開いても実AI送信は閉じたまま。
+  for (const label of ["計画","これから","ホーム","いまの私","日々の記録"]) {
+    await tab(label);
+    const entry=button("AIと話す");
+    check(entry && document.querySelectorAll('button[aria-label="AIと話す"]').length===1,"single AI entry "+label);
+    const rect=entry.getBoundingClientRect(), bar=$(".tabs").getBoundingClientRect();
+    const icon=entry.querySelector("svg");
+    check(rect.width===58 && rect.height===58 && rect.right===bar.right-16 && rect.bottom===bar.top-16 &&
+      icon?.getAttribute("width")==="26" && icon.getAttribute("height")==="26" &&
+      icon.querySelector("text")?.textContent==="AI" && !icon.querySelector("circle"),"AI bubble above tabs "+label);
+    await click("AIと話す");
+    check($(".coach-top p")?.textContent==="今月の一歩について" && !$(".tabs,.coach-open") &&
+      $(".coach-input textarea:disabled") && !calls.length,"monthly step, no send "+label);
+    await click("‹ ホームに戻る");
+  }
+  await wait(()=>$(".review-link"),"home after AI entry");
   await tab("ホーム");
   // IA：一歩が未設定でも、目標の自由記入と一歩の自由記入は混同しない。
   check(button("自分で書く",".mp-next button") && button("自分で書く",".goals .mp-card button") &&

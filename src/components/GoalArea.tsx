@@ -68,14 +68,7 @@ export function GoalArea(props: Props) {
   const current=records?.steps.find(s=>!s.superseded_at && s.month===localMonth(now));
   return <MoneyPage props={{...props,documentsClosed:refresh,stepOptions:records && {
     goals:records.goals,parent:current?.period_goal_id,routed:ctx.routed}}} className="mp-flow goals">{view => <>
-    <div className="mp-head"><h2 className="tab-heading">ホーム</h2>
-      {view.talk && <button className="mini coach-open" aria-label="AIと話す" onClick={()=>view.talk!({topic:"monthly_step"})}>
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.2 0-2.4-.25-3.4-.7L3 20l.8-5.6A8.5 8.5 0 1 1 21 11.5z" fill="#fff"/>
-          <circle cx="8.2" cy="11.5" r="1.3" fill="#1e2a5a"/><circle cx="12.4" cy="11.5" r="1.3" fill="#1e2a5a"/><circle cx="16.6" cy="11.5" r="1.3" fill="#1e2a5a"/>
-        </svg>
-      </button>}
-    </div>
+    <div className="mp-head"><h2 className="tab-heading">ホーム</h2></div>
     {error ? <p role="alert" className="msg error">目標とメモを読み込めませんでした。
       <button className="mp-link" onClick={refresh}>もう一度読み込む</button></p> :
       !records ? <><div inert><NextStep view={view}/></div><p role="status">読み込んでいます…</p></> :
