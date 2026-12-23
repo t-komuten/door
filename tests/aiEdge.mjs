@@ -140,6 +140,18 @@ for (const name of ["coach", "extract-document"]) {
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        if (context.topic === "reflection") {
+          assert.match(prompt, /未達を責めず/);
+          const draft = shared.inspectReflection(raw,context.reflection);
+          if (draft) {
+            assert.equal(final,"completed");
+            if (status===200) assert.deepEqual(reply.result,JSON.parse(JSON.stringify(draft)));
+          } else {
+            assert.equal(calls,2);
+            if (i===1) assert.equal(final,"failed");
+          }
+          continue;
+        }
         const entrance = context.topic === "entrance";
         const amounts = entrance ? shared.entranceAmounts(input.entrance.answers
           .filter(row => questionKeys.includes(row?.key) && typeof row.text === "string")
@@ -211,6 +223,7 @@ for (const name of ["coach", "extract-document"]) {
     await check(200, "completed", { output: { mirror: "合成の返事" } });
     await checkConversation(check);
     await checkEntrance(check);
+    await checkReflection(check);
   } else {
     await check(502, "failed", { output: { unreadable_notes: ["読めません"], careers: [{ confidence: "low" }] } });
     await check(502, "failed", { patch: { kind: "payslip" }, output: { gross_yen: -1 } });
@@ -1366,5 +1379,34 @@ async function entranceUsage(check, patch, safe, fallback) {
     await exhausted(ask, {...empty, mirror:h1+mark}, {...empty, mirror:h1, questions:[mark]});
     const text = "旅費"+mark+"帰省の予定を整理します。";
     await completed(travel, {...empty, mirror:h1+text}, {...empty, mirror:text});
+  }
+}
+
+async function checkReflection(check) {
+  const reflection = {step:"話を聞く",completion:"面談をする",progress:"手をつけられなかった",note:"時間を取りたい",
+    memos:["資料に2万円とあった"],goals:["相談する"]};
+  const patch = {topic:"reflection",reflection,history:[]};
+  const output = {memo:"資料を確認した",good:"話題が見つかった",more:"時間をとる",step:"面談を頼む",reason:"相談のきっかけになる"};
+  const inspectRequest = (context,schema) => {
+    assert.deepEqual(context,{topic:"reflection",item_key:null,history:[],reflection});
+    assert.deepEqual(Object.keys(schema.properties).sort(),Object.keys(output).sort());
+  };
+  await check(200,"completed",{patch,output,inspectRequest});
+  await check(200,"completed",{patch,output:{...output,memo:"資料に2万円とあった"}});
+  await check(400,null,{patch:{...patch,consent:false}});
+  await check(400,null,{patch:{...patch,reflection:{...reflection,progress:"unknown"}}});
+  await check(400,null,{patch:{...patch,history:[{role:"user",text:"別の材料"}]}});
+  await check(429,null,{patch,result:"limit"});
+  await check(502,"failed",{patch,upstream:500});
+  await check(503,"completed",{patch,output,finalizeResult:false});
+  await check(200,"completed",{patch,output:{...output,more:"9万円"},retryOutput:output,expectedCalls:2});
+  const noMemos={...patch,reflection:{...reflection,memos:[]}};
+  await check(200,"failed",{patch:noMemos,output,expectedCalls:2});
+  await check(200,"completed",{patch:noMemos,output:{...output,memo:""}});
+  for (const raw of [{...output,step:"…"}, {...output,proposal:{}},{...output,step:"長".repeat(501)},...[
+    "Will","Must","重要な結果","トラッキング","KR","Good","More","達成率","あなた","努力不足","3件","2円","３万円","二十万円",
+  ].map((v,i)=>({...output,[Object.keys(output)[i%5]]:v}))]) {
+    const reply=await check(200,"failed",{patch,output:raw,expectedCalls:2});
+    assert.equal(reply.result,null);
   }
 }

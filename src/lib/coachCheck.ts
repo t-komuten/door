@@ -433,3 +433,39 @@ export function entranceReply(raw: unknown, allowed: AllowedYen) {
   const { mirror, questions, next_step_words } = checked.result;
   return { text: [mirror, ...questions, next_step_words].filter(Boolean).join("\n"), fallback: false };
 }
+
+export type ReflectionInput = {
+  step: string; completion: string; memos: string[]; goals: string[];
+  progress: "できた" | "途中まで" | "手をつけられなかった" | null; note: string;
+};
+export type ReflectionDraft = { memo: string; good: string; more: string; step: string; reason: string };
+
+// 振り返りでは概算を許さず、数値・金額は材料からの引用だけ。別のメモの数字を連結しない。
+function reflectionNumbers(text: string) {
+  return text.normalize("NFKC").match(/[¥]?\s*(?:[0-9]+(?:[.,][0-9]+)*|[〇零一二三四五六七八九十百千万億]+)(?:[千百十万億][0-9]*)*(?:\s*(?:円|%|倍|件|回|人|日|年|月|時間))?/g)
+    ?.map(n => n.replace(/\s/g,"")).filter(n => n !== "一") ?? [];
+}
+
+export function inspectReflection(value: unknown, input: ReflectionInput): ReflectionDraft | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const fields = ["memo","good","more","step","reason"] as const;
+  const raw = value as Record<string, unknown>;
+  if (Object.keys(raw).length !== fields.length) return null;
+  const sources = [input.step,input.completion,input.note,...input.memos,...input.goals];
+  const amounts = new Set(sources.flatMap(text => extractAmountsYen(text.normalize("NFKC"))));
+  const numbers = new Set(sources.flatMap(reflectionNumbers));
+  const draft = {} as ReflectionDraft;
+  for (const field of fields) {
+    const text = raw[field];
+    if (typeof text !== "string" || [...text].length > (field === "step" ? 500 : 2000)) return null;
+    const plain = text.normalize("NFKC").replace(/[\s\p{Cf}]/gu,"");
+    if (/Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|あなた|怠け|努力不足|反省すべき|やる気がない|甘え|のせい|サボ|さぼった/i.test(plain)
+      || hasCoachDirective(plain) || extractAmountsYen(plain).some(n => !amounts.has(n))
+      || reflectionNumbers(text).some(n => !numbers.has(n))) return null;
+    draft[field] = text.trim();
+  }
+  const meaningful = (text:string) => /[\p{L}\p{N}]/u.test(text);
+  if (!meaningful(draft.step) || !meaningful(draft.reason) ||
+      ![draft.memo,draft.good,draft.more].some(meaningful) || (draft.memo && !input.memos.length)) return null;
+  return draft;
+}
