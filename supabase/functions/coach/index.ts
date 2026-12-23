@@ -651,12 +651,16 @@ function reflectionPlain(text: string) {
 
 const numeral = /[\p{N}〇零一二三四五六七八九十百千万億兆京壱壹弐貳貮参參肆伍陸漆柒捌玖拾佰陌仟阡萬]/u;
 const quantity = new RegExp(
-  String.raw`(?:マイナス|プラス|[−+±△▲\-¥$€£]){0,2}` +
+  String.raw`(?:(?:マイナス|プラス)の?|[−+±△▲\-¥$€£]){0,2}` +
   numeral.source + String.raw`+(?:[.,٫٬:\/]` + numeral.source + String.raw`+)*`, "gu",
 );
 // 長い単位を先に取り、未列挙の助数詞でも数字だけでは照合しない。
-const counter = /^(?:(?:[人社回件年月日]目|[かカケ箇ヶ]月|時間|[分秒週日年月]間|[年月週日時分])半?|人[分月]|ドル|ユーロ|ポンド|パーセント|ポイント|[円つ人秒件社回名倍割本枚冊歳個台%‰]|[a-zA-Z]+|[\p{Script=Han}\p{Script=Katakana}]+)/u;
+const counter = /^(?:(?:[人社回件年月日]目|[かカケ箇ヶ]月|時間|[分秒週日年月]間|[年月週日時分])半?|[か箇]所|人[分月]|ドル|ユーロ|ポンド|パーセント|ポイント|[円つ人秒件社回名倍割本枚冊歳個台%‰]|[a-zA-Z]+|[\p{Script=Han}\p{Script=Katakana}]+)/u;
+const kanaMan = new RegExp(`(?<=${numeral.source})まん`, "gu");
+const numberIdiom = new RegExp(`(?<!${numeral.source})(?:一連|十分(?=に|な)|万が一)`, "gu");
 function reflectionNumbers(plain: string) {
+  // NFKC 後の ½ は 1⁄2。慣用句は区切りに置き換え、前後の数字を連結しない。
+  plain = plain.replace(/⁄/g, "/").replace(kanaMan, "万").replace(numberIdiom, "。");
   const tokens: string[] = [];
   let end = -1;
   for (const match of plain.matchAll(quantity)) {
@@ -676,13 +680,25 @@ function reflectionNumbers(plain: string) {
 
 // 本人の非難・人格の評価・叱責に絞る。責任者、反省点、時間不足等は対象外。
 const reflectionBlame = [
-  /(?:本人|自分|自身|君)(?:自身)?(?:の責任(?=です|でした|だ|である|としか|[。！!、]|$)|が悪い|に責任がある)/,
-  /自業自得(?!ではな|ではありま|じゃな)/,
-  /(?:意[志思]|根性|忍耐力)(?:が|は|の)?(?:弱(?:い|すぎ|かった|さ)|薄弱|足り(?:ない|ません|なかった))/,
-  /(?:やる気|意欲|熱意|本気度|努力|根性|頑張り)(?:が|は|の)?(?:足り(?:ない|なかった|ません|ず)|不足|欠け|なさすぎ)/,
-  /(?:(?:努力|尽力|精進)す(?:る)?|(?:頑張|がんば)る)べき|(?:もっと|さらに)(?:努力|頑張|がんば)(?:して|って)(?:ください|下さい|ほしい|なさい)/,
-  /反省(?:して(?:ください|下さい|ほしい|ね|もらいたい)|し(?:なさい|ましょう|ろ|ないと|なければ)|するべき|すべき)/,
+  /怠け|努力不足|やる気がない|甘え|のせい|サボ|さぼった/g,
+  /(?:本人|自分|自身|君)(?:自身)?(?:の責任(?=です|でしょう|でした|だ|である|としか|[。！!、]|$)|が悪い|に責任がある)/g,
+  /自業自得/g,
+  /(?:意[志思]|根性|忍耐力)(?:が|は|の)?(?:弱(?:い|くて|すぎ|かった|さ)|薄弱|足り(?:ない|ません|なかった|てい(?:ない|ません)))/g,
+  /(?:やる気|意欲|熱意|本気度|努力|根性|頑張り)(?:が|は|の)?(?:足り(?:ない|なかった|ません|ず|てい(?:ない|ません))|不足|欠け|なさすぎ)/g,
+  /(?:(?:努力|尽力|精進)す(?:る)?|(?:頑張|がんば)る)べき|(?:もっと|さらに)(?:努力|頑張|がんば)(?:して|って)(?:ください|下さい|ほしい|なさい)/g,
+  /反省を?(?:して(?:ください|下さい|ほしい|ね|もらいたい)|し(?:なさい|ましょう|ろ|ないと|なければ)|するべき|すべき)/g,
 ];
+
+// 同じ文でその評価を直接打ち消す否定だけを除く。別の評価は個別に検査する。
+const blameNegation = /^(?:という|といった)?(?:わけ|訳|こと|もの)?(?:では|じゃ)(?:ない|なかった|ありません)/;
+function hasReflectionBlame(plain: string) {
+  for (const pattern of reflectionBlame) {
+    for (const match of plain.matchAll(pattern)) {
+      if (!blameNegation.test(plain.slice(match.index + match[0].length))) return true;
+    }
+  }
+  return false;
+}
 
 function inspectReflection(value: unknown, input: ReflectionInput): ReflectionDraft | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -696,8 +712,8 @@ function inspectReflection(value: unknown, input: ReflectionInput): ReflectionDr
     const text = raw[field];
     if (typeof text !== "string" || [...text].length > (field === "step" ? 500 : 2000)) return null;
     const plain = reflectionPlain(text);
-    if (/Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|あなた|怠け|努力不足|反省すべき|やる気がない|甘え|のせい|サボ|さぼった/i.test(plain)
-      || reflectionBlame.some(pattern => pattern.test(plain)) || hasCoachDirective(plain)
+    if (/Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|あなた/i.test(plain)
+      || hasReflectionBlame(plain) || hasCoachDirective(plain)
       || reflectionNumbers(plain).some(n => !numbers.has(n))) return null;
     draft[field] = text.trim();
   }

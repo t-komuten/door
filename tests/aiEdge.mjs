@@ -1490,4 +1490,56 @@ async function checkReflection(check) {
   await matrix("M1 ordinary",ordinary.map(text=>[reflection.memos,text]),true);
   await matrix("M2 reject",blame.map(text=>[reflection.memos,text]),false);
   await matrix("M2 neutral",neutral.map(text=>[reflection.memos,text]),true);
+
+  // 振り返りの追加例。正例のメモには照合対象の数値を含めず、メモなし時の空欄規則とは分ける。
+  const noNumbers = ["面談の準備"];
+  await matrix("R2 M1 reject",[
+    [["候補1","費用2万円"],"費用は½万円だった。"],
+    [["候補2"],"2か所に連絡した。"],
+    [["候補2"],"交通費は2まん円でした。"],
+    [["2万円"],"収支はマイナスの2万円でした。"],
+  ],false);
+  await matrix("R2 M1 ordinary",[
+    "一連の資料を整理した。","十分に話を聞けた。","万が一に備えた。",
+  ].map(text=>[noNumbers,text]),true);
+  await matrix("R2 M2 reject",[
+    "本人の責任でしょう。","意志が弱くてできなかったのです。",
+    "やる気が足りていません。","反省をしてください。",
+  ].map(text=>[noNumbers,text]),false);
+  await matrix("R2 M2 neutral",[[noNumbers,"努力が足りないわけではありません。"]],true);
+
+  // 表記の正規化は材料1件の中だけ。単位や符号を足したり取り除いたりできない。
+  await matrix("R2 M1 boundaries reject",[
+    [["候補1","費用2万円"],"費用は1⁄2万円だった。"],
+    [["候補1","費用2万円"],"費用は1/2万円だった。"],
+    [["候補2"],"2箇所に連絡した。"],
+    [["2万円"],"収支はプラスの2万円でした。"],
+    [["マイナスの2万円"],"収支は2万円でした。"],
+    [noNumbers,"十分かかった。"],
+    [["2万円"],"万が一に備えて3万円を用意した。"],
+  ],false);
+  await matrix("R2 M1 boundaries accept",[
+    [["1/2万円"],"費用は½万円だった。"],
+    [["½万円"],"費用は1⁄2万円だった。"],
+    [["1⁄2万円"],"費用は1/2万円だった。"],
+    [["2か所"],"2か所に連絡した。"],
+    [["2箇所"],"2箇所に連絡した。"],
+    [["2万円"],"交通費は2まん円でした。"],
+    [["2まん円"],"交通費は2万円でした。"],
+    [["マイナスの2万円"],"収支はマイナスの2万円でした。"],
+    [["プラスの2万円"],"収支はプラスの2万円でした。"],
+    [noNumbers,"十分な時間があった。"],
+    [["2万円"],"万が一に備えて2万円を用意した。"],
+    [["二十分"],"二十分に区切った。"],
+  ],true);
+  // 否定が別の文や別の評価まで打ち消さないことも確認する。
+  await matrix("R2 M2 boundaries reject",[
+    "やる気が足りていない。","努力が足りない。そういうわけではありません。",
+    "意志が弱い。努力が足りないわけではありません。",
+    "努力が足りないわけではありません。努力が足りない。",
+  ].map(text=>[noNumbers,text]),false);
+  await matrix("R2 M2 boundaries accept",[
+    "やる気が足りていないわけではない。","意志が弱いというわけではありません。",
+    "努力不足ではありません。",
+  ].map(text=>[noNumbers,text]),true);
 }
