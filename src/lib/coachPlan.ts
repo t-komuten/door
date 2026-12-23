@@ -108,9 +108,9 @@ export function emptyConversation(m: MoneySummary) {
     if (m.age === null && m.livingMonthlyYen !== null)
       return "話を始めるには、年齢が要ります。「いまの私」タブの「" + m.defs.age.heading + "」で入れると、ここで話せるようになります。";
     if (m.age !== null && m.livingMonthlyYen === null)
-      return "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。";
+      return "話を始めるには、続けたい暮らしが要ります。未来の「続けたい暮らし」で入れると、ここで話せるようになります。";
   }
-  return "話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。";
+  return "話を始めるには、計画の数字が要ります。これからで計画を入れると、ここで話せるようになります。";
 }
 
 function currentValue(m: MoneySummary, key: Item) {

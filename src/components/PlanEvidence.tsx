@@ -137,15 +137,15 @@ function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
   </>;
 }
 
-export function SavedEvidence({ m }: { m: MoneySummary }) {
+export function SavedEvidence({ m, inlineBreakdown = false }: { m: MoneySummary; inlineBreakdown?: boolean }) {
   const { key, routes } = savedRoute(m);
   const compare = m.f.route.state === "confirmed" || m.f.income_growth.state === "confirmed" || m.f.income_growth.state === "unknown";
-  return <Evidence m={m} compare={compare} routes={routes} selected={key} c={conditions(m.f.route)}
+  return <Evidence m={m} inlineBreakdown={inlineBreakdown} compare={compare} routes={routes} selected={key} c={conditions(m.f.route)}
     growth={growthAnswer(m.f.income_growth)} amount={key ? m.f.route.upliftYen : null} />;
 }
 
-export function Evidence({ m, routes, selected, c, growth, amount, compare = true, children }: StatusProps & {
-  m: MoneySummary; compare?: boolean; amount?: number | null; children?: ReactNode;
+export function Evidence({ m, routes, selected, c, growth, amount, compare = true, inlineBreakdown = false, children }: StatusProps & {
+  m: MoneySummary; inlineBreakdown?: boolean; compare?: boolean; amount?: number | null; children?: ReactNode;
 }) {
   const comparison = compare && routeFigures(m.result,m.input,routes);
   const i = m.income && comparison ? {...m.income, ...incomeDisplay(m.input,m.result.actual!,comparison.figures,m.income)} : m.income;
@@ -165,7 +165,8 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
         {i.goal && <div>{estimateText(i.heading)}　<strong>{i.goal}</strong> {i.targetSource && (m.result.actual?.target?.enough || i.targetSource !== "出どころ：回答") && <small>{i.targetSource.replace("出どころ：","")}</small>}</div>}
         {i.pill && <div className="mp-pill">{i.pill}</div>}
         {amount != null && <div>伸ばす分　年 {uplift}</div>}
-        {i.funding && <FundingPoints text={i.message} />}
+        {/* 同一ページでは、差の下の資金の問いと内訳の編集行にすでにある説明を重ねない。 */}
+        {!inlineBreakdown && i.funding && <FundingPoints text={i.message} />}
         {i.noGoal && <small>{estimateText(i.noGoal)}</small>}
       </>}
       <MissingBudgets m={m} />
@@ -190,7 +191,7 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
           {comparison && <li>これまでの伸びは{routes.h===10 ? "10年目" : "64歳の年"}まで、その後は同じ</li>}
           {comparison && !!routes.chosen?.length && <li>選んだ道で伸ばす分は、効き始めの年から3年かけて全額まで効いていく形です</li>}
         </>}
-        <li>資産の育ち方　{m.assets.rateText}</li>
+        {!inlineBreakdown && <li>資産の育ち方　{m.assets.rateText}</li>}
       </ul>
     </section>
     {children}

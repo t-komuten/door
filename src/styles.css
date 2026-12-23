@@ -461,7 +461,7 @@ header .brand, .header-logout { color: #1e2a5a; }
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
 nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
+  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -687,9 +687,9 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow .life-estimate { font-size: .9rem; border: 1px solid #d8dce8; }
 .life-estimate > h2 { font-size: 1rem; }
 .life-estimate > p:first-of-type { color: #1e2a5a; }
-.plan-scenes + .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
-:is(.plan-scenes,.done-scenes) + .mp-next :is(h2,p,.mp-quote) { color: inherit; }
-:is(.plan-scenes,.done-scenes) + .mp-next .mp-lead { font-size: 1.12rem; margin-top: 6px; }
+.goals > .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
+:is(.goals > .mp-next, .done-scenes + .mp-next) :is(h2,p,.mp-quote) { color: inherit; }
+:is(.goals > .mp-next, .done-scenes + .mp-next) .mp-lead { font-size: 1.12rem; margin-top: 6px; }
 .proposal .road-lead { color: #1e2a5a; font-size: 1.06rem; font-weight: 700; }
 .tab-heading p, .step-guide strong { text-wrap: balance; }
 .road-track { margin-left: 12px; }
@@ -877,3 +877,10 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
   background: white; border: 1px solid #b9c6de; color: #1e2a5a; padding: 12px; text-align: center;
 }
 .mp-flow .review-link::before { content: "›"; float: right; font-size: 1.25rem; }
+
+#income { scroll-margin-top: 8rem; }
+/* 移した折り畳みもタブ内のカードと同じ余白にする。 */
+.mp-flow > .card.fold { padding: 20px; margin: 0; }
+@media (max-width: 380px) {
+  .mp-flow > .card.fold { padding: 14px; }
+}

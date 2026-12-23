@@ -1,3 +1,5 @@
+import { Difference, MoneyBreakdown } from "./MoneyBreakdown";
+import { Fold } from "./ui";
 import { useBack } from "./PlanHistory";
 import { savedConversation } from "../lib/coachPlan";
 import { Completion } from "./StepGuide";
@@ -27,7 +29,6 @@ export type MoneyProps = {
   client: FieldClient;
   now: Date;
   talk?: (topic: Topic) => void;
-  reflectionEntry?: ReactNode;
   tabs?: ReactNode; documents?: Documents;
   onPlan?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
@@ -47,7 +48,7 @@ export type MoneyView = {
 };
 
 // 4Fでは利用者・世代ごとにマウント。シートが閉じるまで全導線をまとめて遮断する。
-export function MoneyPage({ props, children }: { props: MoneyProps; children: (view: MoneyView) => ReactNode }) {
+export function MoneyPage({ props, children, className = "" }: { props: MoneyProps; className?: string; children: (view: MoneyView) => ReactNode }) {
   const { client, now } = props;
   const [documentMode, openDocuments] = useState<boolean|null>(null);
   const [snapshot, setSnapshot] = useState(props.initial);
@@ -90,7 +91,7 @@ export function MoneyPage({ props, children }: { props: MoneyProps; children: (v
     <SavedEvidence m={m} />
   </div></div>;
   return <div className="mp">
-    <div className="mp-flow" inert={!!sheet}>
+    <div className={className || "mp-flow"} inert={!!sheet}>
       {children({ details: () => { showBasis(true); window.scrollTo(0,0); }, talk: props.talk, m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
       {notice && <FieldNotice message={notice} />}
       {askSaving && <section className="mp-card">
@@ -133,21 +134,28 @@ function Values({ view }: { view: MoneyView }) {
   </section>;
 }
 
-function NextStep({ view }: { view: MoneyView }) {
+export function NextStep({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { current, other, legacy, partial } = m.step;
-  return <section className="mp-next">
-    <h2>今月の一歩</h2>
-    {current ? edit("next_step", <span className="mp-lead">{current}
-      <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
-      !partial && <p>今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。</p>}
-    {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
-    {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
-    {partial && <InputRow view={view} field="next_step" />}
-    {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
-    {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
-    {view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
-  </section>;
+  const { key } = savedRoute(m);
+  return <>
+    <section className="mp-next">
+      <h2>今月の一歩</h2>
+      {current ? edit("next_step", <span className="mp-lead">{current}
+        <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
+        !partial && <p>今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。</p>}
+      {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
+      {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
+      {partial && <InputRow view={view} field="next_step" />}
+      {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
+      {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
+      {view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
+    </section>
+    {m.step.current && m.step.reason && <section className="mp-card">
+      <h2>ここまでできたら完了</h2>
+      <Completion label={m.step.current} routed={!!key && !m.income?.funding} />
+    </section>}
+  </>;
 }
 
 export function IncomeLinks({view}: {view: MoneyView}) {
@@ -166,7 +174,6 @@ export function IncomeLinks({view}: {view: MoneyView}) {
       ["document_actual","document_estimate"].includes(m.f.income_growth.origin ?? "") &&
       <small>書類から読み取った伸び　{moneyText(m.input.incomeGrowthYenPerYear)}
         （{m.f.income_growth.origin==="document_estimate" ? "推定" : "実績"}）</small>}
-    {i && <button className="mp-link basis-link" onClick={view.details}>根拠とグラフを見る</button>}
   </>;
 }
 
@@ -184,40 +191,30 @@ export function AssetGoal({ view }: { view: MoneyView }) {
 }
 
 export function Assets({ view }: { view: MoneyView }) {
-  const { m, edit } = view;
+  const { m } = view;
   const { forecast, goal, reason, saving } = m.assets;
   return <section className="mp-card">
     <h2>10年後の資産{m.age !== null && "（" + (m.age + 10) + "歳の年）"}</h2>
     {saving === null ? <div className="asset-unanswered">{labels.empty}</div> : forecast && <>
       <p>いまのペースの見込み（10年後）</p><div className="mp-amount">{forecast.text}</div>
       <small>{forecast.source}</small>
-      {goal !== null && forecast.scale > 0 && <div className="mp-bars" aria-hidden>
+      {m.age !== null && goal !== null && <p>自分で決めた資産目標　{moneyText(goal)}</p>}
+      {m.age !== null && goal !== null && forecast.scale > 0 && <div className="mp-bars" aria-hidden>
         <div><span style={{ width: forecast.raw.totalYen / forecast.scale * 100 + "%" }} />
           <span style={{ width: forecast.diff / forecast.scale * 100 + "%" }} /></div>
         <div><span style={{ width: goal / forecast.scale * 100 + "%" }} /></div>
       </div>}
-      {forecast.comparison && <p>{forecast.comparison.replace("オレンジが差です。","")}</p>}
+      {m.age !== null && forecast.comparison && <p>{forecast.comparison.replace("オレンジが差です。","")}</p>}
     </>}
     {(!forecast || saving !== null) && <small>{reason}</small>}
     {forecast && saving === null && m.f.monthly_saving.marks.includes("needs_confirmation") &&
       <small>毎月の積立は、{labels.pendingHelp}</small>}
-    {edit("annual_return_rate", <>育ち方　{m.assets.rateText}
-      {!m.assets.rateText.includes("仮案") && <Tag text={fieldDisplay(m.f.annual_return_rate,m.defs.annual_return_rate).badge} />}</>)}
-    {pending(m.f.annual_return_rate) && <p>{labels.pendingHelp}</p>}
-    {forecast && saving !== null && forecast.rows.map(([name,value]) =>
-      <div key={name} className="mp-row"><span>{name}</span><span>{value}</span></div>)}
-    {!m.assumptions && (!forecast && !pending(m.f.current_assets) && m.f.current_assets.state !== "unknown" ?
-      edit("current_assets", "今の資産を入れる", "mp-chip") : <InputRow view={view} field="current_assets" />)}
-    <InputRow view={view} field="monthly_saving" />
-
-    <AssetGoal view={view} />
     {view.talk && <button className="mp-link" onClick={() => view.talk!({ topic: "assets" })}>資産について話す</button>}
   </section>;
 }
 
 function Overview({ view }: { view: MoneyView }) {
   const { m } = view;
-  const { sentence, changes } = savedConversation(m);
   const { key, routes } = savedRoute(m);
   const figures = routeFigures(m.result,m.input,routes);
   return <>
@@ -225,34 +222,27 @@ function Overview({ view }: { view: MoneyView }) {
       <span className="plan-badge">この計画</span>
       <PlanScenes m={m} />
     </section>
-    <NextStep view={view} />
-    {m.step.current && m.step.reason && <section className="mp-card">
-      <h2>ここまでできたら完了</h2>
-      <Completion label={m.step.current} routed={!!key && !m.income?.funding} />
-    </section>}
-    {(sentence || changes.length > 0) && <section className="mp-card">
-      <h2>話して残したこと</h2>
-      {sentence && <p className="mp-words">「{sentence}」</p>}
-      {changes.length > 0 && <ul>{changes.map(line => <li key={line}>{line}</li>)}</ul>}
-      <small>ここに残るのは、承認した変更と、選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
-    </section>}
     <Values view={view} />
-    <Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required} />
+    <div id="income" tabIndex={-1}><Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required} /></div>
   </>;
 }
 
 export function PlanSummary(props: MoneyProps) {
   return <MoneyPage props={props}>{view => {
     const { banner } = view.m;
+    const { sentence, changes } = savedConversation(view.m);
     const [planTitle, planDetail] = flow(view.m).banner;
     const [title] = banner.banner ?? copy.review;
     return <>
-      {props.reflectionEntry}
       <Overview view={view} />
+      <Difference view={view} />
+      <Assets view={view} />
+      <Fold title="お金の内訳" role="edit">
+        <MoneyBreakdown view={view} />
+      </Fold>
       <section className="mp-card summary-links">
         {props.onPlan && <button className="mp-row" onClick={() => props.onPlan!(view.snapshot)}>
           <span>{planTitle}{planDetail && <small>{planDetail}</small>}</span> ›</button>}
-        <IncomeLinks view={view} />
         {view.m.excluded.some(w => w.other) && <p>{view.m.excluded.some(w => w.budget) && view.m.excluded.some(w => w.other && !w.budget) && "ほかにも、"}合計に入れていないものがあります。{props.tabs && "内訳を見ると分かります。"}</p>}
         {props.onPlan && view.m.income?.goal && !view.m.f.route.codes.length &&
           <button className="mp-link" onClick={() => props.onPlan!(view.snapshot)}>道を選ぶ</button>}
@@ -260,6 +250,12 @@ export function PlanSummary(props: MoneyProps) {
           (view.m.income?.targetSource ?? view.m.income?.source)?.includes("推定")) &&
           <DocumentInvite documents={view.documents} read={()=>view.openDocuments?.(false)} />}
       </section>
+      {(sentence || changes.length > 0) && <section className="mp-card">
+        <h2>話して残したこと</h2>
+        {sentence && <p className="mp-words">「{sentence}」</p>}
+        {changes.length > 0 && <ul>{changes.map(line => <li key={line}>{line}</li>)}</ul>}
+        <small>ここに残るのは、承認した変更と、選んだ一文だけです。会話の本文は、D.O.O.R.には残していません。</small>
+      </section>}
       {props.onEntrance && <section className="mp-card chat-links">
         <button className="mp-link" onClick={() => props.onEntrance!(view.snapshot)}>{title}</button>
         {props.onQuestion && banner.one && <div><h2>まだ答えていない質問</h2>

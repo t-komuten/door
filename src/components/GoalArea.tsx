@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { localMonth, moneySummary } from "../lib/moneySummary";
 import { conditions, flow, growthAnswer, savedRoute } from "../lib/provisionalPlan";
 import { story } from "../lib/planWords";
@@ -7,6 +7,8 @@ import type { Snapshot } from "../lib/userData";
 import type { Conversation } from "./CoachScreen";
 import { completionItems } from "./StepGuide";
 import { useBack } from "./PlanHistory";
+import { Fold } from "./ui";
+import { MoneyPage, NextStep, type MoneyProps } from "./PlanSummary";
 import { Reflection } from "./Reflection";
 
 function context(snapshot:Snapshot, now:Date) {
@@ -31,12 +33,14 @@ function context(snapshot:Snapshot, now:Date) {
     current:m.step.current,options,fallback:words.steps[0]};
 }
 export type GoalContext = ReturnType<typeof context>;
-type Props = {
-  goals:GoalService; snapshot:Snapshot; now:Date; usage:Conversation["usage"];
-  actions:boolean; tabs:ReactNode; children:(entry:ReactNode)=>ReactNode;
+type Props = MoneyProps & {
+  goals: GoalService;
+  usage: Conversation["usage"];
+  onIncome: () => void;
 };
 
-export function GoalArea({goals,snapshot,now,actions,tabs,usage,children}:Props) {
+export function GoalArea(props: Props) {
+  const {goals,initial:snapshot,now,usage,onIncome} = props;
   const [records,setRecords] = useState<Records|null>(null);
   const [error,setError] = useState(false);
   const [revision,reload] = useState(0);
@@ -51,16 +55,17 @@ export function GoalArea({goals,snapshot,now,actions,tabs,usage,children}:Props)
   const unavailable = <div><p role="status">{error ? <>目標とメモを読み込めませんでした。{retry}</> : "読み込んでいます…"}</p></div>;
   if (reflect && records) return <Reflection {...{goals,snapshot,now,records,usage}} context={context(snapshot,now)}
     saved={()=>setRecords({...records,completed:true})} close={()=>open(false)} />;
-  const entry = !records || error ? (error || actions ? unavailable : null) : !records.completed &&
+  const entry = !records || error ? unavailable : !records.completed &&
     <button className="mp-card review-link" onClick={()=>open(true)}>先月を振り返る
       <small>先月の一歩とメモから、下書きを作れます。</small></button>;
-  if (!actions) return children(entry);
-  return <div className="mp"><div className="mp-flow goals">
-    <h2 className="tab-heading">やること</h2>
-    {records && !error && <Actions {...{goals,records,now}} options={context(snapshot,now).options}
+  return <MoneyPage props={props} className="mp-flow goals">{view => <>
+    <h2 className="tab-heading">ホーム</h2>
+    <NextStep view={view} />
+    {records && !error && <Actions {...{goals,records,now}} options={context(view.snapshot,now).options}
       refresh={()=>reload(n=>n+1)} />}
     {entry}
-  </div>{tabs}</div>;
+    <button className="mp-link" onClick={onIncome}>必要な年収を見る</button>
+  </>}</MoneyPage>;
 }
 
 function Actions({goals,records,now,options,refresh}:{
@@ -79,7 +84,8 @@ function Actions({goals,records,now,options,refresh}:{
   function clear() {
     setAdding(false); setSentence(""); select(null); setTag(null); setDuration(null);
   }
-  useBack("sheet",selected!==null || adding || !!removing,()=>{
+  // ホームでは目標の操作中に一歩の編集シートを開ける。戻るときはシートを優先する。
+  useBack("page",selected!==null || adding || !!removing,()=>{
     if (!busy) { if (removing) remove(null); else clear(); }
   });
   async function save(action:()=>Promise<void>,reset?:()=>void) {
@@ -127,17 +133,18 @@ function Actions({goals,records,now,options,refresh}:{
         {(adding || selected!==null) && <button className="mp-link" onClick={clear}>キャンセル</button>}
       </>}
     </section>
-    <section className="mp-card" inert={busy}>
-      <h2>今週のメモ</h2>
-      <textarea aria-label="今週のメモ" rows={3} placeholder="例: 面談で、来期の役割の話が出た"
-        value={memo} onChange={e=>setMemo(e.target.value)} />
-      <small>思いついたときに、短くても大丈夫です。</small>
-      <button className="mp-chip" disabled={!memo.trim()} onClick={()=>save(()=>goals.memo(memo),()=>setMemo(""))}>残す</button>
-      {records.memos.map(({created_at,text},i)=>{
-        const date = new Date(created_at);
-        return localMonth(date)===localMonth(now) && <p key={i} className="mp-words">
-          <small>{date.getMonth()+1}月{date.getDate()}日</small>{text}</p>;
-      })}
-    </section>
+    <Fold title="今週のメモ" role="edit">
+      <div inert={busy}>
+        <textarea aria-label="今週のメモ" rows={3} placeholder="例: 面談で、来期の役割の話が出た"
+          value={memo} onChange={e=>setMemo(e.target.value)} />
+        <small>思いついたときに、短くても大丈夫です。</small>
+        <button className="mp-chip" disabled={!memo.trim()} onClick={()=>save(()=>goals.memo(memo),()=>setMemo(""))}>残す</button>
+        {records.memos.map(({created_at,text},i)=>{
+          const date = new Date(created_at);
+          return localMonth(date)===localMonth(now) && <p key={i} className="mp-words">
+            <small>{date.getMonth()+1}月{date.getDate()}日</small>{text}</p>;
+        })}
+      </div>
+    </Fold>
   </>;
 }
