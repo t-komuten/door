@@ -2578,9 +2578,13 @@ async function goalsTests(App) {
   await tab("やること");
   check(!text().includes(memos[0].text),"previous memo hidden");
   await enter();
+  // デザイン裁定1：選択だけでは次に進まないため、3択ともチップ直下で受け止める文だけを表示する。
+  check(!text().includes("分かりました。") && $(".reflection textarea"),"optional note before selection");
   for(const label of ["できた","途中まで","手をつけられなかった"]){
     await click(label);
-    check(text().includes("分かりました。次に進みます。") && button(label).getAttribute("aria-pressed")==="true","same response");
+    const response=$('.reflection .mp-chips + [role="status"]');
+    check(response?.innerText==="分かりました。" && text().includes("分かりました。") &&
+      !text().includes("次に進みます。") && button(label).getAttribute("aria-pressed")==="true","same response");
   }
   await capture("10-progress");
   check(!calls.length,"consent before send");

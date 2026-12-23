@@ -75,7 +75,7 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
     </div>
     {page===1 && <>
       <section className="mp-card" inert={busy}>
-        <h2>先月の一歩は、どこまで進みましたか</h2>
+        <h2><small>先月の一歩は、どこまで進みましたか</small></h2>
         {context.prior ? <>
           <p className="mp-lead">{context.prior}</p>
           <small>ここまでできたら完了</small>{context.completion}
@@ -83,11 +83,11 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
             {(Object.keys(results) as (keyof typeof results)[]).map(k=>
               <button key={k} className="mp-chip" aria-pressed={result===k} onClick={()=>choose(k)}>{results[k]}</button>)}
           </div>
+          {result && <p role="status">分かりました。</p>}
         </> : <p>先月の一歩は決めていません。そのまま進めます。</p>}
         <label>書き足したいこと（任意）
           <textarea rows={3} value={note} onChange={e=>write(e.target.value)} placeholder="例: 話を聞く時間を取りたい" />
         </label>
-        {result && <p role="status">分かりました。次に進みます。</p>}
       </section>
       <section className="mp-card">
         <strong>AIで下書きを作るとき</strong>
@@ -97,7 +97,7 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
         {balance && <small>今月の残り　{balance.remaining}回（月{balance.monthly_limit}回まで）</small>}
         <button className="primary" disabled={!ready || busy || balance?.remaining===0} onClick={()=>prepare(true)}>
           {busy ? "下書きを作っています…" : "AIで下書きを作る"}</button>
-        <button className="mp-link" disabled={!ready || busy} onClick={()=>prepare(false)}>AIを使わずに進む</button>
+        <button className="ghost" disabled={!ready || busy} onClick={()=>prepare(false)}>AIを使わずに進む</button>
       </section>
     </>}
     {page===2 && draft && <>

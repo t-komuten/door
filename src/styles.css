@@ -873,4 +873,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .reflection div.tentative { padding: 14px; border-radius: 14px; margin-block: 14px; }
 .reflection .mp-lead { color: inherit; font-size: 1.15rem; }
 .reflection label { font-weight: 700; }
+.reflection[data-step="1"] button.ghost {
+  background: white; border: 1px solid #b9c6de; color: #1e2a5a; padding: 12px; text-align: center;
+}
 .mp-flow .review-link::before { content: "›"; float: right; font-size: 1.25rem; }
