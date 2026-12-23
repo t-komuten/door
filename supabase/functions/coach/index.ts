@@ -643,11 +643,46 @@ type ReflectionInput = {
 };
 type ReflectionDraft = { memo: string; good: string; more: string; step: string; reason: string };
 
-// 振り返りでは概算を許さず、数値・金額は材料からの引用だけ。別のメモの数字を連結しない。
-function reflectionNumbers(text: string) {
-  return text.normalize("NFKC").match(/[¥]?\s*(?:[0-9]+(?:[.,][0-9]+)*|[〇零一二三四五六七八九十百千万億]+)(?:[千百十万億][0-9]*)*(?:\s*(?:円|%|倍|件|回|人|日|年|月|時間))?/g)
-    ?.map(n => n.replace(/\s/g,"")).filter(n => n !== "一") ?? [];
+// 1件ずつ正規化し、符号から助数詞までを一続きの引用として照合する。
+// 大字・Unicode数字も元の表記を照合するため円換算や概算を行わない。
+function reflectionPlain(text: string) {
+  return text.normalize("NFKC").replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
 }
+
+const numeral = /[\p{N}〇零一二三四五六七八九十百千万億兆京壱壹弐貳貮参參肆伍陸漆柒捌玖拾佰陌仟阡萬]/u;
+const quantity = new RegExp(
+  String.raw`(?:マイナス|プラス|[−+±△▲\-¥$€£]){0,2}` +
+  numeral.source + String.raw`+(?:[.,٫٬:\/]` + numeral.source + String.raw`+)*`, "gu",
+);
+// 長い単位を先に取り、未列挙の助数詞でも数字だけでは照合しない。
+const counter = /^(?:(?:[人社回件年月日]目|[かカケ箇ヶ]月|時間|[分秒週日年月]間|[年月週日時分])半?|人[分月]|ドル|ユーロ|ポンド|パーセント|ポイント|[円つ人秒件社回名倍割本枚冊歳個台%‰]|[a-zA-Z]+|[\p{Script=Han}\p{Script=Katakana}]+)/u;
+function reflectionNumbers(plain: string) {
+  const tokens: string[] = [];
+  let end = -1;
+  for (const match of plain.matchAll(quantity)) {
+    const tail = plain.slice(match.index + match[0].length);
+    // 数量でない熟語。「一」を一律に捨てると一週間・一社まで見逃す。
+    if (match[0] === "一" && /^(?:歩|緒|方|旦|部|覧|致|層|応)/.test(tail)) continue;
+    if (match[0] === "参" && /^(?:加|考|照|画|入|り|る|った)/.test(tail)) continue;
+    if (match[0] === "京" && (plain[match.index-1] === "東" || tail.startsWith("都"))) continue;
+    const token = match[0] + (counter.exec(tail)?.[0] ?? "");
+    // 2時間30分など、途中に単位があっても複数の材料から組み立てない。
+    if (end === match.index) tokens[tokens.length-1] += token;
+    else tokens.push(token);
+    end = match.index + token.length;
+  }
+  return tokens;
+}
+
+// 本人の非難・人格の評価・叱責に絞る。責任者、反省点、時間不足等は対象外。
+const reflectionBlame = [
+  /(?:本人|自分|自身|君)(?:自身)?(?:の責任(?=です|でした|だ|である|としか|[。！!、]|$)|が悪い|に責任がある)/,
+  /自業自得(?!ではな|ではありま|じゃな)/,
+  /(?:意[志思]|根性|忍耐力)(?:が|は|の)?(?:弱(?:い|すぎ|かった|さ)|薄弱|足り(?:ない|ません|なかった))/,
+  /(?:やる気|意欲|熱意|本気度|努力|根性|頑張り)(?:が|は|の)?(?:足り(?:ない|なかった|ません|ず)|不足|欠け|なさすぎ)/,
+  /(?:(?:努力|尽力|精進)す(?:る)?|(?:頑張|がんば)る)べき|(?:もっと|さらに)(?:努力|頑張|がんば)(?:して|って)(?:ください|下さい|ほしい|なさい)/,
+  /反省(?:して(?:ください|下さい|ほしい|ね|もらいたい)|し(?:なさい|ましょう|ろ|ないと|なければ)|するべき|すべき)/,
+];
 
 function inspectReflection(value: unknown, input: ReflectionInput): ReflectionDraft | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -655,16 +690,15 @@ function inspectReflection(value: unknown, input: ReflectionInput): ReflectionDr
   const raw = value as Record<string, unknown>;
   if (Object.keys(raw).length !== fields.length) return null;
   const sources = [input.step,input.completion,input.note,...input.memos,...input.goals];
-  const amounts = new Set(sources.flatMap(text => extractAmountsYen(text.normalize("NFKC"))));
-  const numbers = new Set(sources.flatMap(reflectionNumbers));
+  const numbers = new Set(sources.flatMap(source => reflectionNumbers(reflectionPlain(source))));
   const draft = {} as ReflectionDraft;
   for (const field of fields) {
     const text = raw[field];
     if (typeof text !== "string" || [...text].length > (field === "step" ? 500 : 2000)) return null;
-    const plain = text.normalize("NFKC").replace(/[\s\p{Cf}]/gu,"");
+    const plain = reflectionPlain(text);
     if (/Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|あなた|怠け|努力不足|反省すべき|やる気がない|甘え|のせい|サボ|さぼった/i.test(plain)
-      || hasCoachDirective(plain) || extractAmountsYen(plain).some(n => !amounts.has(n))
-      || reflectionNumbers(text).some(n => !numbers.has(n))) return null;
+      || reflectionBlame.some(pattern => pattern.test(plain)) || hasCoachDirective(plain)
+      || reflectionNumbers(plain).some(n => !numbers.has(n))) return null;
     draft[field] = text.trim();
   }
   const meaningful = (text:string) => /[\p{L}\p{N}]/u.test(text);
@@ -811,12 +845,17 @@ Deno.serve(async (req) => {
   let tokensIn = 0;
   let tokensOut = 0;
 
+  const generationFailure = async () => {
+    if (!(await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut))) {
+      return json({ error: "利用記録を確認できませんでした。時間をおいて、もう一度試してください。" }, 503);
+    }
+    return json({ error: "壁打ちで止まりました。少し待って、もう一度試してください。" }, 502);
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = reflection ? await callGemini(reflectionPrompt(reflection, attempt > 0), REFLECTION_SCHEMA)
       : await callGemini(buildPrompt(context, attempt > 0), entrance ? ENTRANCE_SCHEMA : SCHEMA);
     if (!res) {
-      await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut);
-      return json({ error: "壁打ちで止まりました。少し待って、もう一度試してください。" }, 502);
+      return generationFailure();
     }
     tokensIn += res.tokensIn;
     tokensOut += res.tokensOut;
@@ -831,8 +870,7 @@ Deno.serve(async (req) => {
       : inspectCoachResult(res.parsed, allowed, context.item_key);
     if (checked.status === "empty") {
       // 空の結果を成功として返さない。
-      await finalizeAiUsage(reservation.id, "failed", tokensIn, tokensOut);
-      return json({ error: "壁打ちで止まりました。少し待って、もう一度試してください。" }, 502);
+      return generationFailure();
     }
     if (checked.status === "ok") {
       if (!(await finalizeAiUsage(reservation.id, "completed", tokensIn, tokensOut))) {

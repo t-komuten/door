@@ -2471,8 +2471,16 @@ async function goalsTests(App) {
   const tab=label=>click(label,".tabs button");
   const candidate="面談で聞きたいことを整理する";
   let fail=false;
+  // m1: サーバー確定後に応答を失う。既存キーでは再生成も再計上もされない。
+  const completed = new Set();
+  let loseReply=false;
   window.synthetic.functions={invoke:async(name,{body})=>{
     calls.push({name,body});
+    if (loseReply) {
+      if (completed.has(body.idempotencyKey)) return {data:null,error:{message:"existing_completed"}};
+      completed.add(body.idempotencyKey);
+      throw Error("synthetic response lost");
+    }
     if(fail) return ok({result:null});
     return ok({result:{memo:"面談の話が出た。",good:"次の話題が見つかった。",more:"面談の時間をとる。",
       step:candidate,reason:"次の相談の準備になります。"}});
@@ -2581,6 +2589,19 @@ async function goalsTests(App) {
   await click("今月の一歩へ");
   await click("閉じる");
   const saved=writes.length;
+  loseReply=true;
+  await enter();
+  await click("途中まで");
+  await click("AIで下書きを作る");
+  await wait(()=>text().includes("メモから続けられます"),"lost reply fallback");
+  const first=calls.at(-1).body.idempotencyKey;
+  await click("‹ 戻る");
+  await click("AIで下書きを作る");
+  await wait(()=>text().includes("メモから続けられます"),"existing reservation fallback");
+  check(first && calls.length===3 && calls.at(-1).body.idempotencyKey===first && completed.size===1 &&
+    writes.length===saved && !reviews.length,"same key, one completed, no save");
+  await click("閉じる");
+  loseReply=false;
   await resume();
   await enter();
   await click("手をつけられなかった");
@@ -2588,6 +2609,7 @@ async function goalsTests(App) {
   await tick();
   await click("AIで下書きを作る");
   const {body,name}=calls.at(-1);
+  check(body.idempotencyKey && body.idempotencyKey!==first && !("idempotencyKey" in body.reflection),"new flow, new key");
   check(name==="coach" && body.topic==="reflection" && body.consent && body.reflection.step===old.text &&
     body.reflection.completion && body.reflection.progress==="手をつけられなかった" && body.reflection.note==="時間を取りたい" &&
     body.reflection.goals[0]===goals[0].text && !body.numbers && !body.history,"materials only");

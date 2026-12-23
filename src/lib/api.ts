@@ -39,9 +39,9 @@ export async function coach<T extends CoachTopic>(
 }
 
 // チャットの表示可否とは独立。材料の提示後に本人がAIを選んだ場合だけ呼ぶ。
-export async function reflectionDraft(submit: Submit, reflection: ReflectionInput) {
+export async function reflectionDraft(submit: Submit, reflection: ReflectionInput, idempotencyKey: string) {
   const { result } = await invoke<{result: unknown}>(submit, "coach", {
-    topic: "reflection", reflection, consent: true, idempotencyKey: crypto.randomUUID(),
+    topic: "reflection", reflection, consent: true, idempotencyKey,
   });
   return inspectReflection(result, reflection);
 }

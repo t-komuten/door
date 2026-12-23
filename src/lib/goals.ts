@@ -52,7 +52,7 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
       const date = new Date();
       return write("add_weekly_memo",{p_text:text,p_day:localMonth(date)+"-"+String(date.getDate()).padStart(2,"0")});
     },
-    draft: (input:ReflectionInput) => reflectionDraft(submit,input),
+    draft: (input:ReflectionInput, key:string) => reflectionDraft(submit,input,key),
     async finish(snapshot:Snapshot, now:Date, review:Review) {
       const {month,previous} = months(now);
       const m = moneySummary(snapshot,month);

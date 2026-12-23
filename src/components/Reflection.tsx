@@ -14,6 +14,8 @@ type Props = {
 const blocks = [["memo","先月のメモ"],["good","よかったこと"],["more","次に活かすこと"]] as const;
 
 export function Reflection({goals,snapshot,now,context,records,usage,saved,close}:Props) {
+  // 応答喪失後も、閉じるまで同じ予約キーを使う。材料や保存データには含めない。
+  const [draftKey] = useState(()=>crypto.randomUUID());
   const [page,show] = useState(1);
   const [result,choose] = useState<Review["result"]>(null);
   const [note,write] = useState("");
@@ -47,7 +49,7 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
     setBusy(true);
     const input:ReflectionInput = {step:context.prior,completion:context.completion,memos,goals:targets,
       progress:result && results[result],note};
-    const answer = ai ? await goals.draft(input).catch(()=>null) : null;
+    const answer = ai ? await goals.draft(input,draftKey).catch(()=>null) : null;
     const [step,reason] = context.fallback;
     setDraft(answer ?? {memo:memos.join("\n"),good:"",more:"",step,reason});
     setFallback(ai && !answer);
