@@ -85,3 +85,85 @@ do $$ begin
   assert (select text='新しい一歩' from step_instances where superseded_at is null);
 end $$;
 rollback;
+
+-- M1: seed the same confirmed field as the pre-0020 RPC, before the
+-- step_instances wrapper. The two devices share the owner but not the view.
+begin;
+\echo 'M1: untracked A replaced by B, no next step approved'
+insert into auth.users values (:'a'),(:'b');
+set local request.jwt.claim.sub=:'a';
+select door8_change('next_step',null,null,null,
+  '{"state":"confirmed","origin":"direct","value":{"month":"2026-12","text":"旧A"}}',false,false,false,null);
+set local role authenticated;
+savepoint at_review_start;
+do $$
+declare
+  original bigint;
+  plan_version bigint;
+begin
+  assert not exists(select from step_instances), 'A already has history';
+  select version into strict original from field_states where field_key='next_step';
+  select version into strict plan_version from plans;
+  perform apply_field_change('next_step',original,null,plan_version,
+    '{"state":"confirmed","origin":"direct","value":{"month":"2026-12","text":"新B"}}');
+  begin
+    perform finish_reflection('2026-12','partial','旧Aの記録','','','',null,original,plan_version,null,true,null,null);
+    assert false, 'M1: stale review accepted';
+  exception when raise_exception then assert sqlerrm='項目の更新が競合しました'; end;
+  assert not exists(select from monthly_reflections), 'M1: partial reflection left behind';
+  assert not exists(select from step_instances where reflection_id is not null), 'M1: progress attached';
+  assert (select count(*)=2 from step_instances);
+  assert (select text='新B' and version=1 from step_instances where superseded_at is null);
+  assert (select version=plan_version+1 and assumptions#>>'{nextStep,text}'='新B' from plans);
+end $$;
+rollback to at_review_start;
+
+\echo 'M1: first reflection without replacement'
+do $$ begin
+  assert not exists(select from step_instances);
+  assert finish_reflection('2026-12','partial','','','','',null,1,1,null,true,null,null) is null;
+  assert (select count(*)=1 from step_instances);
+  assert exists(select from step_instances s join monthly_reflections r on s.reflection_id=r.id
+    where s.text='旧A' and s.source_field_version=1 and r.month=s.month and r.step_result='partial'
+      and not r.next_step_approved), 'M1: legacy progress not linked to A';
+end $$;
+
+\echo 'M1: no step at review start or finish'
+set local request.jwt.claim.sub=:'b';
+do $$ begin
+  assert finish_reflection('2026-12',null,'一歩なし','','','',null,null,null,null,false,null,null) is null;
+  assert exists(select from monthly_reflections where month='2026-12' and step_result is null
+    and step_note='一歩なし' and not next_step_approved);
+  assert not exists(select from step_instances);
+  assert not exists(select from plans);
+end $$;
+
+\echo 'm1: concurrent parent edit vs same-month, same-text save'
+select add_period_goal('2026-12-01',3,'目標1',null,null);
+select add_period_goal('2026-12-01',3,'目標2',null,null);
+do $$
+declare
+  change jsonb := '{"state":"confirmed","origin":"direct","value":{"month":"2026-12","text":"同じ一歩"}}';
+  g1 uuid := (select id from period_goals where text='目標1');
+  g2 uuid := (select id from period_goals where text='目標2');
+  before_edit step_instances;
+  after_edit step_instances;
+begin
+  perform apply_field_change('next_step',null,null,null,change,g1,true,false);
+  select * into strict before_edit from step_instances;
+  after_edit := update_step_instance('2026-12',1,before_edit.id,before_edit.version,null,null,g2,true);
+  assert after_edit.period_goal_id=g2 and after_edit.version=before_edit.version+1;
+  begin
+    perform apply_field_change('next_step',1,null,1,change,g1,true,false);
+    assert false, 'm1: stale parent accepted';
+  exception when raise_exception then assert sqlerrm='目標の更新が競合しました'; end;
+  assert (select version=1 from plans) and (select version=1 from field_states where field_key='next_step');
+  assert (select period_goal_id=g2 and version=after_edit.version and source_field_version=1 from step_instances);
+  begin
+    perform update_step_instance('2026-12',1,before_edit.id,before_edit.version,null,null,g1,true);
+    assert false, 'm1: stale dedicated RPC accepted';
+  exception when raise_exception then assert sqlerrm='項目の更新が競合しました'; end;
+  perform apply_field_change('next_step',1,null,1,change,null,true,false);
+  assert (select period_goal_id=g2 and source_field_version=2 from step_instances);
+end $$;
+rollback;

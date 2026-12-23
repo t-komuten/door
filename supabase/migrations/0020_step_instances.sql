@@ -128,9 +128,14 @@ begin
     p_expected_plan_version,p_change,false,false,false,null);
   if p_field_key='next_step' then
     if p_change->>'state'='confirmed' and prior.month=v->>'month' and prior.text=v->>'text' and not coalesce(p_restart,false) then
+      -- A parent edit does not bump field_states.version. Only update_step_instance
+      -- can reparent an existing occurrence, with its own id and version check.
+      if p_goal_id is not null and p_goal_id is distinct from prior.period_goal_id then
+        raise exception '目標の更新が競合しました';
+      end if;
       perform public.door20_parent(uid,p_goal_id,prior.month);
       update public.step_instances set source_field_version=(saved->>'field_version')::bigint,
-        reason=v->>'reason',period_goal_id=coalesce(p_goal_id,period_goal_id) where id=prior.id;
+        reason=v->>'reason' where id=prior.id;
     else
       update public.step_instances set superseded_at=clock_timestamp() where id=prior.id;
       if p_change->>'state'='confirmed' then
@@ -204,8 +209,21 @@ begin
   perform public.door20_current(uid,null);
   select * into target from public.step_instances where user_id=uid and month=p_month
     order by source_field_version desc limit 1 for update;
-  if p_reviewed_id is not null and (target.id is distinct from p_reviewed_id or target.version is distinct from p_reviewed_version)
-    then raise exception '項目の更新が競合しました'; end if;
+  if p_reviewed_id is not null then
+    if target.id is distinct from p_reviewed_id or target.version is distinct from p_reviewed_version
+      then raise exception '項目の更新が競合しました'; end if;
+  elsif p_reviewed_version is not null then
+    raise exception '項目の更新が競合しました';
+  elsif target.id is not null and (target.source_field_version is distinct from p_expected_field_version
+      or target.superseded_at is not null) then
+    -- Before 0020 the only identity available at review start was the
+    -- next_step field version. Check it even when no next step is approved.
+    if p_result is not null or p_expected_field_version is not null then
+      raise exception '項目の更新が競合しました';
+    end if;
+    -- A review with neither a step nor progress must not acquire a new step.
+    target.id := null;
+  end if;
   insert into public.monthly_reflections(user_id,month,step_result,step_note,memo,good,more,next_step_approved)
     values(uid,p_month,p_result,p_note,p_memo,p_good,p_more,p_step is not null) returning id into rid;
   update public.step_instances set reflection_id=rid where id=target.id;
