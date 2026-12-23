@@ -121,13 +121,13 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   function update(action:{item:number;checked:boolean}|{parent:string}) {
     return goals.update(month,m.f.next_step.version,instance,ctx.routed,action);
   }
-  function goalRow(goal:Goal) {
+  function goalRow(goal:Goal, expired=false) {
     const opened=expanded===goal.id;
     return <div className="goal-row" key={goal.id}>
       <button className="mp-row" aria-expanded={opened} onClick={()=>{
         remove(null);setExpanded(opened?null:goal.id);
       }}>
-        <span><small>{period(goal)}の目標</small><strong>{goal.text}</strong>
+        <span><small>{period(goal)}の目標{expired && "を確認する"}</small><strong>{goal.text}</strong>
           {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
         <span aria-hidden>{opened?"−":"＋"}</span>
       </button>
@@ -161,8 +161,9 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     </>}
     {(finished || shelf.needsStep) && !choosing && <button className="mp-link" onClick={()=>show(true)}>
       {finished?"次の一歩を設定する":"何から始めるか決める"}</button>}
-    {choosing && <>
-      <StepChoice steps={ctx.steps} value={step} set={setStep} goal={ctx.destination} routed={ctx.routed}/>
+    {choosing && (finished || shelf.needsStep) && <>
+      <StepChoice steps={finished ? ctx.steps.filter(([label])=>label!==instance.text) : ctx.steps}
+        value={step} set={setStep} goal={finished ? null : ctx.destination} routed={ctx.routed}/>
       {parent.controls}
       <button className="primary" disabled={!step || step==="undecided" || !!textError(step.text) || !parent.ready}
         onClick={()=>save(async()=>{
@@ -184,7 +185,7 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   return <>
     {error && <p role="alert">{error}</p>}
     <section className="mp-card goal-steps" inert={busy}>
-      {shelf.goals.map(goalRow)}
+      {shelf.goals.map(goal=>goalRow(goal))}
       {!active && <button className="mp-link" onClick={()=>setAdding(true)}>目標を立てる</button>}
       {active && <>
         <p>この期間に、進めたいこと</p>
@@ -213,12 +214,13 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
       <small>先月の一歩とメモから、下書きを作れます。</small></button>}
     {!!shelf.tasks.length && <section className="mp-card home-tasks" inert={busy}>
       {shelf.tasks.map(t=>{
-        if(t.id==="H9") return goalRow(t.goal);
+        if(t.id==="H9") return goalRow(t.goal,true);
         if(t.id==="H7") return <button key={t.id} className="mp-row" onClick={()=>view.openDocuments?.(true)}>残っている候補・元の値を見る ›</button>;
-        if(t.id==="H6") return <button key={t.id} className="mp-row" onClick={props.onFunding}>この時期のお金 ›</button>;
+        if(t.id==="H6") return <button key={t.id} className="mp-row" onClick={props.onFunding}>この時期のお金を確認する ›</button>;
         if(t.field==="route") return <button key={t.id} className="mp-row" onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ ›</button>;
         const def=view.defs[t.field];
-        return <div key={t.field}>{view.edit(t.field,<span>{def.shortName??def.heading}
+        const action=t.id==="H4" ? "を確認する" : t.field==="target_assets" ? "を決める" : "を入れる";
+        return <div key={t.field}>{view.edit(t.field,<span>{def.shortName??def.heading}{action}
           {t.id==="H4" && <span className="field-tag">仮案</span>}</span>)}</div>;
       })}
     </section>}

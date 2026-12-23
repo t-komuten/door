@@ -2541,6 +2541,8 @@ async function checklistTests(App) {
   await visit(true);
   check($(".goals .error") && !$(".home-tasks,.review-link,.goal-steps"),"failure does not create tasks");
   await visit();
+  const shelf=$(".home-tasks").innerText;
+  check(["資産目標を決める","43歳の年の資産を入れる","45歳の年の年収を入れる"].every(label=>shelf.includes(label)),"shelf names the action");
   check(!$(".goal-row .mp-next") && !text().includes("終わると見えるもの") &&
     document.querySelectorAll(".mp-next .completion button").length===2,"reasonless and unlinked");
   await click("二つ目",".mp-next button");
@@ -2566,6 +2568,42 @@ async function checklistTests(App) {
   await wait(()=>history.state?.doorDepth===1,"record tab history");
   await browserBack();
   await wait(()=>button("次の一歩を設定する"),"history home");
+
+  // 道の候補から選んだ一歩を完了。直後と再訪後の両方で、同じ文だけを候補から外す。
+  const completed="これまでの仕事を1つ、数字と一緒に書き出す";
+  plan.nextStep={month,text:completed};
+  steps[0]={...instance,text:completed,period_goal_id:goals[0].id,checked_item_ids:[1],
+    completion_items:["仕事を1つ選ぶ","数字と一緒に、書き出す"]};
+  const checkNext=()=>{
+    const labels=[...document.querySelectorAll(".mp-next .step-guide strong")].map(el=>el.textContent);
+    check($(".mp-next .mp-card h2")?.textContent==="次の一歩" && !$(".mp-next .step-goal") &&
+      labels.length===2 && !labels.includes(completed),"only remaining options after completion");
+    const style=getComputedStyle($(".mp-next .step-option button"));
+    check(style.borderTopWidth==="0px" && parseFloat(style.paddingLeft)>0 && parseFloat(style.paddingRight)>0,"candidate inset and single border");
+  };
+  await visit();
+  $(".completion button[aria-pressed=false]").click();
+  await wait(()=>$(".mp-next .step-option"),"finish a suggested step");
+  checkNext();
+  await click("閉じる",".mp-next button");
+  await wait(()=>history.state?.doorDepth===0,"leave next choices");
+  await visit();
+  await click("次の一歩を設定する");
+  checkNext();
+  await click("閉じる",".mp-next button");
+  await wait(()=>history.state?.doorDepth===0,"leave resumed choices");
+  await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{
+    step_instances:steps,period_goals:[{...goals[0],status:"done"}],
+    monthly_reflections:["2025-12","2025-11"].map(month=>({...owner,month,memo:"面談",good:"相談できた",more:"準備する"}))
+  });
+  await click("日々の記録",".tabs button");
+  await wait(()=>$(".daily .review-block"),"monthly records");
+  await click("2025年11月の振り返り",".fold-head");
+  check(text().includes("2025年12月の振り返り") && !text().includes("先月のメモ") &&
+    [...document.querySelectorAll(".review-block small")].filter(el=>el.textContent==="メモ").length===2,"month title identifies both memos");
+  const historyTitles=[...document.querySelectorAll(".daily .history-title")];
+  check(historyTitles.length===2 && historyTitles.every(el=>parseFloat(getComputedStyle(el).fontSize)<
+    parseFloat(getComputedStyle($(".daily section h2")).fontSize)),"history titles smaller than latest review");
   window.synthetic.rpc=original;
 }
 
@@ -2661,6 +2699,7 @@ async function goalsTests(App) {
   check($(".mp-next") && $(".goals .mp-chip") && text().includes("自分で書く"),"choices with empty plan");
   check(document.querySelectorAll(".tabs button").length===5 && new Set([...document.querySelectorAll(".tabs button")].map(b=>b.offsetTop)).size===1,"five tabs on one row");
   check(getComputedStyle($(".tabs")).gridTemplateColumns.split(" ").length===5,"five equal columns");
+  check(document.querySelectorAll('.tabs button svg[stroke-width="1.8"]').length===5,"production tab strokes");
   await capture("01-actions-empty");
   await enter();
   check(!button("できた") && !button("AIを使わずに進む").disabled,"no previous step");
@@ -2751,6 +2790,7 @@ async function goalsTests(App) {
   check(!text().includes(old.text) && !text().includes(memos[0].text) && !button("今週のメモ"),"previous memo hidden on home");
   await tab("日々の記録");
   check(text().includes(old.text) && text().includes(memos[0].text),"previous memo retained");
+  check($(".daily .weekly-memos .fold-head") && $(".weekly-memos .mp-words").textContent.includes(memos[0].text),"weekly notes grouped with entry");
   await tab("ホーム");
   await enter();
   // デザイン裁定1：選択だけでは次に進まないため、3択ともチップ直下で受け止める文だけを表示する。

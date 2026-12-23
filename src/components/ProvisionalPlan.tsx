@@ -92,10 +92,12 @@ function YearChoice({ title, answer, update, draft, write }: {
   </section>;
 }
 
-export function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
+export function StepChoice({ steps, value, set, goal, routed }: { goal: string | null; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
   const text = value && value !== "undecided" ? value.text : null;
   return <section className="mp-card">
-    <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
+    {goal === null ? <h2>次の一歩</h2> : <>
+      <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
+    </>}
     {steps.map(([label,reason]) => <StepGuide key={label} label={label} reason={stepReason(reason)} routed={routed}
       selected={text === label && !!value && value !== "undecided" && stepReason(value.reason ?? "") === stepReason(reason)}
       choose={() => set({text:label,reason})} />)}
