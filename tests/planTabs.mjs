@@ -38,7 +38,8 @@ try {
   }
   for (const [key,definition] of Object.entries(model(empty).defs)) {
     const sheet = render(FieldEditSheet,empty,{definition,snapshot:empty});
-    assert.equal(sheet.includes("直すと、まとめの表示も変わります。"),
+    // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
+    assert.equal(sheet.includes("直すと、これからの表示も変わります。"),
       key==="target_assets" || (definition.kind==="number" && definition.calculated),key);
   }
   assert.equal(Object.keys(futureDefinitions).length,12);
@@ -46,7 +47,8 @@ try {
     assert.ok(validDefinition(def) && def.key===key && def.calculated===false);
     const f = model(empty).f[key];
     const sheet = render(FieldEditSheet,empty,{definition:def,snapshot:empty});
-    assert.doesNotMatch(sheet,/直すと、まとめ|fe-impact/);
+    // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
+    assert.doesNotMatch(sheet,/直すと、これから|fe-impact/);
     if (key.startsWith("milestone_")) assert.ok(!def.remove && !def.unknown);
     if (def.kind==="number") {
       const spec = key.endsWith("income") ? NUMBER_SPECS.annualIncomeYen : NUMBER_SPECS.assetsYen;
@@ -200,12 +202,21 @@ try {
   assert.equal(stepReason("条件が見えれば、試算の上乗せに根拠が付きます。"),"条件が見えれば、試算の伸び分に根拠が付きます。");
   assert.equal(stepReason("副業の上乗せという一番大きい前提、払う相手がいるかどうかが分かります。"),
     "副業で伸ばす分という一番大きい前提、払う相手がいるかどうかが分かります。");
-  assert.match(render(PlanSummary,empty),/今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。.*自分で書く/s);
-  const previous = render(PlanSummary,{...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
-    nextStep:{month:"2025-12",text:"前月の文"}}});
-  assert.match(previous,/まだ決めていません.*2025年12月の一歩.*前月の文.*合成の言葉/s);
-  assert.doesNotMatch(previous,/考え方の方向|合成の方向/);
-  assert.doesNotMatch(previous,/決めたくなったとき/);
-  assert.match(render(PlanSummary,{...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
+  // IA再決定：一歩の全状態はホーム、大事にしたいことはこれからに分けて固定する。
+  const { GoalArea } = await load("components/GoalArea.tsx");
+  const home = initial => render(GoalArea, initial);
+  assert.match(home(empty),/今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。.*自分で書く/s);
+  const legacy = {...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
+    nextStep:{month:"2025-12",text:"前月の文"}}};
+  const previous = home(legacy);
+  assert.match(previous,/まだ決めていません.*2025年12月の一歩.*前月の文/s);
+  assert.doesNotMatch(previous,/合成の言葉|考え方の方向|合成の方向|決めたくなったとき/);
+  const plan = render(PlanSummary,legacy);
+  assert.match(plan,/合成の言葉/);
+  assert.doesNotMatch(plan,/mp-next|前月の文|考え方の方向|合成の方向/);
+  assert.match(home({...empty,assumptions:{decideFirst:"以前の文"}}),/以前の入力.*以前の文/);
+  const today={...ordinary,assumptions:{nextStep:{month:"2026-01",text:"今月の合成文"}}};
+  assert.match(render(Future,today),/next-stop.*今月の合成文/s);
+  assert.doesNotMatch(render(Future,today),/mp-next|ここまでできたら完了/);
   console.log("planTabs tests passed");
 } finally { await server.close(); }

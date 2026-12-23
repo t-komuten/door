@@ -10,7 +10,7 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
 });
 try {
-  const { PlanSummary } = await server.ssrLoadModule("/src/components/PlanSummary.tsx");
+  const { PlanSummary, MoneyPage } = await server.ssrLoadModule("/src/components/PlanSummary.tsx");
   const { MoneyBreakdown } = await server.ssrLoadModule("/src/components/MoneyBreakdown.tsx");
   const { EMPTY_PROFILE } = await server.ssrLoadModule("/src/lib/userData.ts");
   const { moneySummary } = await server.ssrLoadModule("/src/lib/moneySummary.ts");
@@ -23,9 +23,14 @@ try {
   function render(initial, callbacks = {}) {
     const props = { initial, now, client: {}, ...callbacks };
     const summary = renderToStaticMarkup(createElement(PlanSummary, props));
-    const breakdown = renderToStaticMarkup(createElement(MoneyBreakdown, props));
+    // IA再決定：独立タブを廃止。閉じた画面と同じMoneyViewで展開内容を合わせて検査する。
+    const content = renderToStaticMarkup(createElement(MoneyPage, {props}, view => createElement(MoneyBreakdown,{view})));
+    const breakdown = summary + content;
+    // デザイン裁定7：統合した内訳だけ目安の行を外す。別画面の evidence() は従来どおり検査する。
+    assert.doesNotMatch(content,/計算上の目安|計算したライン/);
     assert.doesNotMatch(summary, /<h1/);
-    assert.match(breakdown, /<h1>お金の内訳/);
+    assert.match(summary, /aria-expanded="false".*お金の内訳/s);
+    assert.doesNotMatch(summary,/mp-next|先月を振り返る|ここまでできたら完了/);
     for (const html of [summary, breakdown]) {
       assert.doesNotMatch(html, /平均|準備中|65歳の到達点|仮の数字は置いていません|今のペースで届く計算です|10年かけて上がり|needs_confirmation|yearly_1|NaN|Infinity/);
       assert.doesNotMatch(html, /<button[^>]*disabled/);
@@ -45,7 +50,8 @@ try {
   // 仕様変更に伴う更新（裁定6）：共通タブを残して重複リンクを除く。
   assert.match(links.summary, /内訳タブ/);
   assert.doesNotMatch(links.summary, /お金の内訳を見る ›|これから ›/);
-  assert.match(links.breakdown, /‹ まとめ/);
+  // IA統合後はタブ間の戻りリンクが不要。
+  assert.doesNotMatch(links.breakdown, /‹ まとめ|‹ これから/);
   for (const age of [null,40,50,51,54,55,56,59,60,62,63,64,65,68,80,85,86]) {
     const initial = { ...empty, profile: { ...EMPTY_PROFILE, age, current_income_yen:5000000, current_assets_yen:1000000 },
       assumptions: { monthlyLivingYen:200000, importantValues:["海のそば"], incomeGrowthYenPerYear:100000,
@@ -55,13 +61,17 @@ try {
     const m = moneySummary(initial, "2026-01");
     // 仕様変更に伴う更新：資産と現在額は内訳のみ、目安・段差と64歳終点は詳細のみ。
     const detail = evidence(initial);
-    assert.doesNotMatch(summary,/10年後の資産|mp-chart|mp-bars|これまでの伸び|ライン/);
+    // IA統合：比較は閉じた状態でも読め、推移と前提は展開時だけ。
+    assert.match(summary,/10年後の資産.*お金の内訳/s);
+    assert.doesNotMatch(summary,/mp-chart|これまでの伸び|ライン/);
     // 仕様変更に伴う更新（裁定3）：元本があっても積立未回答なら額を出さず、明示0円なら出す。
     assert.match(breakdown,/class="asset-unanswered">まだ答えていない</);
     assert.ok(!breakdown.includes(m.assets.forecast.text));
     assert.doesNotMatch(render({...initial,profile:{...initial.profile,monthly_saving_yen:0}}).breakdown,/asset-unanswered/);
     assert.ok(render({...initial,profile:{...initial.profile,monthly_saving_yen:0}}).breakdown.includes(m.assets.forecast.text));
-    assert.doesNotMatch(breakdown,/mp-bars|これまでの伸び/);
+    // IA統合：積立未回答では資産の棒は無く、年収の棒だけが該当時に出る。
+    assert.equal((summary.match(/class="mp-bars"/g)??[]).length,Number(!!m.income?.required));
+    assert.doesNotMatch(summary.split("10年後の資産").at(-1),/mp-bars/);
     if (m.income) {
       assert.ok(detail.includes(m.income.goal) && detail.includes(m.income.required));
       for(const html of [summary,breakdown]) assert.ok(html.includes(m.income.required));
@@ -115,8 +125,8 @@ try {
         for (const html of Object.values(screens)) {
           const buttons = html.match(/<button\b[^>]*>.*?<\/button>/gs) ?? [];
           const rows = buttons.filter(button => button.includes("今の年収"));
-          // 仕様変更に伴う更新：現年収編集は内訳へ移動。
-          assert.equal(rows.length, html===screens.summary || current_income_yen === null ? 0 : 1);
+          // 仕様変更に伴う更新：IA統合で現年収の編集は差の位置へ。展開しても1行だけ。
+          assert.equal(rows.length, current_income_yen === null ? 0 : 1);
           if (rows.length) assert.ok(rows[0].includes(current_income_yen ? "500万円" : "0円"));
         }
         if (current_income_yen === null && assumptions.monthlyLivingYen !== undefined)
@@ -179,8 +189,8 @@ try {
   const many = [row("housing",["buy","second_home"]),row("wish_travel",["yearly_1"]),school];
   const summary = render({...empty,fieldStates:many}).summary;
   assert.equal(summary.match(/class="scene-art"/g).length,4);
-  // 仕様変更に伴う更新：まとめのバッジ。
-  assert.match(summary,/この計画.*scene-grid.*今月の一歩.*この暮らしの目安/s);
+  // 仕様変更に伴う更新：IA再決定で一歩はホームのみ。絵の後の目安を維持。
+  assert.match(summary,/この計画.*scene-grid.*この暮らしの目安.*income-gap/s);
   const sample = (age, income=5000000, growth=0) => moneySummary({...ordinary,
     profile:{...ordinary.profile,age,current_income_yen:income},
     assumptions:{monthlyLivingYen:200000,incomeGrowthYenPerYear:growth},
@@ -213,9 +223,27 @@ try {
   assert.doesNotMatch(facts,/約537万円|2,464,286円|<small>回答<|置き方|>1年目</);
   assert.match(facts,/60〜64歳も、60歳前と同じ年収.*85歳までの45年、月20万円の暮らし/s);
   const shown=render(okRoute);
-  assert.match(shown.summary,/月20万円ほど（必要な年収 約800万円）.*選んだ道：転職する/s);
+  // デザイン裁定5：月額と道名を残し、同じ必要額を差カードの紺の棒に移す。
+  assert.match(shown.summary,/月20万円ほど.*選んだ道：転職する.*income-gap.*今の年収.*mp-bars.*必要な年収<.*約800万円.*width:100%/s);
+  assert.equal(shown.summary.match(/約800万円/g)?.length,1);
+  assert.doesNotMatch(shown.summary.split("income-gap")[0],/必要な年収/);
+  // 裁定8・9：見出しは計算結果と編集行の先頭。重複する前提だけを除く。
+  assert.match(shown.breakdown,/year-table.*<h2>計算の流れ<.*必要な年収.*伸ばす分.*<h2>前提<.*85歳までの45年、月20万円の暮らし.*<h2>内訳を直す<.*今の資産.*60歳以降の収入.*60歳前と同じ/s);
+  assert.doesNotMatch(shown.breakdown,/60〜64歳も、60歳前と同じ年収/);
+  for (const age of [40,56]) {
+    for (const current_income_yen of [null,0]) {
+      const item={...ordinary, profile:{...ordinary.profile,age,current_income_yen}};
+      const term=age===40 ? "10年目" : "64歳";
+      const {breakdown}=render(item);
+      assert.ok(breakdown.includes(current_income_yen===null ?
+        "今の年収が入ると、"+term+"の年収の目安か、この時期のお金をどう用意するかの問いが出ます。仮の年収は置いていません。" :
+        "今の年収が0円なので、"+term+"の年収の目安は出していません。"));
+      assert.match(evidence(item),/計算上の目安の/);
+    }
+  }
   assert.doesNotMatch(shown.summary,/この目安には|選んだ道の10年目/);
-  assert.match(shown.breakdown,/年 約300万円.*年金・配偶者の手取りは計算に入れていません。.*60歳前と同じ.*asset-unanswered/s);
+  // IA統合：資産比較が前提より先。金額と前提の期待値は不変。
+  assert.match(shown.breakdown,/年 約300万円.*asset-unanswered.*年金・配偶者の手取りは計算に入れていません。.*60歳前と同じ/s);
   assert.doesNotMatch(shown.breakdown,/あと年|約0円|積立は入っていないので/);
   // 裁定④：前提は選んだ道の線があるときだけ。0円を指定した場合は表示しない。
   const premise="選んだ道で伸ばす分は、効き始めの年から3年かけて全額まで効いていく形です";
@@ -349,7 +377,11 @@ try {
   const enough = render(enoughPlan);
   assert.match(evidence(enoughPlan),/その7割の約352万円/);
   assert.match(evidence(enoughPlan),/357万円/);
-  for(const html of Object.values(enough)) assert.doesNotMatch(html,/357万円/);
+  // デザイン裁定7・9：内訳では目安の357万円だけ削除。別画面・計算値と60歳以降の固有額は維持。
+  assert.doesNotMatch(enough.summary,/357万円/);
+  assert.equal(moneySummary(enoughPlan,"2026-01").income.goal,"357万円");
+  assert.doesNotMatch(enough.breakdown,/357万円|60歳から64歳までの年収は、7割/);
+  assert.match(enough.breakdown,/その7割の約352万円.*内訳を直す.*60歳以降の収入.*7割/s);
   assert.doesNotMatch(enough.summary,/<svg/);
   const car = {
     ...ordinary, profile:{...ordinary.profile,current_income_yen:5000000,current_assets_yen:0},
@@ -379,14 +411,15 @@ try {
       assert.match(page,/<ul class="funding-points"><li>この時期のお金は、どう用意しますか。<\/li>/);
       const html=fundingHtml(page);
       assert.equal(occurrences(html,full),1);
+      assert.equal(occurrences(html,"まず、この時期のお金をどう用意するかを見ます。"),1);
       const summary = screen === "summary";
-      // 内訳では未確認の前提行だけが同じ文言。調達の問いには前提文を重ねない。
-      assert.equal(occurrences(html,premise),Number(summary || state==="unconfirmed"));
+      // IA統合：展開時も上の問いと前提・編集チップは1組。未確認時だけ編集行にも注記がある。
+      assert.equal(occurrences(html,premise),1 + Number(!summary && state==="unconfirmed"));
       assert.doesNotMatch(html,/今の資産は要確認/);
       // 仕様変更に伴う更新（裁定10）：作り手の表現だけを短縮し、資金繰りの条件を維持。
       assert.doesNotMatch(html,/置き方/);
       assert.ok(html.includes("必要な年収は約780万円です。今の年収から毎年同じ幅で上がる形では、今年（40歳の年）の支出の積み重ねが傾きを決めます。" +
-        "まず、この時期のお金をどう用意するかを見ます。</p>" + (summary ? "<p>" + premise + "</p>" : "") + "<p>" + full + "</p>"));
+        "まず、この時期のお金をどう用意するかを見ます。</p>" + "<p>" + premise + "</p>" + "<p>" + full + "</p>"));
       // 仕様変更に伴う更新：資金繰りの車の挿絵と詳細グラフを区別。
       // 仕様変更に伴う更新：改称後も資金の問いでは到達点を表示しない。
       assert.doesNotMatch(html,/3,220万|32,142,858|計算したライン|計算上の目安の10年目|計算上の目安の64歳の年|mp-pill|mp-grid|<svg class="mp-chart"|<table|おすすめ|推奨/);
@@ -394,7 +427,7 @@ try {
     }
     const chips = fundingHtml(screens.summary).split(full+"</p>")[1].split("</div>")[0];
     assert.deepEqual(buttons(chips).map(b => b.replace(/<[^>]+>/g,"")),["今の資産 ✎","続けたい暮らし ✎","車 ✎"]);
-    assert.doesNotMatch(fundingHtml(screens.breakdown).split(full+"</p>")[1].split("</section>")[0],/mp-chip/);
+    assert.deepEqual(buttons(fundingHtml(screens.breakdown).split(full+"</p>")[1].split("</section>")[0]), buttons(chips));
     assert.ok(screens.breakdown.includes("車（10年ごとに5回分）　現金"));
     assert.doesNotMatch(screens.breakdown,/金利は含めていません/);
   }
@@ -481,9 +514,10 @@ try {
   assert.doesNotMatch(only,/ほかにも、/);
   // 仕様変更に伴う更新：内訳への案内は引き続き1回だけ。
   assert.equal(occurrences(only,"合計に入れていないものがあります。内訳を見ると分かります。"),1);
-  // 仕様変更に伴う更新：既存の一歩があるときは改称後の空表示も出さない。
+  // IA再決定：一歩の部分入力時の非表示条件をホームでも検査。
+  const {GoalArea} = await server.ssrLoadModule("/src/components/GoalArea.tsx");
   for (const nextStep of [{month:"2026-01"},{text:"一歩"},{month:"bad",text:"一歩"}]) {
-    assert.doesNotMatch(render({...empty,assumptions:{nextStep}}).summary,/まだ置いていません|今月の一歩は、まだ決めていません/);
+    assert.doesNotMatch(renderToStaticMarkup(createElement(GoalArea,{initial:{...empty,assumptions:{nextStep}},now,client:{}})),/まだ置いていません|今月の一歩は、まだ決めていません/);
   }
   const assets = {...ordinary,profile:{...ordinary.profile,current_assets_yen:1000000},
     assumptions:{...ordinary.assumptions,targetAssetsYen:2000000,annualReturnRate:0}};
@@ -496,7 +530,11 @@ try {
   assert.match(bars,/class="mp-bars".*?width:50%.*?width:50%.*?width:100%/);
   assert.match(bars,/目標を直す・外す/);
   const css = readFileSync("src/styles.css","utf8");
-  assert.match(css,/\.mp-bars span \+ span\s*\{\s*background: #8a93a8;/);
+  // 裁定5・6：金額行を棒の間に入れたため、棒の差分だけに同じ灰色を指定する。
+  assert.match(css,/\.mp-bars > div\[aria-hidden\] span \+ span\s*\{\s*background: #8a93a8;/);
+  const assetCard=render(assets).summary.split("10年後の資産（")[1].split("</section>")[0];
+  assert.match(assetCard,/mp-amount.*いまのペースの見込みとの差は約100万円です。.*いまのペースの見込み<.*約100万円.*mp-bars.*自分で決めた資産目標.*200万円.*width:100%/s);
+  assert.doesNotMatch(assetCard,/出どころ：回答|（10年後）/);
   assert.doesNotMatch(css,/\.mp-[^{]+\{[^}]*\scolor:\s*#e4572e/);
   for (const current_assets_yen of [0,2000000,2500000]) {
     const html = render({...assets,profile:{...assets.profile,current_assets_yen}}).breakdown;
@@ -514,6 +552,31 @@ try {
       assert.match(html,/asset-unanswered">まだ答えていない</);
       assert.equal(occurrences(html,"この項目を開いて決めるまで、計算に入れていません。"),1);
     }
+  }
+  // IA：2組の横棒は従来の正本の円額からのみ作る。表示の丸めで小差を消さない。
+  const both = {...assets,profile:{...assets.profile,current_income_yen:4000000}};
+  const required = moneySummary(both,"2026-01").result.actual.requiredYen;
+  for (const yen of [0,4000000,required-1,required,required+1]) {
+    const snapshot = {...both,profile:{...both.profile,current_income_yen:yen}};
+    const { summary } = render(snapshot);
+    const scale = Math.max(yen,required);
+    const bars = [...summary.matchAll(/<div class="mp-bars".*?<\/div><\/div>/gs)];
+    assert.equal(bars.length,2);
+    assert.deepEqual([...bars[0][0].matchAll(/width:([0-9.e+-]+)%/g)].map(m=>Number(m[1])),
+      [yen,Math.max(0,required-yen),required].map(n=>n/scale*100));
+    assert.equal(summary.includes("今の年収で足りる"),yen>=required);
+    assert.match(bars[1][0],/width:50%.*width:50%.*width:100%/);
+    assert.ok(summary.indexOf("plan-scenes") < bars[0].index && bars[1].index < summary.indexOf("お金の内訳"));
+  }
+  const noAge = render({...both,profile:{...both.profile,age:null}}).summary;
+  assert.doesNotMatch(noAge,/mp-bars|必要な年収 約|見込みとの差|目標に届いています/);
+  for (const snapshot of [
+    {...both,profile:{...both.profile,current_assets_yen:null}},
+    {...both,assumptions:{...both.assumptions,targetAssetsYen:null}}
+  ]) {
+    const {summary}=render(snapshot);
+    assert.equal((summary.match(/class="mp-bars"/g)??[]).length,1);
+    assert.doesNotMatch(summary,/見込みとの差|目標に届いています/);
   }
   console.log("moneyScreens tests passed");
 } finally {

@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-// プロトタイプ踏襲: 折りたたみには役割バッジを付ける。
+// 役割を示す場合だけバッジを付ける。週次メモは開閉の印だけ。
 // 「見るだけ」= 破線バッジ / 「直せる」= ネイビーバッジ＋鉛筆。丸い＋ボタンと一行補足つき。
 export function Fold({ title, role, supplement, defaultOpen = false, children }: {
   title: string;
-  role: "view" | "edit";
+  role?: "view" | "edit";
   supplement?: string;
   defaultOpen?: boolean;
   children: ReactNode;
@@ -15,9 +15,9 @@ export function Fold({ title, role, supplement, defaultOpen = false, children }:
       <button className="fold-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="fold-title">
           {title}
-          <span className={`role-badge ${role}`}>
+          {role && <span className={`role-badge ${role}`}>
             {role === "view" ? "見るだけ" : "✎ 直せる"}
-          </span>
+          </span>}
         </span>
         <span className="fold-plus" aria-hidden>{open ? "−" : "＋"}</span>
       </button>

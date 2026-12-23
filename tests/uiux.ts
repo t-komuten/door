@@ -150,7 +150,8 @@ assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase
 // 束7Bの文言裁定。会話本文と未承認の提案の扱いを、それぞれの確定文言で固定する。
 const handling = readFileSync("src/components/DataHandling.tsx","utf8");
 assert.ok(chatScreen.includes("D.O.O.R.の側では、会話の本文をデータベースに保存しません。"));
-assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、まとめから自分で変えることもできます。"));
+// 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
+assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、「これから」から自分で変えることもできます。"));
 for (const message of ["今月の壁打ち上限に達しました。", "壁打ちで止まりました。少し待って、もう一度試してください。"])
   assert.ok(chatScreen.includes(message) && coach.includes(message),message);
 for (const phrase of [
@@ -270,5 +271,6 @@ for (const studyAbroadChoice of studyAbroadChoices) {
 }
 
 assert.ok(onboarding.includes("useEffect(() => window.scrollTo(0, 0), [step])"));
-assert.ok(app.includes("useEffect(() => { window.scrollTo(0, 0); }, [tab])"));
+// IA裁定④：通常のタブは先頭へ。ホームの年収リンクだけは年収の位置へ移動する。
+assert.ok(/useLayoutEffect\(\(\) => \{\s+const target = incomeLink.current && tab === "summary"[\s\S]*?target.scrollIntoView\(\);\s+\} else window.scrollTo\(0, 0\);\s+\}, \[tab\]\)/.test(app));
 console.log("uiux tests passed");

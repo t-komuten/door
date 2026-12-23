@@ -185,7 +185,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
         }}>
           {!removing && <>
             {def.kind === "wish" && <p>金額がなくても、希望はそのまま残ります。</p>}
-            {def.kind === "number" && (def.calculated || def.key === "target_assets") && <p>直すと、まとめの表示も変わります。</p>}
+            {def.kind === "number" && (def.calculated || def.key === "target_assets") && <p>直すと、これからの表示も変わります。</p>}
             {choices && !choices.single && <p>あてはまるものをいくつでも</p>}
             <div className="fe-chips">
               {optionsFor(def).map(o => o.code === "undecided" ?

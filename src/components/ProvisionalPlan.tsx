@@ -186,7 +186,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
     at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
   const toStep = "何から始めるか決める";
   const action = { life:names.income+"を見る",income:next === "step" ? toStep : names[next],routes:"道を見る",
-    years:toStep,funding:toStep,step:"この一歩にする",done:"まとめで見る" };
+    years:toStep,funding:toStep,step:"この一歩にする",done:"これからで見る" };
   const wait = { life:"",funding:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
     routes:"道を1つ選ぶと、道に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
     done:"" };
@@ -331,7 +331,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   return <div className="proposal" ref={top} data-stage={at}>
     <fieldset disabled={!ui.editable} key={revision}>
       <div className="mp-head">
-        <button className="mp-link" onClick={() => config.onSummary(snapshot)}>‹ まとめに戻る</button>
+        <button className="mp-link" onClick={() => config.onSummary(snapshot)}>‹ これからに戻る</button>
         <span className="progress-count">{count} / {stages.length}</span>
       </div>
       <div className="progress"><div style={{width:count/stages.length*100+"%"}} /></div>

@@ -424,10 +424,10 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-flow .mp-amount { font-size: clamp(1.5rem,7vw,2.5rem); font-weight: 900; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .mp-chart { width: 100%; display: block; }
 .mp-chart text { font: 10px system-ui,sans-serif; fill: #5b6172; }
-.mp-bars > div { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
-.mp-bars span { background: #5b7bc7; }
-.mp-bars span + span { background: #8a93a8; }
-.mp-bars > div + div span { background: #1e2a5a; }
+.mp-bars > div[aria-hidden] { display: flex; overflow: hidden; height: 16px; margin: 6px 0; border-radius: 14px; }
+.mp-bars > div[aria-hidden] span { background: #5b7bc7; }
+.mp-bars > div[aria-hidden] span + span { background: #8a93a8; }
+.mp-bars > div[aria-hidden]:last-child span { background: #1e2a5a; }
 .mp-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 @media (max-width: 380px) {
   .mp-flow { padding: 10px; }
@@ -461,7 +461,7 @@ header .brand, .header-logout { color: #1e2a5a; }
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
 nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
+  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -687,9 +687,9 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow .life-estimate { font-size: .9rem; border: 1px solid #d8dce8; }
 .life-estimate > h2 { font-size: 1rem; }
 .life-estimate > p:first-of-type { color: #1e2a5a; }
-.plan-scenes + .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
-:is(.plan-scenes,.done-scenes) + .mp-next :is(h2,p,.mp-quote) { color: inherit; }
-:is(.plan-scenes,.done-scenes) + .mp-next .mp-lead { font-size: 1.12rem; margin-top: 6px; }
+.goals > .mp-next, .done-scenes + .mp-next { background: white; color: #1e2a5a; border-left: 4px solid #1e2a5a; }
+:is(.goals > .mp-next, .done-scenes + .mp-next) :is(h2,p,.mp-quote) { color: inherit; }
+:is(.goals > .mp-next, .done-scenes + .mp-next) .mp-lead { font-size: 1.12rem; margin-top: 6px; }
 .proposal .road-lead { color: #1e2a5a; font-size: 1.06rem; font-weight: 700; }
 .tab-heading p, .step-guide strong { text-wrap: balance; }
 .road-track { margin-left: 12px; }
@@ -791,7 +791,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow:has(.stats) button > span[aria-hidden=true] { display: none; }
 .mp-flow:has(.stats) button.mp-row::after { content: "›"; color: #34519e; }
 .mp-flow:has(.stats) .mp-chip { padding: 6px 10px; }
-.income-gap .mp-amount { margin-bottom: 8px; }
+.income-gap .mp-amount, .income-gap + .mp-card .mp-amount { margin-bottom: 8px; text-wrap: balance; }
 .mp-flow:has(.income-gap) .mp-card:not(.income-gap) .mp-amount { font-size: 1.15rem; }
 .mp-flow .doc-entry > button { display: block; }
 .position-card .edit-age { color: inherit; font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; }
@@ -866,7 +866,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .goals button.primary { display: block; width: 100%; border-radius: 14px; text-align: center; padding: 12px; }
 .goals .mp-link + .mp-link { margin-inline-start: 16px; }
 .goals button:disabled { opacity: .55; cursor: default; }
-.goals .goal-row { border-top: 1px solid #e1e9fb; padding-top: 12px; }
+.goals .mp-next h2:not(:first-child) { margin-top: 12px; }
 .goal-row .mp-chips, .reflection .mp-head { margin-block: 0; }
 .goals .mp-pill { font-size: .78rem; }
 .reflection .tentative { border: 1px dashed #5b7bc7; }
@@ -877,3 +877,15 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
   background: white; border: 1px solid #b9c6de; color: #1e2a5a; padding: 12px; text-align: center;
 }
 .mp-flow .review-link::before { content: "›"; float: right; font-size: 1.25rem; }
+
+#income { scroll-margin-top: 8rem; }
+.mp-flow:has(.income-gap) .fold-body, .fold-body .plan-details {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+}
+/* 移した折り畳みもタブ内のカードと同じ余白にする。 */
+.mp-flow > .card.fold { padding: 20px; margin: 0; }
+@media (max-width: 380px) {
+  .mp-flow > .card.fold { padding: 14px; }
+}

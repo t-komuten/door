@@ -3,7 +3,7 @@ import { goalService, type GoalService } from "./lib/goals";
 import { localMonth } from "./lib/moneySummary";
 import { PlanHistory, useBack } from "./components/PlanHistory";
 import { SESSION_EXPIRED, sessionGuard } from "./lib/submission";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import DataHandling from "./components/DataHandling";
 import { documentService, type Documents } from "./lib/documentService";
@@ -18,7 +18,6 @@ import type { Consultation } from "./components/EntranceConsult";
 import { EntranceQuestions } from "./components/EntranceQuestions";
 import { ProvisionalPlan } from "./components/ProvisionalPlan";
 import { PlanSummary, type MoneyProps } from "./components/PlanSummary";
-import { MoneyBreakdown } from "./components/MoneyBreakdown";
 import { Future, Me } from "./components/PlanTabs";
 import { revisit, type Mode } from "./lib/entrance";
 import type { Question } from "./lib/fieldDefinitions";
@@ -37,7 +36,6 @@ function TabIcon({ id }: { id: TabId }) {
     future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
     me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
     actions: (<><rect x="4" y="3" width="16" height="18" rx="3" /><path d="m8 11 3 3 5-6M8 17h8"/></>),
-    money: (<><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" /><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2Z" /><circle cx="16.5" cy="14" r="1" fill="currentColor" /></>),
   };
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -63,14 +61,22 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
   },[now]);
   const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
-  const [trail, setTrail] = useState<TabId[]>(["summary"]);
+  const [trail, setTrail] = useState<TabId[]>(["actions"]);
   const tab = trail.at(-1)!;
   useBack("tabs", trail.length - 1, () => setTrail(path => path.slice(0,-1)));
   const [entrance, open] = useState<Entrance | null>(() => {
     const { fields } = readPlan(snapshot);
     return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume", first:true };
   });
-  useEffect(() => { window.scrollTo(0, 0); }, [tab]);
+  const incomeLink = useRef(false);
+  useLayoutEffect(() => {
+    const target = incomeLink.current && tab === "summary" && document.getElementById("income");
+    incomeLink.current = false;
+    if (target) {
+      target.focus({preventScroll:true});
+      target.scrollIntoView();
+    } else window.scrollTo(0, 0);
+  }, [tab]);
   function go(to: TabId) {
     plan(null);
     open(null);
@@ -78,7 +84,7 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
     if (to === tab) window.scrollTo(0, 0);
   }
   if (chat) return <CoachScreen {...{ snapshot, client, now, conversation }} topic={chat}
-    close={() => { talk(null); go("summary"); }} />;
+    close={() => { talk(null); go(chat.topic === "monthly_step" ? "actions" : "summary"); }} />;
   if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
     start={planning === "start"} onSummary={() => go("summary")} />;
   if (entrance) return <EntranceQuestions consultation={consultation} initial={snapshot} client={client}
@@ -93,13 +99,11 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
   </nav>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
-    case "actions":
-    case "summary": return <GoalArea key={localMonth(now)} {...{goals,snapshot,now,tabs}} actions={tab==="actions"} usage={conversation.usage}>
-      {entry => <PlanSummary {...props} reflectionEntry={entry} onPlan={() => plan("resume")}
+    case "actions": return <GoalArea key={localMonth(now)} {...props} goals={goals} usage={conversation.usage}
+      onIncome={() => { incomeLink.current = true; go("summary"); }} />;
+    case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
-      onQuestion={question => open({ mode: "review", question })} />}
-    </GoalArea>;
-    case "money": return <MoneyBreakdown {...props} onSummary={() => go("summary")} />;
+      onQuestion={question => open({ mode: "review", question })} />;
     case "future": return <Future {...props} />;
     case "me": return <Me {...props} saveText={saveText} careers={careers} />;
   }
@@ -115,7 +119,8 @@ function checkCoachResult(raw: unknown, allowed: number[], itemKey: string | nul
   const fallback = result.mirror === "数字と言葉、受け取りました。ギャップは事実としてここに置いておきます。" &&
     result.next_step_words === "決めたことを一つ、「やること」に書いてみてください。" &&
     !Object.hasOwn(raw as object, "proposal");
-  return { text, proposal: result.proposal, fallback };
+  // 定型の識別はサーバーの原文で行い、表示先の旧タブ名だけを読み替える。
+  return { text: fallback ? text.replace("「やること」", "「ホーム」") : text, proposal: result.proposal, fallback };
 }
 
 export default function App() {
