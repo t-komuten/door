@@ -61,9 +61,9 @@ export function GoalArea(props: Props) {
   return <MoneyPage props={props} className="mp-flow goals">{view => <>
     <h2 className="tab-heading">ホーム</h2>
     <NextStep view={view} />
+    {entry}
     {records && !error && <Actions {...{goals,records,now}} options={context(view.snapshot,now).options}
       refresh={()=>reload(n=>n+1)} />}
-    {entry}
     <button className="mp-link" onClick={onIncome}>必要な年収を見る</button>
   </>}</MoneyPage>;
 }
@@ -77,6 +77,7 @@ function Actions({goals,records,now,options,refresh}:{
   const [tag,setTag] = useState<keyof typeof tags|null>(null);
   const [duration,setDuration] = useState<number|null>(null);
   const [memo,setMemo] = useState("");
+  const [expanded,setExpanded] = useState<string|null>(null);
   const [removing,remove] = useState<string|null>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
@@ -102,14 +103,21 @@ function Actions({goals,records,now,options,refresh}:{
       <div className="mp-head"><h2>この期間の目標</h2>
         {!active && <button className="mp-link" onClick={()=>setAdding(true)}>目標を立てる</button>}</div>
       {records.goals.map(goal=><div className="goal-row" key={goal.id}>
-        <strong>{goal.text}</strong> {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}
-        <div className="mp-chips">
-          {removing===goal.id ? <><button onClick={()=>save(()=>goals.change(goal.id,"delete"),()=>remove(null))}>目標を消す</button>
+        <button className="mp-row" aria-expanded={expanded===goal.id} onClick={()=>{
+          remove(null);
+          setExpanded(expanded===goal.id ? null : goal.id);
+        }}>
+          <span><strong>{goal.text}</strong> {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}
+            {goal.status==="done" && <small>完了</small>}</span>
+          <span aria-hidden>{expanded===goal.id ? "−" : "＋"}</span>
+        </button>
+        {expanded===goal.id && <div className="mp-chips">
+          {removing===goal.id ? <><button onClick={()=>save(()=>goals.change(goal.id,"delete"),()=>{remove(null); setExpanded(null); })}>目標を消す</button>
             <button onClick={()=>remove(null)}>キャンセル</button></> :
-            <>{goal.status==="done" ? <small>完了</small> :
-              <button onClick={()=>save(()=>goals.change(goal.id,"done"))}>完了にする</button>}
+            <>{goal.status!=="done" &&
+              <button onClick={()=>save(()=>goals.change(goal.id,"done"),()=>setExpanded(null))}>完了にする</button>}
               <button className="mp-link" onClick={()=>remove(goal.id)}>消す</button></>}
-        </div>
+        </div>}
       </div>)}
       {active && <>
         <p>この期間に、進めたいこと</p>
@@ -133,7 +141,7 @@ function Actions({goals,records,now,options,refresh}:{
         {(adding || selected!==null) && <button className="mp-link" onClick={clear}>キャンセル</button>}
       </>}
     </section>
-    <Fold title="今週のメモ" role="edit">
+    <Fold title="今週のメモ">
       <div inert={busy}>
         <textarea aria-label="今週のメモ" rows={3} placeholder="例: 面談で、来期の役割の話が出た"
           value={memo} onChange={e=>setMemo(e.target.value)} />

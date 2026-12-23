@@ -338,7 +338,14 @@ async function savedUplift(App,save) {
   await openEvidence();
   check($(".mp-chart") && $(".year-table") && !$(".mp-legend"),"chart and table");
   checkYearCards();
-  check(text().includes("計算上の目安の10年目") && !text().includes("ライン"),"expanded summary");
+  // デザイン裁定7・8：これからの内訳のみ目安行を外す。グラフ・年表と結果・編集の順を固定。
+  check(!/計算上の目安|ライン/.test(text()) &&
+    /計算の流れ.*必要な年収.*前提.*内訳を直す.*今の資産/s.test($(".fold-body").innerText),"expanded summary");
+  // 生涯額とグラフの間には見出しと道の説明がある。グラフ以降の連続するカード間の実寸を比較。
+  const cards=[...document.querySelectorAll(".fold-body .plan-details > .mp-card, .fold-body .plan-details ~ .mp-card")];
+  const gap=parseFloat(getComputedStyle($(".mp-flow")).rowGap);
+  check(cards.length>=5 && cards.slice(1).every((card,k)=>Math.abs(
+    card.getBoundingClientRect().top-cards[k].getBoundingClientRect().bottom-gap)<1),"equal breakdown gaps");
   check(text().includes(proposed) && !text().includes("この伸びでは") && !sent.length,"saved route without amount");
   // 上乗せなしで道を決め、最後の再取得で前提が変わっても、未設定を0円と読まない。
   await startPlan(App,{age:40,current_income_yen:9000000},[...fields,row("route",["transfer"])],{...a,routePlan});
@@ -741,6 +748,10 @@ async function planTests(App) {
     check(!/考え方の方向|合成の方向/.test(text()),"no old directions");
     if(!empty && !retired) {
       const { stepReason }=await import("../src/lib/planWords");
+      const [step,completion]=$(".mp-next").querySelectorAll("h2");
+      check(completion?.textContent==="ここまでできたら完了" && $(".mp-next .completion") &&
+        getComputedStyle(step).fontSize===getComputedStyle(completion).fontSize &&
+        parseFloat(getComputedStyle(step).fontSize)<parseFloat(getComputedStyle($(".mp-next .mp-lead")).fontSize),"step subheading");
       check(text().includes(stepReason(out.value.reason)) && text().includes("ここまでできたら完了") && !text().includes("上乗せ"),"saved reason");
     }
     if(mode==="ordinary") {
@@ -875,6 +886,11 @@ async function batchHistory(App) {
   check(!$(".mp-bars,.income-gap") && !text().includes("万円") && $(".mp-next"),"home without numbers");
   await click("必要な年収を見る");
   check(document.activeElement===$("#income") && text().includes("およそ月30万円"),"summary approximate");
+  const bars=$(".income-gap .mp-bars");
+  check(bars && $("#income").contains(bars) && !$(".life-estimate").innerText.includes("必要な年収") &&
+    bars.querySelector(".mp-row").innerText.includes("必要な年収") &&
+    [...bars.querySelectorAll("div[aria-hidden] span")].map(el=>getComputedStyle(el).backgroundColor).join("/")===
+    "rgb(91, 123, 199)/rgb(138, 147, 168)/rgb(30, 42, 90)","label and bar colors");
   await tab("未来");
   await tab("いまの私");
   check(!$(".mp-hero") && $(".position-card") && $(".stats").innerText.includes("およそ2,000万円") &&
@@ -2546,9 +2562,9 @@ async function goalsTests(App) {
   };
   await start(App,profile,fields,plan,[],lists);
   await wait(()=>$(".review-link"),"open");
-  // IA：振り返りはホームだけ。一歩が先頭で、月替わりでも順序を変えない。
+  // デザイン裁定4：月替わりの入口だけを一歩の直下に移す。通常月の順も下で確認する。
   check(!(await import("../src/lib/supabase")).coachEnabled && $(".goals .tab-heading + .mp-next") &&
-    document.querySelectorAll(".review-link").length===1 && $(".fold + .review-link"),"separate entry");
+    document.querySelectorAll(".review-link").length===1 && $(".mp-next + .review-link + .mp-card + .fold"),"separate entry");
   if (window.testGoals==="reload") {
     check(!text().includes(candidate) && !$("textarea") && !reviews.length,"no draft on reload");
     return;
@@ -2574,7 +2590,7 @@ async function goalsTests(App) {
   check(writes.length===1 && writes[0].p.p_step===null && writes[0].p.p_result===null &&
     data.plans.version===1,"optional blank and no step");
   await click("閉じる");
-  check(!$(".review-link"),"completed hidden");
+  check(!$(".review-link") && $(".mp-next + .mp-card + .fold"),"completed hidden");
   reviews.length=0;
   await start(App,profile,fields,plan,[],lists);
   await tab("ホーム");
@@ -2591,14 +2607,23 @@ async function goalsTests(App) {
   await click("半年");
   await click("目標を残す");
   check(goals[1].tag===null && document.querySelectorAll(".goal-row")[0].textContent.includes(goals[0].text),"order");
+  // デザイン裁定1：開いた目標にだけ操作を出す。開閉では保存せず、完了・削除対象も照合する。
+  const beforeOpen=writes.length;
+  check(!button("完了にする") && !button("消す"),"no goal actions at rest");
+  await click(goals[0].text,".goal-row button");
+  await click(goals[1].text,".goal-row button");
+  check(writes.length===beforeOpen && document.querySelectorAll(".goal-row .mp-chips").length===1 &&
+    button("消す",".goal-row:last-child button"),"only opened goal");
   await click("完了にする",".goal-row:last-child button");
   await capture("06-goals-done");
-  check(goals[1].status==="done","done");
+  check(goals[1].status==="done" && goals[0].status==="active" && !button("消す"),"done");
+  await click(goals[1].text,".goal-row button");
+  check(!button("完了にする"),"done is not repeatable");
   await click("消す",".goal-row:last-child button");
   await click("目標を消す");
-  check(goals.length===1,"delete");
+  check(goals.length===1 && goals[0].text==="面談で来期の役割を相談する","delete");
   // IA：閉じた入口から開き、書きかけのまま開閉しても未保存を維持。
-  check(!$(".fold textarea"),"memo initially closed");
+  check(!$(".fold textarea") && !$(".fold-head .role-badge") && $(".fold-plus").textContent==="＋","memo initially closed");
   await click("今週のメモ",".fold-head");
   type($('textarea[aria-label="今週のメモ"]'),"面談で、来期の役割の話が出た");
   await tick();

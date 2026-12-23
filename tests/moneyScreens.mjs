@@ -26,6 +26,8 @@ try {
     // IA再決定：独立タブを廃止。閉じた画面と同じMoneyViewで展開内容を合わせて検査する。
     const content = renderToStaticMarkup(createElement(MoneyPage, {props}, view => createElement(MoneyBreakdown,{view})));
     const breakdown = summary + content;
+    // デザイン裁定7：統合した内訳だけ目安の行を外す。別画面の evidence() は従来どおり検査する。
+    assert.doesNotMatch(content,/計算上の目安|計算したライン/);
     assert.doesNotMatch(summary, /<h1/);
     assert.match(summary, /aria-expanded="false".*お金の内訳/s);
     assert.doesNotMatch(summary,/mp-next|先月を振り返る|ここまでできたら完了/);
@@ -221,7 +223,24 @@ try {
   assert.doesNotMatch(facts,/約537万円|2,464,286円|<small>回答<|置き方|>1年目</);
   assert.match(facts,/60〜64歳も、60歳前と同じ年収.*85歳までの45年、月20万円の暮らし/s);
   const shown=render(okRoute);
-  assert.match(shown.summary,/月20万円ほど（必要な年収 約800万円）.*選んだ道：転職する/s);
+  // デザイン裁定5：月額と道名を残し、同じ必要額を差カードの紺の棒に移す。
+  assert.match(shown.summary,/月20万円ほど.*選んだ道：転職する.*income-gap.*今の年収.*mp-bars.*必要な年収<.*約800万円.*width:100%/s);
+  assert.equal(shown.summary.match(/約800万円/g)?.length,1);
+  assert.doesNotMatch(shown.summary.split("income-gap")[0],/必要な年収/);
+  // 裁定8・9：見出しは計算結果と編集行の先頭。重複する前提だけを除く。
+  assert.match(shown.breakdown,/year-table.*<h2>計算の流れ<.*必要な年収.*伸ばす分.*<h2>前提<.*85歳までの45年、月20万円の暮らし.*<h2>内訳を直す<.*今の資産.*60歳以降の収入.*60歳前と同じ/s);
+  assert.doesNotMatch(shown.breakdown,/60〜64歳も、60歳前と同じ年収/);
+  for (const age of [40,56]) {
+    for (const current_income_yen of [null,0]) {
+      const item={...ordinary, profile:{...ordinary.profile,age,current_income_yen}};
+      const term=age===40 ? "10年目" : "64歳";
+      const {breakdown}=render(item);
+      assert.ok(breakdown.includes(current_income_yen===null ?
+        "今の年収が入ると、"+term+"の年収の目安か、この時期のお金をどう用意するかの問いが出ます。仮の年収は置いていません。" :
+        "今の年収が0円なので、"+term+"の年収の目安は出していません。"));
+      assert.match(evidence(item),/計算上の目安の/);
+    }
+  }
   assert.doesNotMatch(shown.summary,/この目安には|選んだ道の10年目/);
   // IA統合：資産比較が前提より先。金額と前提の期待値は不変。
   assert.match(shown.breakdown,/年 約300万円.*asset-unanswered.*年金・配偶者の手取りは計算に入れていません。.*60歳前と同じ/s);
@@ -358,9 +377,11 @@ try {
   const enough = render(enoughPlan);
   assert.match(evidence(enoughPlan),/その7割の約352万円/);
   assert.match(evidence(enoughPlan),/357万円/);
-  // IA統合：詳細は内訳の展開時のみ。金額は従来と同じ。
+  // デザイン裁定7・9：内訳では目安の357万円だけ削除。別画面・計算値と60歳以降の固有額は維持。
   assert.doesNotMatch(enough.summary,/357万円/);
-  assert.match(enough.breakdown,/357万円/);
+  assert.equal(moneySummary(enoughPlan,"2026-01").income.goal,"357万円");
+  assert.doesNotMatch(enough.breakdown,/357万円|60歳から64歳までの年収は、7割/);
+  assert.match(enough.breakdown,/その7割の約352万円.*内訳を直す.*60歳以降の収入.*7割/s);
   assert.doesNotMatch(enough.summary,/<svg/);
   const car = {
     ...ordinary, profile:{...ordinary.profile,current_income_yen:5000000,current_assets_yen:0},
@@ -509,7 +530,11 @@ try {
   assert.match(bars,/class="mp-bars".*?width:50%.*?width:50%.*?width:100%/);
   assert.match(bars,/目標を直す・外す/);
   const css = readFileSync("src/styles.css","utf8");
-  assert.match(css,/\.mp-bars span \+ span\s*\{\s*background: #8a93a8;/);
+  // 裁定5・6：金額行を棒の間に入れたため、棒の差分だけに同じ灰色を指定する。
+  assert.match(css,/\.mp-bars > div\[aria-hidden\] span \+ span\s*\{\s*background: #8a93a8;/);
+  const assetCard=render(assets).summary.split("10年後の資産（")[1].split("</section>")[0];
+  assert.match(assetCard,/mp-amount.*いまのペースの見込みとの差は約100万円です。.*いまのペースの見込み<.*約100万円.*mp-bars.*自分で決めた資産目標.*200万円.*width:100%/s);
+  assert.doesNotMatch(assetCard,/出どころ：回答|（10年後）/);
   assert.doesNotMatch(css,/\.mp-[^{]+\{[^}]*\scolor:\s*#e4572e/);
   for (const current_assets_yen of [0,2000000,2500000]) {
     const html = render({...assets,profile:{...assets.profile,current_assets_yen}}).breakdown;

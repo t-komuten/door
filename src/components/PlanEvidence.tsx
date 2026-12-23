@@ -151,6 +151,9 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
   const i = m.income && comparison ? {...m.income, ...incomeDisplay(m.input,m.result.actual!,comparison.figures,m.income)} : m.income;
   const uplift = amount == null ? null : comparison ? comparison.upliftText(amount) : minimumText(amount);
   const chart = i?.goal && (i.chart || comparison);
+  const targetSource = i?.goal && i.targetSource && (m.result.actual?.target?.enough || i.targetSource !== "出どころ：回答")
+    ? <small>{i.targetSource.replace("出どころ：","")}</small> : null;
+  const editableAfter60 = inlineBreakdown && m.assumptions?.rows.some(row => row.key === "income_after_60");
   return <div className="plan-details">
     <h2>必要な年収{selected && "と選んだ道"}</h2>
     {selected && <strong>{titles(c)[selected]}</strong>}
@@ -159,15 +162,19 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
       <IncomeChart m={m} routes={compare ? routes : undefined} />
     </section>}
     <section className="mp-card">
+      {inlineBreakdown && <h2>計算の流れ</h2>}
       {!i ? <p>{m.reason}</p> : <>
         {i.required && <div>必要な年収　<strong>{i.required}</strong> {i.source !== "出どころ：回答" && <small>{i.source.replace("出どころ：","")}</small>}</div>}
         {i.covered && <p>{i.covered}</p>}
-        {i.goal && <div>{estimateText(i.heading)}　<strong>{i.goal}</strong> {i.targetSource && (m.result.actual?.target?.enough || i.targetSource !== "出どころ：回答") && <small>{i.targetSource.replace("出どころ：","")}</small>}</div>}
-        {i.pill && <div className="mp-pill">{i.pill}</div>}
+        {!inlineBreakdown && i.goal && <div>{estimateText(i.heading)}　<strong>{i.goal}</strong> {targetSource}</div>}
+        {/* 内訳で目安の金額行を外しても、今の年収を含む計算の出どころは残す。 */}
+        {i.pill && <div className="mp-pill">{i.pill}{inlineBreakdown && targetSource}</div>}
         {amount != null && <div>伸ばす分　年 {uplift}</div>}
         {/* 同一ページでは、差の下の資金の問いと内訳の編集行にすでにある説明を重ねない。 */}
         {!inlineBreakdown && i.funding && <FundingPoints text={i.message} />}
-        {i.noGoal && <small>{estimateText(i.noGoal)}</small>}
+        {i.noGoal && <small>{inlineBreakdown
+          ? i.noGoal.replace(i.heading, m.age! >= 56 ? "64歳の年収の目安" : "10年目の年収の目安")
+          : estimateText(i.noGoal)}</small>}
       </>}
       <MissingBudgets m={m} />
     </section>
@@ -177,7 +184,8 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
           <li>税金や社会保険料を引く前の額</li>
           <li>月額の12倍に、大きな支出も含む額</li>
           {m.age! < 60 && <li>必要な年収は60歳前を基準にした概算</li>}
-          {i.note.split("。").slice(1).filter(Boolean).map(line=><li key={line}>{line.replace("60歳から64歳までも、60歳前と同じ年収で数えています","60〜64歳も、60歳前と同じ年収")}</li>)}
+          {i.note.split("。").slice(1).filter(line => line && !(editableAfter60 && line.startsWith("60歳から64歳")))
+            .map(line=><li key={line}>{line.replace("60歳から64歳までも、60歳前と同じ年収で数えています","60〜64歳も、60歳前と同じ年収")}</li>)}
           {i.after && <li>{i.after}</li>}
         </>}
         {m.assumptions && i && <>

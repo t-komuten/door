@@ -138,24 +138,22 @@ export function NextStep({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { current, other, legacy, partial } = m.step;
   const { key } = savedRoute(m);
-  return <>
-    <section className="mp-next">
-      <h2>今月の一歩</h2>
-      {current ? edit("next_step", <span className="mp-lead">{current}
-        <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
-        !partial && <p>今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。</p>}
-      {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
-      {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
-      {partial && <InputRow view={view} field="next_step" />}
-      {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
-      {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
-      {view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
-    </section>
-    {m.step.current && m.step.reason && <section className="mp-card">
+  return <section className="mp-next">
+    <h2>今月の一歩</h2>
+    {current ? edit("next_step", <span className="mp-lead">{current}
+      <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
+      !partial && <p>今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。</p>}
+    {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
+    {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
+    {partial && <InputRow view={view} field="next_step" />}
+    {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
+    {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
+    {view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
+    {m.step.current && m.step.reason && <>
       <h2>ここまでできたら完了</h2>
       <Completion label={m.step.current} routed={!!key && !m.income?.funding} />
-    </section>}
-  </>;
+    </>}
+  </section>;
 }
 
 export function IncomeLinks({view}: {view: MoneyView}) {
@@ -193,18 +191,19 @@ export function AssetGoal({ view }: { view: MoneyView }) {
 export function Assets({ view }: { view: MoneyView }) {
   const { m } = view;
   const { forecast, goal, reason, saving } = m.assets;
+  const compare = m.age !== null && goal !== null;
   return <section className="mp-card">
     <h2>10年後の資産{m.age !== null && "（" + (m.age + 10) + "歳の年）"}</h2>
     {saving === null ? <div className="asset-unanswered">{labels.empty}</div> : forecast && <>
-      <p>いまのペースの見込み（10年後）</p><div className="mp-amount">{forecast.text}</div>
-      <small>{forecast.source}</small>
-      {m.age !== null && goal !== null && <p>自分で決めた資産目標　{moneyText(goal)}</p>}
-      {m.age !== null && goal !== null && forecast.scale > 0 && <div className="mp-bars" aria-hidden>
-        <div><span style={{ width: forecast.raw.totalYen / forecast.scale * 100 + "%" }} />
-          <span style={{ width: forecast.diff / forecast.scale * 100 + "%" }} /></div>
-        <div><span style={{ width: goal / forecast.scale * 100 + "%" }} /></div>
+      {compare && forecast.comparison && <div className="mp-amount">{forecast.comparison.replace("オレンジが差です。","")}</div>}
+      <div className="mp-row"><strong>いまのペースの見込み</strong><strong className="field-status">{forecast.text}</strong></div>
+      {forecast.source !== "出どころ：回答" && <small>{forecast.source}</small>}
+      {compare && <div className={forecast.scale > 0 ? "mp-bars" : undefined}>
+        {forecast.scale > 0 && <div aria-hidden><span style={{ width: forecast.raw.totalYen / forecast.scale * 100 + "%" }} />
+          <span style={{ width: forecast.diff / forecast.scale * 100 + "%" }} /></div>}
+        <div className="mp-row"><strong>自分で決めた資産目標</strong><strong className="field-status">{moneyText(goal)}</strong></div>
+        {forecast.scale > 0 && <div aria-hidden><span style={{ width: goal / forecast.scale * 100 + "%" }} /></div>}
       </div>}
-      {m.age !== null && forecast.comparison && <p>{forecast.comparison.replace("オレンジが差です。","")}</p>}
     </>}
     {(!forecast || saving !== null) && <small>{reason}</small>}
     {forecast && saving === null && m.f.monthly_saving.marks.includes("needs_confirmation") &&
@@ -223,7 +222,8 @@ function Overview({ view }: { view: MoneyView }) {
       <PlanScenes m={m} />
     </section>
     <Values view={view} />
-    <div id="income" tabIndex={-1}><Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={figures?.figures.required} /></div>
+    <Estimate m={m} route={key && titles(conditions(m.f.route))[key]} required={null} />
+    <Difference view={view} requiredText={figures?.figures.required ?? m.income?.required} />
   </>;
 }
 
@@ -235,7 +235,6 @@ export function PlanSummary(props: MoneyProps) {
     const [title] = banner.banner ?? copy.review;
     return <>
       <Overview view={view} />
-      <Difference view={view} />
       <Assets view={view} />
       <Fold title="お金の内訳" role="edit">
         <MoneyBreakdown view={view} />
