@@ -8,6 +8,7 @@ This file is the entry point for AI coding agents working in this repository.
 2. `docs/development-workflow.md`
 3. The task or issue supplied for the current change
 4. `docs/architecture.md` and `docs/prototype-parity.md` as historical design context
+5. `docs/design-implementation-excerpt.md` as the repository's source of truth for numeric design tokens, prohibited patterns, and the component registry. If the excerpt conflicts with `design-guidelines.md` outside this repository, `design-guidelines.md` takes precedence.
 
 If older documents conflict with this file or the current task, this file and the current task win. Do not silently revive superseded decisions.
 
