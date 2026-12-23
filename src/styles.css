@@ -914,10 +914,10 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .goal-steps .step-option button[aria-pressed=true], .mp-chips button.mp-chip[aria-pressed=true] { color: white; background: #1e2a5a; }
 .goals .home-tasks .mp-row { font-size: .875rem; font-weight: 500; padding-block: 10px; }
 .home-tasks > :first-child, .home-tasks > :first-child .mp-row { border-top: 0; }
-.daily .mp-card p, .daily .fold-body p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 8px 16px; }
-.daily .mp-card p:last-child { margin-bottom: 0; }
+.daily .mp-card p, .daily .fold-body p, .daily .weekly-memos p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 8px 16px; }
+.daily .mp-card p:last-child, .daily .weekly-memos p:last-child { margin-bottom: 0; }
 .daily small, .goal-row small { color: #5b6172; }
-.daily .weekly-memos .fold { margin: 0; padding: 0; border: 0; box-shadow: none; }
+.daily .weekly-memos .fold { margin: 0; }
 .daily .weekly-memos small { margin-bottom: 2px; }
 .daily .review-block { margin-top: 16px; }
 .daily .review-block small { margin: 0; }

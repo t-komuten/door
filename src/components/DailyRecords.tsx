@@ -41,8 +41,11 @@ export function DailyRecords({goals,now,tabs,initial}:MoneyProps & {goals:GoalSe
     {error ? <p className="msg error" role="alert">目標とメモを読み込めませんでした。
       <button className="mp-link" onClick={()=>reload(n=>n+1)}>もう一度読み込む</button></p> :
       !records ? <p role="status">読み込んでいます…</p> : <>
-      <div className="mp-card weekly-memos">
-        <Fold title="今週のメモ">
+      <div className="weekly-memos">
+        <Fold title="今週のメモ" footer={records.memos.map(({created_at,text},i)=>{
+          const date=new Date(created_at);
+          return <p className="mp-words" key={i}><small>{date.getFullYear()}年{date.getMonth()+1}月{date.getDate()}日</small>{text}</p>;
+        })}>
           <div inert={busy}>
             <textarea aria-label="今週のメモ" rows={3} placeholder="例: 面談で、来期の役割の話が出た"
               value={memo} onChange={e=>write(e.target.value)} />
@@ -51,10 +54,6 @@ export function DailyRecords({goals,now,tabs,initial}:MoneyProps & {goals:GoalSe
             {failed && <p role="alert">保存結果を確認できませんでした。再読み込みして確認してください。</p>}
           </div>
         </Fold>
-        {records.memos.map(({created_at,text},i)=>{
-          const date=new Date(created_at);
-          return <p className="mp-words" key={i}><small>{date.getFullYear()}年{date.getMonth()+1}月{date.getDate()}日</small>{text}</p>;
-        })}
       </div>
       {reviews.map((r,i)=>{
         const title=dateLabel(r.month)+"の振り返り";
