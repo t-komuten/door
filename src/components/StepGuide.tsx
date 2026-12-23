@@ -29,11 +29,15 @@ export function stepGoal(route: Route | undefined, c: Conditions, words: ReturnT
   return "1年目『"+(firstYearWords ?? words.milestones[0][0])+"』につながる一歩です。";
 }
 
-export function Completion({ label, routed }: { label: string; routed: boolean }) {
+export function completionItems(label: string, routed: boolean) {
   // 同じ題でも、方向だけのときは題を完了形にする。
-  const items = routed && Object.hasOwn(completion,label) ? completion[label].split("／") :
+  return routed && Object.hasOwn(completion,label) ? completion[label].split("／") :
     [label.replace(/書き出す$/, "書き出した").replace(/置く$/, "置いた").replace(/おく$/, "おいた")
       .replace(/作る$/, "作った").replace(/見る$/, "見た").replace(/確かめる$/, "確かめた")];
+}
+
+export function Completion({ label, routed }: { label: string; routed: boolean }) {
+  const items = completionItems(label,routed);
   return <span className="completion">
     {items.map(item => <span className="step-item" key={item}>{item}</span>)}
   </span>;

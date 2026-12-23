@@ -461,7 +461,7 @@ header .brand, .header-logout { color: #1e2a5a; }
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
 nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -859,3 +859,18 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .mp-flow .funding-points li { margin: .3em 0; }
 .mp-flow .mp-next .mp-quote:has(.mp-lead) > [aria-hidden] { float: right; }
 .mp-flow .mp-next .mp-quote:has(.mp-lead) > .mp-lead { display: inline; }
+
+/* やること・月次振り返り */
+.goals textarea { display: block; margin-block: 12px 8px; color: inherit; line-height: 1.6; resize: vertical; }
+.goals .mp-chip[aria-pressed=true], .goals button.primary { color: white; background: #1e2a5a; }
+.goals button.primary { display: block; width: 100%; border-radius: 14px; text-align: center; padding: 12px; }
+.goals .mp-link + .mp-link { margin-inline-start: 16px; }
+.goals button:disabled { opacity: .55; cursor: default; }
+.goals .goal-row { border-top: 1px solid #e1e9fb; padding-top: 12px; }
+.goal-row .mp-chips, .reflection .mp-head { margin-block: 0; }
+.goals .mp-pill { font-size: .78rem; }
+.reflection .tentative { border: 1px dashed #5b7bc7; }
+.reflection div.tentative { padding: 14px; border-radius: 14px; margin-block: 14px; }
+.reflection .mp-lead { color: inherit; font-size: 1.15rem; }
+.reflection label { font-weight: 700; }
+.mp-flow .review-link::before { content: "›"; float: right; font-size: 1.25rem; }

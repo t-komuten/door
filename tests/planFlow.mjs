@@ -8,7 +8,7 @@ const bundle = await build({
   jsx: "automatic", minify: true, metafile: true,
   define: { "process.env.NODE_ENV": '"production"' },
   plugins: [{ name: "synthetic", setup(b) {
-    b.onLoad({ filter: /\/lib\/supabase\.ts$/ }, () => ({ contents: "export const supabase = window.synthetic; export const coachEnabled = true;" }));
+    b.onLoad({ filter: /\/lib\/supabase\.ts$/ }, () => ({ contents: "export const supabase = window.synthetic; export const coachEnabled = !window.testGoals;" }));
   }}],
 });
 const js = bundle.outputFiles[0].text;

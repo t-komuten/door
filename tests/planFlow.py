@@ -11,6 +11,25 @@ with sync_playwright() as playwright:
     # 第二レビュー修正 m2。Playwright 既定の履歴キャッシュ無効化を外す。
     browser = playwright.chromium.launch(executable_path=chromium, ignore_default_args=["--disable-back-forward-cache"])
     print(f"Playwright Chromium {browser.version} ({chromium})")
+    # 目標管理第1便。会話を閉じたまま振り返りを開き、未承認の候補を残して再読み込みする。
+    for width in (340, 390):
+        page = browser.new_page(viewport={"width": width, "height": 844})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/*", lambda route: route.fulfill(path="public/logo-points-road.png")
+                   if route.request.url.endswith("logo-points-road.png") else route.fulfill(
+                       content_type="text/html", body=f'<!doctype html><style>{css}</style><body><div id="root"></div>'))
+        page.goto("https://synthetic.invalid/")
+        for mode in ("initial", "reload"):
+            if mode == "reload":
+                page.reload()
+            page.evaluate("mode => window.testGoals = mode", mode)
+            page.add_script_tag(content=bundle)
+            page.wait_for_function("!!document.body.dataset.result", timeout=20000)
+            assert not errors, errors
+            assert page.locator("body").get_attribute("data-result") == "passed", page.locator("body").inner_text()
+        page.close()
+        print(f"goals, reflection and reload passed at {width}px")
     # 束7C。実通信のない合成クライアントで、リロードの前後も同じAppを通す。
     for width in (340, 768):
         page = browser.new_page(viewport={"width": width, "height": 830})
