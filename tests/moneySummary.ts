@@ -620,12 +620,14 @@ for (const state of ["undecided","unset"] as const) {
   assert.deepEqual(materials.numbers,{current_income_yen:5000000});
   assert.equal(approval(noAge,view(noAge),month,{kind:"amount",field_key:"monthly_living",yen:350000}).required,null);
   // 文言裁定。単一の不足だけ入力先を示し、年齢と暮らしの両方が無い時や逆算対象外は絞らない。
-  const generic = "話を始めるには、計画の数字が要ります。まとめで計画を入れると、ここで話せるようになります。";
+  // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
+  const generic = "話を始めるには、計画の数字が要ります。これからで計画を入れると、ここで話せるようになります。";
   assert.equal(emptyConversation(view(empty)),generic);
   assert.equal(emptyConversation(view(sample(null,null,null))),
     "話を始めるには、年齢が要ります。「いまの私」タブの「今の年齢」で入れると、ここで話せるようになります。");
   assert.equal(emptyConversation(view({...sample(45,null,null),assumptions:{}})),
-    "話を始めるには、続けたい暮らしが要ります。まとめの「続けたい暮らし」で入れると、ここで話せるようになります。");
+    // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
+    "話を始めるには、続けたい暮らしが要ります。未来の「続けたい暮らし」で入れると、ここで話せるようになります。");
   assert.equal(emptyConversation(view({...sample(65,null,null),assumptions:{}})),generic);
   // 実画面裁定 F3・空状態の約束。もう一方だけが入った計画に、不足した1項目だけを足す。
   const ageOnly = {...empty,profile:{...EMPTY_PROFILE,age:45},fieldStates:[row("age")]};

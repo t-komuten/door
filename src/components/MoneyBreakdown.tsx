@@ -1,7 +1,7 @@
-import { FundingPoints } from "./PlanEvidence";
+import { SavedEvidence } from "./PlanEvidence";
 import { fieldDisplay, labels, moneyText } from "../lib/fieldDisplay";
 import { minimumText, pending } from "../lib/moneyAmounts";
-import { Assets, InputRow, MoneyPage, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
+import { AssetGoal, IncomeLinks, InputRow, Tag, type MoneyView } from "./PlanSummary";
 
 const colors = {
   monthly_living: "#1e2a5a", housing: "#34519e", wish_car: "#8fa3e8", wish_travel: "#5b7bc7",
@@ -12,8 +12,7 @@ function Lifetime({ view }: { view: MoneyView }) {
   const { m, edit } = view;
   const { expenses, total, f, defs } = m;
   if (!total) return <section className="mp-card">
-    <h2>必要な年収</h2>
-    {m.detailReason && <p>{m.detailReason}</p>}
+    {m.detailReason && m.detailReason !== m.reason && <p>{m.detailReason}</p>}
     <InputRow view={view} field="monthly_living" />
 
     {m.wishes.map(w => <div key={w.key}>
@@ -47,47 +46,63 @@ function Lifetime({ view }: { view: MoneyView }) {
 
 function Explanation({ view }: { view: MoneyView }) {
   const { m, edit } = view;
-  const { income: i, assumptions } = m;
+  const { assumptions } = m;
   if (!assumptions) return null;
   const omitted = assumptions.rows.filter(r => (r.key === "pension_monthly" || r.key === "spouse_income")
     && r.note === r.label+"は"+labels.zero);
   const combine = omitted.length === 2;
   return <section className="mp-card">
-    <h2>前提</h2>
+    <h2>{m.income ? "内訳を直す" : "前提"}</h2>
     {assumptions.rows.map(r => <div key={r.key}>
       {edit(r.key, <><span>{r.label}<Tag text={r.badge} /></span><span>{r.key === "income_after_60" && r.value === "保つ" ? "60歳前と同じ" : r.value}</span></>)}
       {r.note && !(combine && omitted.includes(r)) && <p>{r.note}</p>}
       {combine && r === omitted[1] && <p>年金・配偶者の手取りは計算に入れていません。</p>}
     </div>)}
 
-    {m.shortage && <p>{m.shortage}</p>}
-    {i?.funding && <><FundingPoints text={i.message} /><FundingPoints text={i.funding.question} /></>}
     {m.timing.map(line => <p key={line}>{line}</p>)}
   </section>;
 }
 
-function Difference({ view }: { view: MoneyView }) {
+export function Difference({ view, requiredText }: { view: MoneyView; requiredText?: string | null }) {
   const {m} = view;
   const current = m.input.currentIncomeYen;
   const required = m.income?.required ? m.result.actual?.requiredYen : null;
-  return <section className="mp-card income-gap">
+  const scale = Math.max(current ?? 0, required ?? 0);
+  const bars = required != null && current !== null && scale > 0;
+  return <section className="mp-card income-gap" id="income" tabIndex={-1}>
     {m.income && <h2>必要な年収と今の年収の差</h2>}
     {required != null && current !== null && <div className="mp-amount">
       {current < required ? "年 "+minimumText(required-current) : "今の年収で足りる"}</div>}
-    {m.income?.required ? <div>必要な年収　{m.income.required}</div> : m.income?.covered || (m.total && <><h2>必要な年収</h2>{m.reason}</>)}
     {m.showCurrentIncome && <InputRow view={view} field="current_income" />}
-    {m.income && <button className="mp-link basis-link" onClick={view.details}>根拠とグラフを見る</button>}
+    {requiredText && <div className={bars ? "mp-bars" : undefined}>
+      {bars && <div aria-hidden><span style={{width:current / scale * 100 + "%"}} />
+        <span style={{width:Math.max(0,required-current) / scale * 100 + "%"}} /></div>}
+      <div className="mp-row"><strong>必要な年収</strong><strong className="field-status">{requiredText}</strong></div>
+      {bars && <div aria-hidden><span style={{width:required / scale * 100 + "%"}} /></div>}
+    </div>}
+    <IncomeLinks view={view} />
     {view.talk && <button className="mp-link" onClick={() => view.talk!({topic:"target_income"})}>この数字について話す</button>}
   </section>;
 }
 
-export function MoneyBreakdown(props: MoneyProps) {
-  return <MoneyPage props={props}>{view => <>
-    {props.onSummary && <button className="mp-link" onClick={() => props.onSummary!(view.snapshot)}>‹ まとめ</button>}
-    <h1>お金の内訳</h1>
-    <Difference view={view} />
+export function MoneyBreakdown({ view }: { view: MoneyView }) {
+  const { m, edit } = view;
+  const { forecast, saving } = m.assets;
+  return <>
     <Lifetime view={view} />
+    {m.income && <SavedEvidence m={m} inlineBreakdown />}
     <Explanation view={view} />
-    <Assets view={view} />
-  </>}</MoneyPage>;
+    <section className="mp-card">
+      {edit("annual_return_rate", <>育ち方　{m.assets.rateText}
+        {!m.assets.rateText.includes("仮案") && <Tag text={fieldDisplay(m.f.annual_return_rate,m.defs.annual_return_rate).badge} />}</>)}
+      {pending(m.f.annual_return_rate) && <p>{labels.pendingHelp}</p>}
+      {forecast && saving !== null && forecast.rows.map(([name,value]) =>
+        <div key={name} className="mp-row"><span>{name}</span><span>{value}</span></div>)}
+      {!m.assumptions && (!forecast && !pending(m.f.current_assets) && m.f.current_assets.state !== "unknown" ?
+        edit("current_assets", "今の資産を入れる", "mp-chip") : <InputRow view={view} field="current_assets" />)}
+      <InputRow view={view} field="monthly_saving" />
+
+      <AssetGoal view={view} />
+    </section>
+  </>;
 }

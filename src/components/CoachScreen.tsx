@@ -216,9 +216,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving(null);
     if (index !== undefined) {
       select(index);
-      notify(sentence ? "前の一文と入れ替えました。まとめに出ます。" : "この一文を残しました。まとめに出ます。");
+      notify(sentence ? "前の一文と入れ替えました。これからに出ます。" : "この一文を残しました。これからに出ます。");
     } else {
-      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、まとめの「話して残したこと」にも出ます。");
+      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、これからの「話して残したこと」にも出ます。");
     }
   }
 
@@ -248,7 +248,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   useBack("page", true, leave);
   return <section className="coach-screen">
     <div className="coach-top">
-      <button className="coach-link" disabled={blocked} onClick={leave}>‹ まとめに戻る</button>
+      <button className="coach-link" disabled={blocked} onClick={leave}>{topic.topic === "monthly_step" ? "‹ ホームに戻る" : "‹ これからに戻る"}</button>
       <span role="status">
         {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" :
           "今月の残り　" + usage.remaining + "回"}
@@ -266,7 +266,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         <div className="coach-materials">{chips.map(c => <span key={c.key}>{c.label}</span>)}</div>
       </>}
       {!empty && <Bubble>{first.text}</Bubble>}
-      {!empty && !conversation.send && <p role="status">今は、ここで話すことができません。計画の項目は、まとめから自分で変えることもできます。</p>}
+      {!empty && !conversation.send && <p role="status">今は、ここで話すことができません。計画の項目は、「これから」から自分で変えることもできます。</p>}
       {!turns.length && !empty && <div className="coach-chips">{first.chips.map(chip =>
         <button key={chip} disabled={disabled} onClick={() => void send(chip, { fromChip: true })}>{chip}</button>)}</div>}
       {turns.map((t, index) => <div key={t.idempotencyKey} className="coach-turn">
@@ -292,7 +292,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     </div>
     {toast && <div className="coach-toast" role="status">{toast}</div>}
     {limit || empty ? <div className="coach-guidance" role="status">
-      {limit && <p>今月の返事は、上限の{usage.monthly_limit}回まで使いました。来月1日から、また話せます。計画の項目は、まとめから自分で変えることもできます。</p>}
+      {limit && <p>今月の返事は、上限の{usage.monthly_limit}回まで使いました。来月1日から、また話せます。計画の項目は、「これから」から自分で変えることもできます。</p>}
       {empty && <p>{emptyConversation(m)}</p>}
     </div> : <form className="coach-input" onSubmit={e => { e.preventDefault(); if (!composing.current) void send(input); }}>
       <textarea placeholder={placeholder} aria-label={placeholder} autoComplete="off" rows={presented ? 1 : 3}
