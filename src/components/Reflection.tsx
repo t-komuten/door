@@ -1,3 +1,4 @@
+import { useGoalChoice } from "./GoalChoice";
 import { useEffect, useState } from "react";
 import type { ReflectionDraft, ReflectionInput } from "../lib/coachCheck";
 import { months, results, type GoalService, type Records, type Review } from "../lib/goals";
@@ -26,7 +27,8 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [fallback,setFallback] = useState(false);
-  const {previous} = months(now);
+  const {month,previous} = months(now);
+  const parent=useGoalChoice(month,records.goals);
   const memos = records.memos.filter(m=>localMonth(new Date(m.created_at))===previous).map(m=>m.text);
   const targets = records.goals.filter(g=>g.period_start.slice(0,7)<=previous &&
     g.period_end.slice(0,7)>=previous).map(g=>g.text);
@@ -60,7 +62,8 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
     if (busy || !draft) return;
     setBusy(true); setError("");
     try {
-      const failure = await goals.finish(snapshot,now,{result,note,memo:draft.memo,good:draft.good,more:draft.more,step});
+      const failure = await goals.finish(snapshot,now,{result,note,memo:draft.memo,good:draft.good,more:draft.more,step,
+        parent:parent.parent,routed:context.routed,reviewed:context.reviewed});
       if (failure) { setError(failure); return; }
       finish(step); setDraft(null); saved(); show(4);
     } finally { setBusy(false); }
@@ -120,12 +123,13 @@ export function Reflection({goals,snapshot,now,context,records,usage,saved,close
       </div>
       {context.current && <p>一歩を選ぶと、今月の「{context.current}」と入れ替わります。</p>}
       <p>選ぶと、振り返りも一緒に残します。</p>
+      {parent.controls}
       {custom===null ? <>
-        <button className="primary" onClick={()=>save(draft.step)}>これにする</button>
+        <button className="primary" disabled={!parent.ready} onClick={()=>save(draft.step)}>これにする</button>
         <button className="mp-link" onClick={()=>edit("")}>自分で書く</button>
       </> : <>
         <textarea aria-label="今月の一歩" placeholder={draft.step} value={custom} onChange={e=>edit(e.target.value)} />
-        <button className="primary" disabled={!custom.trim()} onClick={()=>save(custom.trim())}>この一歩にする</button>
+        <button className="primary" disabled={!parent.ready || !custom.trim()} onClick={()=>save(custom.trim())}>この一歩にする</button>
         <button className="mp-link" onClick={()=>edit(null)}>候補に戻る</button>
       </>}
       <button className="mp-link" onClick={()=>save(null)}>今月は決めない（振り返りだけ残す）</button>

@@ -1,3 +1,4 @@
+// IA2 裁定8・9：遷移先は計画、チャット表示名はAIと話す。検証する導線は維持。
 // 実画面と同じ4Eの結果、合成データの新3タブ、単問、項目定義を検査する。
 import assert from "node:assert/strict";
 import { createElement } from "react";
@@ -39,7 +40,7 @@ try {
   for (const [key,definition] of Object.entries(model(empty).defs)) {
     const sheet = render(FieldEditSheet,empty,{definition,snapshot:empty});
     // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
-    assert.equal(sheet.includes("直すと、これからの表示も変わります。"),
+    assert.equal(sheet.includes("直すと、計画の表示も変わります。"),
       key==="target_assets" || (definition.kind==="number" && definition.calculated),key);
   }
   assert.equal(Object.keys(futureDefinitions).length,12);
@@ -48,7 +49,7 @@ try {
     const f = model(empty).f[key];
     const sheet = render(FieldEditSheet,empty,{definition:def,snapshot:empty});
     // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
-    assert.doesNotMatch(sheet,/直すと、これから|fe-impact/);
+    assert.doesNotMatch(sheet,/直すと、計画|fe-impact/);
     if (key.startsWith("milestone_")) assert.ok(!def.remove && !def.unknown);
     if (def.kind==="number") {
       const spec = key.endsWith("income") ? NUMBER_SPECS.annualIncomeYen : NUMBER_SPECS.assetsYen;
@@ -209,7 +210,9 @@ try {
   const legacy = {...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
     nextStep:{month:"2025-12",text:"前月の文"}}};
   const previous = home(legacy);
-  assert.match(previous,/まだ決めていません.*2025年12月の一歩.*前月の文/s);
+  // IA2 裁定6：前月の一歩は日々の記録だけに移す。今月の状態と非表示を別々に固定。
+  assert.match(previous,/まだ決めていません/);
+  assert.doesNotMatch(previous,/前月の文/);
   assert.doesNotMatch(previous,/合成の言葉|考え方の方向|合成の方向|決めたくなったとき/);
   const plan = render(PlanSummary,legacy);
   assert.match(plan,/合成の言葉/);
@@ -218,5 +221,39 @@ try {
   const today={...ordinary,assumptions:{nextStep:{month:"2026-01",text:"今月の合成文"}}};
   assert.match(render(Future,today),/next-stop.*今月の合成文/s);
   assert.doesNotMatch(render(Future,today),/mp-next|ここまでできたら完了/);
+  // IA2：H1・H2・H8は専用の位置、残りは優先順。H10と非保存の推定値を混ぜない。
+  const { homeTasks,pendingDocuments }=await load("lib/homeTasks.ts");
+  const { period }=await load("lib/goals.ts");
+  const winter={status:"active",period_start:"2025-12-01",period_end:"2026-02-28"};
+  assert.equal(period(winter),"12月〜2月");
+  assert.equal(period(winter,true),"2025年12月〜2026年2月");
+  const records={goals:[],memos:[],completed:false};
+  const shelf=(m,r=records,docs=false)=>homeTasks(m,"2026-01",r,docs);
+  const none=shelf(model(empty));
+  assert.ok(none.review && none.needsStep && none.needsGoal);
+  assert.equal(none.tasks[0].id,"H3");
+  assert.ok(none.tasks.every(t=>["H3","H5"].includes(t.id)));
+  assert.deepEqual(none.tasks,shelf(model(empty),{...records,memos:[{text:"合成"}]}).tasks);
+  const stored=model({...today,fieldStates:[...today.fieldStates,row("next_step")],assumptions:{...ordinary.assumptions,...today.assumptions}});
+  const active=shelf(stored,{...records,completed:true,goals:[winter]});
+  assert.ok(!active.review && !active.needsStep && !active.needsGoal);
+  assert.ok(active.tasks.some(t=>t.field==="route"));
+  for(const key of ["target_assets","milestone_1_income","milestone_5_assets"])
+    assert.ok(active.tasks.some(t=>t.id==="H5" && t.field===key));
+  const edited=model({...empty,fieldStates:[row("target_assets",[],"undecided"),row("current_assets",[],"auto")]});
+  const exp={...winter,period_end:"2025-12-31"};
+  const mixed=shelf(edited,{...records,goals:[exp,{...exp,status:"done"}]},true);
+  assert.deepEqual(mixed.tasks.slice(0,5).map(t=>t.id),["H7","H9","H3","H4","H5"]);
+  assert.equal(mixed.tasks[3].field,"current_assets");
+  assert.ok(!mixed.tasks.some(t=>t.field==="target_assets"));
+  assert.ok(!shelf(model({...empty,fieldStates:[row("current_assets")]})).tasks.some(t=>t.id==="H4"));
+  const funding=shelf({...stored,income:{...stored.income,funding:{}}});
+  assert.equal(funding.tasks.at(-1).id,"H6");
+  assert.ok(!funding.tasks.some(t=>t.field==="route" || t.field==="milestone_1_income"));
+  assert.ok(!active.tasks.some(t=>t.id==="H6"));
+  const doc={status:"pending",expires_at:"2026-02-01T00:00:00Z"};
+  assert.equal(pendingDocuments([doc],0),true);
+  assert.equal(pendingDocuments([{...doc,status:"not_chosen"},{...doc,saved_snapshot:true},
+    {...doc,expires_at:"1970-01-01T00:00:00Z"}],0),false);
   console.log("planTabs tests passed");
 } finally { await server.close(); }

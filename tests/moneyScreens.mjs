@@ -1,3 +1,4 @@
+// IA2 裁定8・9：遷移先は計画、チャット表示名はAIと話す。検証する導線は維持。
 // Appや保存先に触れず、実部品の初期描画を合成Snapshotで検査する。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -49,9 +50,9 @@ try {
   assert.match(links.summary, /最初から、チャットで答えてみる/);
   // 仕様変更に伴う更新（裁定6）：共通タブを残して重複リンクを除く。
   assert.match(links.summary, /内訳タブ/);
-  assert.doesNotMatch(links.summary, /お金の内訳を見る ›|これから ›/);
+  assert.doesNotMatch(links.summary, /お金の内訳を見る ›|計画 ›/);
   // IA統合後はタブ間の戻りリンクが不要。
-  assert.doesNotMatch(links.breakdown, /‹ まとめ|‹ これから/);
+  assert.doesNotMatch(links.breakdown, /‹ まとめ|‹ 計画/);
   for (const age of [null,40,50,51,54,55,56,59,60,62,63,64,65,68,80,85,86]) {
     const initial = { ...empty, profile: { ...EMPTY_PROFILE, age, current_income_yen:5000000, current_assets_yen:1000000 },
       assumptions: { monthlyLivingYen:200000, importantValues:["海のそば"], incomeGrowthYenPerYear:100000,

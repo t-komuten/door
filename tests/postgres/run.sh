@@ -102,3 +102,37 @@ echo "0009 concurrent reservations passed"
 "${db[@]}" -f supabase/migrations/0018_export_profile.sql -f tests/postgres/export_profile.sql
 "${db[@]}" -f tests/postgres/chat_sentence.sql
 "${db[@]}" -f supabase/migrations/0019_goals_reflection.sql -f tests/postgres/goals.sql
+"${db[@]}" -f supabase/migrations/0020_step_instances.sql -f tests/postgres/goals.sql -f tests/postgres/step_instances.sql
+
+echo '0020 concurrent final check: two connections, same step and version'
+owner=00000000-0000-0000-0000-000000000095
+"${db[@]}" -v owner="$owner" <<'SQL'
+insert into auth.users values (:'owner');
+set role authenticated;
+set request.jwt.claim.sub=:'owner';
+select apply_field_change('next_step',null,null,null,
+  '{"state":"confirmed","origin":"direct","value":{"month":"2026-12","text":"役割を広げる条件を、上司に1つ聞く"}}',null,true,false);
+select (update_step_instance(month,source_field_version,id,version,1,true,null,true)).version from step_instances;
+SQL
+last_check() {
+  "${db[@]}" -qAt -v owner="$owner" -f tests/postgres/last_check.sql
+}
+results=$(
+  last_check & first=$!
+  last_check & second=$!
+  wait "$first" || exit 1
+  wait "$second" || exit 1
+)
+echo "$results"
+[[ $(sort <<<"$results") == $'completed\nconflict' ]]
+"${db[@]}" -v owner="$owner" <<'SQL'
+set role authenticated;
+set request.jwt.claim.sub=:'owner';
+set plpgsql.check_asserts=on;
+do $$ begin
+  assert (select count(*)=1 from step_instances), 'duplicate or missing step';
+  assert (select completed_at is not null and checked_item_ids='{1,2}' and version=3 from step_instances),
+    'final check must commit exactly once';
+end $$;
+SQL
+echo '0020 concurrent final check passed'

@@ -8,14 +8,28 @@ import type { Snapshot } from "./userData";
 
 export const tags = { self:"自分のため", work:"仕事で求められている" };
 export const results = { done:"できた", partial:"途中まで", not_started:"手をつけられなかった" } as const;
-type Goal = {
+export type Goal = {
   id: string; text: string; tag: keyof typeof tags | null; status: "active" | "done";
   period_start: string; period_end: string;
 };
 type Memo = { text:string; created_at:string };
-export type Records = { goals: Goal[]; memos: Memo[]; completed: boolean };
+export type Instance = {
+  id:string; month:string; text:string; period_goal_id:string|null; reflection_id:string|null;
+  completion_items:string[]; checked_item_ids:number[]; completed_at:string|null; superseded_at:string|null;
+  source_field_version:number; version:number;
+};
+type ReflectionRecord = { id:string; month:string; step_note:string; step_result:keyof typeof results|null;
+  memo:string; good:string; more:string };
+export type Records = { goals: Goal[]; memos: Memo[]; completed: boolean; steps:Instance[]; reviews:ReflectionRecord[] };
+export function activeGoals(goals:Goal[],month:string) {
+  return goals.filter(g=>g.status==="active" && g.period_start.slice(0,7)<=month && g.period_end.slice(0,7)>=month);
+}
+export function period(g:Goal,years=false) {
+  const label=(date:string)=>(years ? date.slice(0,4)+"年" : "")+Number(date.slice(5,7))+"月";
+  return label(g.period_start)+"〜"+label(g.period_end);
+}
 export type Review = Pick<ReflectionDraft,"memo"|"good"|"more"> & {
-  note: string; result: keyof typeof results | null; step: string | null;
+  parent:string|null; routed:boolean; reviewed?:Instance; note: string; result: keyof typeof results | null; step: string | null;
 };
 export function months(now: Date) {
   return {month:localMonth(now), previous:localMonth(new Date(now.getFullYear(),now.getMonth()-1,1))};
@@ -26,21 +40,41 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
     const {error} = await submit(() => db.rpc(name,args));
     if (error) throw Error();
   }
+  // Use a stable order and bounded pages even for years of daily records.
+  async function rows<T>(table:string,columns:string,order:string,from?:[string,string]):Promise<T[]> {
+    const items:T[]=[];
+    for (;;) {
+      let query=db.from(table).select("user_id,"+columns).eq("user_id",owner);
+      if (from) query=query.gte(...from);
+      const {data,error}=await submit(()=>query.order(order,{ascending:false}).order("id")
+        .range(items.length,items.length+199));
+      if (error || !Array.isArray(data) || data.some(row=>!("user_id" in row) || row.user_id!==owner)) throw Error();
+      items.push(...data as unknown as T[]);
+      if (data.length<200) return items;
+    }
+  }
+  const readGoals=async()=> (await rows<Goal>("period_goals","id,text,tag,status,period_start,period_end","sort_order")).reverse();
   return {
-    async load(now:Date):Promise<Records> {
-      const {previous} = months(now);
-      const start = new Date(now.getFullYear(),now.getMonth()-1,1);
-      const [goals,memos,done] = await Promise.all([
-        db.from("period_goals").select("user_id,id,text,tag,status,period_start,period_end")
-          .eq("user_id",owner).order("sort_order"),
-        db.from("weekly_memos").select("user_id,text,created_at").eq("user_id",owner)
-          .gte("created_at",start.toISOString()).order("created_at"),
-        db.from("monthly_reflections").select("user_id,month").eq("user_id",owner).eq("month",previous),
+    readGoals,
+    async load(now:Date,history=false):Promise<Records> {
+      const {previous}=months(now);
+      const start=new Date(now.getFullYear(),now.getMonth()-1,1).toISOString();
+      const [goals,memos,reviews,steps]=await Promise.all([
+        readGoals(),
+        rows<Memo>("weekly_memos","text,created_at","created_at",history?undefined:["created_at",start]),
+        rows<ReflectionRecord>("monthly_reflections",history?"id,month,step_note,step_result,memo,good,more":"id,month",
+          "month",history?undefined:["month",previous]),
+        rows<Instance>("step_instances","id,month,text,period_goal_id,reflection_id,completion_items,checked_item_ids,completed_at,superseded_at,source_field_version,version",
+          "source_field_version",history?undefined:["month",previous]),
       ]);
-      for (const r of [goals,memos,done]) {
-        if (r.error || !Array.isArray(r.data) || r.data.some(row=>row.user_id!==owner)) throw Error();
-      }
-      return {goals:goals.data!,memos:memos.data!,completed:done.data!.some(r=>r.month===previous)};
+      return {goals,memos,reviews,steps,completed:reviews.some(r=>r.month===previous)};
+    },
+    async update(month:string,fieldVersion:number|null,step:Instance|undefined,routed:boolean,
+      action:{item:number;checked:boolean}|{parent:string|null}) {
+      if (month!==localMonth(new Date())) throw Error();
+      await write("update_step_instance",{p_month:month,p_field_version:fieldVersion,p_id:step?.id??null,
+        p_version:step?.version??null,p_item:"item" in action?action.item:null,
+        p_checked:"checked" in action?action.checked:null,p_goal_id:"parent" in action?action.parent:null,p_routed:routed});
     },
     add(text:string, duration:number, tag:Goal["tag"], year:number|null) {
       return write("add_period_goal",{p_text:text,p_start:localMonth(new Date())+"-01",p_months:duration,p_tag:tag,p_year:year});
@@ -66,6 +100,8 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
       const phase = await client.document(snapshot,async () => {
         if (month !== localMonth(new Date())) return {kind:"conflict"};
         const {data,error} = await submit(() => db.rpc("finish_reflection",{
+          p_goal_id:review.step ? review.parent : null,p_routed:review.routed,
+          p_reviewed_id:review.reviewed?.id??null,p_reviewed_version:review.reviewed?.version??null,
           p_month:previous,p_result:review.result,p_note:review.note,
           p_memo:review.memo,p_good:review.good,p_more:review.more,p_step:review.step,
           p_expected_field_version:field.version,p_expected_plan_version:snapshot.plan?.version ?? null,

@@ -1,3 +1,5 @@
+import { useGoalChoice } from "./GoalChoice";
+import type { GoalService } from "../lib/goals";
 import { useBack } from "./PlanHistory";
 import { checkpointFigures, Evidence, FundingPoints, IncomePair, incomeRatio, RouteStatus } from "./PlanEvidence";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -16,7 +18,7 @@ import { StepGuide, stepGoal } from "./StepGuide";
 import { GrowthQuestion, Questions, RouteCards } from "./PlanChoices";
 import { MoneyPage, Tag, type MoneyProps, type MoneyView } from "./PlanSummary";
 
-type Props = Pick<MoneyProps,"initial" | "client" | "now"> & Required<Pick<MoneyProps,"onSummary">> & { start: boolean };
+type Props = Pick<MoneyProps,"initial" | "client" | "now"> & Required<Pick<MoneyProps,"onSummary">> & { start: boolean; goals?:GoalService };
 type Stage = keyof ReturnType<typeof flow>["names"];
 type Edit = { [K in "income_growth" | "route" | "next_step"]: { key: K; change: Change<K> } }["income_growth" | "route" | "next_step"];
 
@@ -90,10 +92,12 @@ function YearChoice({ title, answer, update, draft, write }: {
   </section>;
 }
 
-function StepChoice({ steps, value, set, goal, routed }: { goal: string; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
+export function StepChoice({ steps, value, set, goal, routed }: { goal: string | null; routed: boolean; steps: readonly Pair[]; value?: Step; set: (answer: Step) => void }) {
   const text = value && value !== "undecided" ? value.text : null;
   return <section className="mp-card">
-    <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
+    {goal === null ? <h2>次の一歩</h2> : <>
+      <h2>この一歩がつながる先</h2><p className="step-goal" data-checkpoint={goal.startsWith("1年目")}>{goal}</p>
+    </>}
     {steps.map(([label,reason]) => <StepGuide key={label} label={label} reason={stepReason(reason)} routed={routed}
       selected={text === label && !!value && value !== "undecided" && stepReason(value.reason ?? "") === stepReason(reason)}
       choose={() => set({text:label,reason})} />)}
@@ -181,12 +185,13 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   const fromDocument = m.f.income_growth.state==="confirmed" && m.input.incomeGrowthYenPerYear !== null &&
     ["document_actual","document_estimate"].includes(m.f.income_growth.origin ?? "");
   const needGrowth = !fromDocument && !m.retired && !funding && r.kind !== "unavailable";
+  const parent=useGoalChoice(month,at==="step"?config.goals:undefined);
   const ready = at === "income" ? !needGrowth || g !== undefined || input.incomeGrowthYenPerYear !== null :
     at === "routes" ? !!selected && !error : at === "years" ? !error && !!selected && !!year && yearDraft === undefined :
-    at === "step" ? !!current && (current === "undecided" || !textError(current.text)) : true;
+    at === "step" ? !!current && (current === "undecided" || (parent.ready && !textError(current.text))) : true;
   const toStep = "何から始めるか決める";
   const action = { life:names.income+"を見る",income:next === "step" ? toStep : names[next],routes:"道を見る",
-    years:toStep,funding:toStep,step:"この一歩にする",done:"これからで見る" };
+    years:toStep,funding:toStep,step:"この一歩にする",done:"計画で見る" };
   const wait = { life:"",funding:"",income:"これまでの伸びを1つ選ぶと、次へ進めます。「分からない」でも大丈夫です。",
     routes:"道を1つ選ぶと、道に反映して進めます。今の仕事のままでも大丈夫です。",years:"この1年を確認すると、次へ進めます。",
     done:"" };
@@ -226,7 +231,8 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       if (reload) loading(phase.kind === "loadFailed" ? phase.reason : phase.kind === "conflict" ? "conflict" : "uncertain");
       else setPhase({kind:"saving"});
       const result = reload ? await client.reload() :
-        await client.save(ui.compare && client.latest ? client.latest : snapshot,item.key,item.change,loading);
+        await client.save(ui.compare && client.latest ? client.latest : snapshot,item.key,item.change,loading,item.key==="next_step" ?
+          {p_goal_id:parent.parent,p_routed:!!storyKey && !funding,p_restart:false} : undefined);
       busy.current = false;
       if (result.kind === "stale") return;
       if (!controls(result,"",true).close || !client.latest) {
@@ -331,7 +337,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
   return <div className="proposal" ref={top} data-stage={at}>
     <fieldset disabled={!ui.editable} key={revision}>
       <div className="mp-head">
-        <button className="mp-link" onClick={() => config.onSummary(snapshot)}>‹ これからに戻る</button>
+        <button className="mp-link" onClick={() => config.onSummary(snapshot)}>‹ 計画に戻る</button>
         <span className="progress-count">{count} / {stages.length}</span>
       </div>
       <div className="progress"><div style={{width:count/stages.length*100+"%"}} /></div>
@@ -385,6 +391,7 @@ function Wizard({ view, config }: { view: MoneyView; config: Props }) {
       {at === "years" && <YearChoice title={words.milestones[0][0]} answer={year} update={confirm} draft={yearDraft} write={writeYear} />}
       {at === "step" && <StepChoice steps={funding ? fundingSteps : words.steps} value={current} set={setStep}
         routed={!!storyKey && !funding} goal={stepGoal(storyKey,c,words,funding,m.workingYears,year?.words)} />}
+      {at==="step" && current!=="undecided" && parent.controls}
       {done && <>
         <section className="mp-card done-scenes"><PlanScenes m={m} done /></section>
         {current && <section className="mp-next"><h2>何から始める？</h2>
