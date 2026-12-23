@@ -1,3 +1,5 @@
+import { useGoalChoice } from "./GoalChoice";
+import type { Goal } from "../lib/goals";
 import { useBack } from "./PlanHistory";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { readPlan } from "../lib/readAdapter";
@@ -15,6 +17,7 @@ import { FieldStatus } from "./FieldStatus";
 
 type Props = {
   definition: Definition; snapshot: Snapshot; client: FieldClient; impact?: Impact;
+  stepOptions?:{goals:Goal[];parent?:string|null;routed:boolean};
   onClose: (notice?: string) => void;
   onTalk?: () => void;
 };
@@ -73,7 +76,7 @@ export function FieldEditSheet(props: Props) {
   return <Editor key={props.definition.key} {...props} />;
 }
 
-function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: Props) {
+function Editor({ definition: def, snapshot, client, impact, onClose, onTalk, stepOptions }: Props) {
   const [opened] = useState(() => snapshot);
   // 旧自動値は初期入力にも無操作の確定にも使わない。版の照合には元のsnapshotを渡す。
   const [f] = useState(() => {
@@ -82,6 +85,8 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
   });
   const [initial] = useState(() => startDraft(f, def));
   const [d, setDraft] = useState(initial);
+  const parent=useGoalChoice(d.month,stepOptions?.goals,stepOptions?.parent);
+  const needsGoal=def.key==="next_step" && d.state==="confirmed" && !parent.ready;
   const [phase, setPhase] = useState<Phase>({ kind: "clean" });
   const [warned, setWarned] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -152,14 +157,15 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
   async function run(reload = false) {
     if (busy.current) return;
     setAttempted(true);
-    if (!reload && !model.change) return;
+    if (!reload && (!model.change || needsGoal)) return;
     busy.current = true;
     setWarned(false);
     const loading = (reason: "conflict" | "uncertain" | "saved") => setPhase({ kind: "loading", reason });
     if (reload) setPhase({ kind: "loading", reason: phase.kind === "loadFailed" ? phase.reason :
       phase.kind === "conflict" ? "conflict" : "uncertain" });
     else setPhase({ kind: "saving" });
-    const next = reload ? await client.reload() : await client.save(expected.current, def.key, model.change!, loading);
+    const next = reload ? await client.reload() : await client.save(expected.current, def.key, model.change!, loading,
+      stepOptions?{p_goal_id:parent.parent,p_routed:stepOptions.routed,p_restart:false}:undefined);
     busy.current = false;
     if (!dialog.current || next.kind === "stale") return;
     expected.current = expectedSnapshot(expected.current, next, client.latest);
@@ -185,7 +191,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
         }}>
           {!removing && <>
             {def.kind === "wish" && <p>金額がなくても、希望はそのまま残ります。</p>}
-            {def.kind === "number" && (def.calculated || def.key === "target_assets") && <p>直すと、これからの表示も変わります。</p>}
+            {def.kind === "number" && (def.calculated || def.key === "target_assets") && <p>直すと、計画の表示も変わります。</p>}
             {choices && !choices.single && <p>あてはまるものをいくつでも</p>}
             <div className="fe-chips">
               {optionsFor(def).map(o => o.code === "undecided" ?
@@ -233,6 +239,7 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
               {(def.kind === "text" || def.kind === "next_step") &&
                 <textarea aria-label={def.heading} autoComplete="off" value={d.text}
                   onChange={e => update({ ...d, state: "confirmed", text: e.target.value })} />}
+              {def.kind==="next_step" && parent.controls}
               {def.kind === "values" && <>
                 {d.items.map((item, i) => <div key={i}>
                   <textarea aria-label={def.heading + " " + (i + 1)} autoComplete="off" value={item}
@@ -273,12 +280,12 @@ function Editor({ definition: def, snapshot, client, impact, onClose, onTalk }: 
         <div role="status">{ui.message}{warned && <div>{hints.discard}</div>}</div>
         {ui.compare && <div className="fe-actions">
           <button onClick={() => onClose()}>保存されている方にする</button>
-          <button onClick={() => run()}>直した内容で保存</button>
+          <button disabled={needsGoal} onClick={() => run()}>直した内容で保存</button>
         </div>}
         <div className="fe-actions">
           <button disabled={!ui.cancel || !!ui.reload} onClick={() => close("cancel")}>キャンセル</button>
           {ui.reload ? <button onClick={() => run(true)}>{ui.reload}</button> :
-            !ui.compare && <button className={model.confirm ? "" : "fe-save"} disabled={!ui.editable || !model.change}
+            !ui.compare && <button className={model.confirm ? "" : "fe-save"} disabled={!ui.editable || !model.change || needsGoal}
               onClick={() => run()}>{ui.retry ?? model.label}</button>}
         </div>
       </div>

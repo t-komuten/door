@@ -2,7 +2,7 @@ import { Difference, MoneyBreakdown } from "./MoneyBreakdown";
 import { Fold } from "./ui";
 import { useBack } from "./PlanHistory";
 import { savedConversation } from "../lib/coachPlan";
-import { Completion } from "./StepGuide";
+import type { Goal } from "../lib/goals";
 import { FundingPoints, SavedEvidence } from "./PlanEvidence";
 import { stepReason } from "../lib/planWords";
 import { Estimate, PlanScenes } from "./PlanScenes";
@@ -30,12 +30,15 @@ export type MoneyProps = {
   now: Date;
   talk?: (topic: Topic) => void;
   tabs?: ReactNode; documents?: Documents;
+  stepOptions?:{goals:Goal[];parent?:string|null;routed:boolean};
+  documentsClosed?:()=>void;
   onPlan?: (snapshot: Snapshot) => void;
   onEntrance?: (snapshot: Snapshot) => void;
   onQuestion?: (key: Question, snapshot: Snapshot) => void;
   onSummary?: (snapshot: Snapshot) => void;
 };
 export type MoneyView = {
+  month: string;
   talk?: MoneyProps["talk"];
   documents?: Documents;
   openDocuments?: (restore:boolean)=>void;
@@ -84,6 +87,7 @@ export function MoneyPage({ props, children, className = "" }: { props: MoneyPro
     snapshot={snapshot} client={client} restore={documentMode} close={items=>{
       setSnapshot(client.latest ?? snapshot);
       openDocuments(null);
+      props.documentsClosed?.();
       notify(items.length ? items.join("・")+"を保存しました" : undefined);
     }} />;
   if (basis) return <div className="mp"><div className="mp-flow">
@@ -92,7 +96,7 @@ export function MoneyPage({ props, children, className = "" }: { props: MoneyPro
   </div></div>;
   return <div className="mp">
     <div className={className || "mp-flow"} inert={!!sheet}>
-      {children({ details: () => { showBasis(true); window.scrollTo(0,0); }, talk: props.talk, m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
+      {children({ month, details: () => { showBasis(true); window.scrollTo(0,0); }, talk: props.talk, m, defs, edit, snapshot, refresh: setSnapshot, documents:props.documents, openDocuments })}
       {notice && <FieldNotice message={notice} />}
       {askSaving && <section className="mp-card">
         <h2>{m.defs.monthly_saving.heading}</h2><p>{m.defs.monthly_saving.description}</p>
@@ -101,7 +105,7 @@ export function MoneyPage({ props, children, className = "" }: { props: MoneyPro
       </section>}
     </div>
     {!sheet && props.tabs}
-    {sheet && def && <FieldEditSheet definition={sheet === "wish_education" ?
+    {sheet && def && <FieldEditSheet stepOptions={sheet==="next_step"?props.stepOptions:undefined} definition={sheet === "wish_education" ?
       { ...def, related: { ...def.related!, open: () => open("education_abroad") } } : def}
       onTalk={props.talk && canDiscuss(sheet) ? () => props.talk?.({ topic: "item", item_key: sheet }) : undefined}
       snapshot={snapshot} client={client} impact={sheet in m.defs ? moneyImpact(sheet as MoneyKey, month) : undefined} onClose={message => {
@@ -134,25 +138,21 @@ function Values({ view }: { view: MoneyView }) {
   </section>;
 }
 
-export function NextStep({ view }: { view: MoneyView }) {
+export function NextStep({ view, children, finished }: { view: MoneyView; children?:ReactNode; finished?:boolean }) {
   const { m, edit } = view;
   const { current, other, legacy, partial } = m.step;
-  const { key } = savedRoute(m);
+  if (finished) return <section className="mp-next">{children}</section>;
   return <section className="mp-next">
     <h2>今月の一歩</h2>
     {current ? edit("next_step", <span className="mp-lead">{current}
       <Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote") :
       !partial && <p>今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。</p>}
-    {other && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
-    {m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
+    {other && m.f.next_step.month!>=view.month && edit("next_step", <span className="mp-words">{other}　「{m.f.next_step.text}」<Tag text={fieldDisplay(m.f.next_step, m.defs.next_step).badge} /></span>, "mp-quote")}
+    {current && m.step.reason && <p>終わると見えるもの　{stepReason(m.step.reason)}</p>}
     {partial && <InputRow view={view} field="next_step" />}
     {legacy && <><p className="mp-words">以前の入力　「{legacy}」</p><p>以前入れていた最初の一手です。</p></>}
     {!current && !other && !partial && edit("next_step", "自分で書く", "mp-chip")}
-    {view.talk && <button className="mp-chip coach-open" onClick={() => view.talk!({ topic: "monthly_step" })}>D.O.O.R.と話す</button>}
-    {m.step.current && m.step.reason && <>
-      <h2>ここまでできたら完了</h2>
-      <Completion label={m.step.current} routed={!!key && !m.income?.funding} />
-    </>}
+    {children}
   </section>;
 }
 
@@ -161,7 +161,7 @@ export function IncomeLinks({view}: {view: MoneyView}) {
   const i = m.income;
   return <>
     {!i && <section><h2>必要な年収</h2><p>{m.reason}</p>{m.shortage && <p>{m.shortage}</p>}</section>}
-    {i?.funding && <section className="mp-card">
+    {i?.funding && <section className="mp-card" id="funding" tabIndex={-1}>
       <FundingPoints text={i.message} />
       <p>{i.funding.premise}</p>
       <FundingPoints text={i.funding.question} />

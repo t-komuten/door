@@ -46,7 +46,7 @@ export default function DataHandling() {
         <p className="lead">下書きは画面を閉じると消えます。振り返りは最後に残した内容だけを保存します。AIを使わずに進むこともできます。</p>
       </div>
       <div className="row">
-        <strong>「D.O.O.R.と話す」の会話について</strong>
+        <strong>「AIと話す」の会話について</strong>
         <p className="lead">話すたびに、書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。</p>
         <p className="lead">D.O.O.R.の側では、会話の本文と、承認していない提案を、データベースに保存しません。画面を閉じる・再読み込みする・ログアウトする・別の利用者でログインし直す、のどれでも消えます。</p>
         <p className="lead">残るのは、承認カードで承認した変更と、選んだ一文（1つだけ）です。新しく一文を選ぶと、前の一文と入れ替わります。</p>

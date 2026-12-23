@@ -397,7 +397,7 @@ button.primary.future-next { flex: 1; width: auto; margin-top: 0; }
 .mp-flow h3 { font-size: 1rem; margin-top: 24px; }
 .mp-flow p, .mp-flow small { color: #5b6172; display: block; margin: 8px 0; font-size: .875rem; }
 .mp-flow small { font-size: .78rem; }
-.mp-flow button { font: inherit; font-weight: 700; color: #34519e; background: transparent; text-align: start;
+.mp-flow button:not(:where(.choice)) { font: inherit; font-weight: 700; color: #34519e; background: transparent; text-align: start;
   cursor: pointer; padding: 6px 0; border: none; min-height: 40px; max-width: 100%; }
 .mp-flow button:focus-visible { outline: 2px solid #5b7bc7; outline-offset: 2px; }
 .mp-flow .mp-card, .mp-hero, .mp-next { background: white; padding: 20px; border-radius: 20px; }
@@ -460,8 +460,12 @@ header .brand, .header-logout { color: #1e2a5a; }
 .mp-flow > [role=status] { position: fixed; left: 50%; transform: translateX(-50%); z-index: 25;
   bottom: calc(94px + env(safe-area-inset-bottom)); max-width: 90%; width: max-content;
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
-nav.tabs { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto;
-  background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.plan-nav { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto; }
+.plan-nav .coach-open { position: absolute; right: 16px; bottom: calc(100% + 16px);
+  width: 58px; height: 58px; padding: 0; margin: 0; border: 0; border-radius: 50%;
+  background: #1e2a5a; display: grid; place-items: center; cursor: pointer; }
+.plan-main:has(.plan-nav) { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
+nav.tabs { position: static; background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
 nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 .tab-label { white-space: normal; }
 /* 入口だけを共通ヘッダーの下でスクロールし、実際の高さをレイアウトに任せる。 */
@@ -581,7 +585,6 @@ nav.tabs button { font-family: inherit; cursor: pointer; min-width: 0; }
 /* 自由チャット。会話だけがスクロールし、入力欄と残り回数を画面内に保つ。 */
 .shell:has(.coach-screen) > header { display: none; }
 .shell:has(.coach-screen) .plan-main { padding: 0; }
-.mp-next .coach-open { display: block; margin-top: 14px; font-weight: 800; }
 button.coach-link { border: 0; background: none; color: #34519e; font: inherit; font-size: .875rem;
   padding: 8px 0; text-decoration: underline; text-underline-offset: 3px; }
 .coach-screen { display: flex; flex-direction: column; height: 100dvh; color: #1e2a5a;
@@ -878,7 +881,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 }
 .mp-flow .review-link::before { content: "›"; float: right; font-size: 1.25rem; }
 
-#income { scroll-margin-top: 8rem; }
+#income, #funding { scroll-margin-top: 8rem; }
 .mp-flow:has(.income-gap) .fold-body, .fold-body .plan-details {
   display: grid;
   grid-template-columns: minmax(0,1fr);
@@ -889,3 +892,34 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 @media (max-width: 380px) {
   .mp-flow > .card.fold { padding: 14px; }
 }
+
+/* IA2: keep the goal and its one current step on a single surface. */
+.goals .goal-row strong, .goals .goal-row small, .daily small { display:block; }
+.goal-steps .goal-row > .mp-row { align-items: center; padding-block: 8px; }
+.goals:has(> .goal-steps) > .mp-head { margin-bottom: 0; }
+.goal-steps .goal-row:first-child > .mp-row { border: 0; padding-top: 0; }
+.goal-steps .goal-row > .mp-row small { margin-block: 0 4px; }
+.goal-row strong { font-size: 1rem; line-height: 1.6; }
+.goal-steps .mp-next { color: #1e2a5a; border-radius: 0; background: transparent; padding: 12px 0; }
+.goal-row .mp-next { border-left: 2px solid #d8dce8; padding: 8px 0 8px 16px; margin: 0 0 0 8px; }
+.goal-steps .mp-next :is(h2,p,.mp-quote) { color: inherit; }
+.goal-steps .mp-next .mp-lead { font-size: 1.15rem; }
+.goal-steps .mp-next > p { margin-block: 4px; }
+.goal-steps .mp-next > .completion { padding-top: 4px; }
+.goal-steps .completion .mp-row { padding-block: 6px; align-items: center; font-size: .875rem; gap: 12px; }
+.goal-steps .completion .choice { flex: 0 0 36px; width: 36px; height: 36px; min-height: 36px; padding: 0; margin: 0; text-align: center; }
+.goal-steps h2 + .step-option { margin-top: 12px; }
+.goal-steps .step-option button.mp-row { border: 0; border-radius: 14px; padding: 12px; }
+.goal-steps .step-option summary { padding: 8px 12px; }
+.goal-steps .step-option button[aria-pressed=true], .mp-chips button.mp-chip[aria-pressed=true] { color: white; background: #1e2a5a; }
+.goals .home-tasks .mp-row { font-size: .875rem; font-weight: 500; padding-block: 10px; }
+.home-tasks > :first-child, .home-tasks > :first-child .mp-row { border-top: 0; }
+.daily .mp-card p, .daily .fold-body p, .daily .weekly-memos p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 8px 16px; }
+.daily .mp-card p:last-child, .daily .weekly-memos p:last-child { margin-bottom: 0; }
+.daily small, .goal-row small { color: #5b6172; }
+.daily .weekly-memos .fold { margin: 0; }
+.daily .weekly-memos small { margin-bottom: 2px; }
+.daily .review-block { margin-top: 16px; }
+.daily .review-block small { margin: 0; }
+.daily .review-block p { margin: 2px 0 0; }
+.daily h2.history-title { font-size: .875rem; }

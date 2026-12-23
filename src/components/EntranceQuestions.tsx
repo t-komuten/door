@@ -164,9 +164,9 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
   return <>
   <div className="entrance" inert={consulting}>
     <header>
-      {onLeave && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onLeave)}>‹ これからに戻る</button>}
+      {onLeave && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onLeave)}>‹ 計画に戻る</button>}
       <strong>チャットで答える</strong>
-      {key && onSummary && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onSummary)}>これからへ ›</button>}
+      {key && onSummary && <button className="fe-link" disabled={!ui.cancel} onClick={() => save.leave(s, onSummary)}>計画へ ›</button>}
       {!single && <div className="progress-row">
         <div className="progress"><div style={{ width: progress(s) / order.length * 100 + "%" }} /></div>
         <span className="progress-count">{progress(s)} / 13</span>
@@ -251,7 +251,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
       </> : single ? <>
         {s.reflected && <h2>{copy.reflected}</h2>}
         {finish && <button className="primary" disabled={!ui.cancel}
-          onClick={() => save.leave(s, finish)}>これからを見る</button>}
+          onClick={() => save.leave(s, finish)}>計画を見る</button>}
       </> : <>
         <h2>{s.reflected ? copy.reflected : copy.thanks}</h2>
         <p>{!onPlan ? status.completion : status.missing.length ?
@@ -263,7 +263,7 @@ export function EntranceQuestions({ consultation, documents, initial, client, mo
         </fieldset>}
         {onPlan && <button className="primary" disabled={!editable || !canFinish || !!sheet}
           onClick={() => complete(onPlan)}>計画の仮案を見る</button>}
-        {finish && <button className={onPlan ? "fe-link" : "primary"} disabled={!editable || !canFinish || !!sheet} onClick={() => complete(finish)}>これからを見る</button>}
+        {finish && <button className={onPlan ? "fe-link" : "primary"} disabled={!editable || !canFinish || !!sheet} onClick={() => complete(finish)}>計画を見る</button>}
         {status.one && <button className="fe-link" disabled={!editable || !canFinish}
           onClick={() => complete(undefined, true)}>{copy.one[0]}</button>}
       </>}

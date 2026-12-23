@@ -1,3 +1,6 @@
+import { savedRoute } from "../lib/provisionalPlan";
+import { useGoalChoice } from "./GoalChoice";
+import type { GoalService } from "../lib/goals";
 import { useBack } from "./PlanHistory";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { coachHistory, type Proposal } from "../lib/coachCheck";
@@ -18,6 +21,7 @@ export type Conversation = {
   send: null | ((topic: Topic, materials: CoachMaterials, history: CoachRequest["history"], idempotencyKey: string) => Promise<Answer | null>);
 };
 type Props = {
+  goals?:GoalService;
   snapshot: Snapshot; client: FieldClient; now: Date; conversation: Conversation; topic: Topic; close: () => void;
 };
 type Turn = { user: string; fromChip: boolean; idempotencyKey: string; notice?: string } & (
@@ -48,7 +52,7 @@ function Bubble({ children }: { children: ReactNode }) {
 }
 
 // 会話はこの画面だけが所有する。開始文・通知・カード・送信失敗は次の会話へ送らない。
-export function CoachScreen({ snapshot, client, now, conversation, topic, close }: Props) {
+export function CoachScreen({ snapshot, client, now, conversation, topic, close, goals }: Props) {
   const month = localMonth(now);
   const m = useMemo(() => moneySummary(snapshot, month), [snapshot, month]);
   const materials = useMemo(() => materialsFor(snapshot, m), [snapshot, m]);
@@ -73,6 +77,8 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   const card = useMemo(() => proposal && approval(snapshot, m, month, proposal), [proposal, snapshot, m, month]);
   const ui = saving && controls(saving.phase, card?.title ?? "残した一文", true);
   const locked = !!ui?.reload || saving?.phase.kind === "saving" || saving?.phase.kind === "stale";
+  const parent=useGoalChoice(month,card?.key==="next_step"?goals:undefined);
+  const route=card?.key==="next_step" ? savedRoute(m).key : undefined;
   const chips = [...materials.numberChips, ...materials.wordChips];
   const empty = !materials.numberChips.length;
   const placeholder = presented ? "自由に書いてください" : "上の説明を下までスクロールすると、書けるようになります";
@@ -206,7 +212,8 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving({ sentence: index, phase: { kind: "saving" } });
     const phase = reload ? await client.reload() : line !== null ?
       await client.save(snapshot, "chat_sentence", { state: "confirmed", origin: "chat", value: { text: line } }) :
-      await client.save(snapshot, card!.key, card!.change!);
+      await client.save(snapshot, card!.key, card!.change!,undefined,card!.key==="next_step" ?
+        {p_goal_id:parent.parent,p_routed:!!route && route!=="check" && !m.retired && !m.income?.funding,p_restart:false}:undefined);
     busy.current = false;
     if (!active.current) return;
     if (phase.kind !== "success" && phase.kind !== "same") {
@@ -216,9 +223,9 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     setSaving(null);
     if (index !== undefined) {
       select(index);
-      notify(sentence ? "前の一文と入れ替えました。これからに出ます。" : "この一文を残しました。これからに出ます。");
+      notify(sentence ? "前の一文と入れ替えました。計画に出ます。" : "この一文を残しました。計画に出ます。");
     } else {
-      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、これからの「話して残したこと」にも出ます。");
+      report(card!.title + "を、" + card!.candidate + "に変えました。ほかの項目は変えていません。この変更は、計画の「話して残したこと」にも出ます。");
     }
   }
 
@@ -234,7 +241,8 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     <p>{card.required && <>承認すると、必要な年収は <span className="coach-yen">{card.required.before}</span> → <span className="coach-yen">{card.required.after}</span> になります。</>}
       ほかの項目は変わりません。承認するまで、計画は変わっていません。</p>
     {card.error && <p role="alert">{card.error}</p>}
-    <button className="primary" disabled={!card.change || locked || sending} onClick={() => void save()}>承認して変える</button>
+    {card.key==="next_step" && parent.controls}
+    <button className="primary" disabled={!card.change || locked || sending || !parent.ready} onClick={() => void save()}>承認して変える</button>
     <button className="ghost" disabled={locked || sending} onClick={dismiss}>変えない</button>
   </section>;
 
@@ -248,12 +256,12 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
   useBack("page", true, leave);
   return <section className="coach-screen">
     <div className="coach-top">
-      <button className="coach-link" disabled={blocked} onClick={leave}>{topic.topic === "monthly_step" ? "‹ ホームに戻る" : "‹ これからに戻る"}</button>
+      <button className="coach-link" disabled={blocked} onClick={leave}>{topic.topic === "monthly_step" ? "‹ ホームに戻る" : "‹ 計画に戻る"}</button>
       <span role="status">
         {usage === undefined ? "確認しています…" : usage === null ? "残りの回数を確かめられませんでした" :
           "今月の残り　" + usage.remaining + "回"}
       </span>
-      <h1>D.O.O.R.と話す</h1><p>{first.title}について</p>
+      <h1>AIと話す</h1><p>{first.title}について</p>
     </div>
     <div className="coach-log" ref={log}>
       <div className="coach-note">
@@ -266,7 +274,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
         <div className="coach-materials">{chips.map(c => <span key={c.key}>{c.label}</span>)}</div>
       </>}
       {!empty && <Bubble>{first.text}</Bubble>}
-      {!empty && !conversation.send && <p role="status">今は、ここで話すことができません。計画の項目は、「これから」から自分で変えることもできます。</p>}
+      {!empty && !conversation.send && <p role="status">今は、ここで話すことができません。計画の項目は、「計画」から自分で変えることもできます。</p>}
       {!turns.length && !empty && <div className="coach-chips">{first.chips.map(chip =>
         <button key={chip} disabled={disabled} onClick={() => void send(chip, { fromChip: true })}>{chip}</button>)}</div>}
       {turns.map((t, index) => <div key={t.idempotencyKey} className="coach-turn">
@@ -292,7 +300,7 @@ export function CoachScreen({ snapshot, client, now, conversation, topic, close 
     </div>
     {toast && <div className="coach-toast" role="status">{toast}</div>}
     {limit || empty ? <div className="coach-guidance" role="status">
-      {limit && <p>今月の返事は、上限の{usage.monthly_limit}回まで使いました。来月1日から、また話せます。計画の項目は、「これから」から自分で変えることもできます。</p>}
+      {limit && <p>今月の返事は、上限の{usage.monthly_limit}回まで使いました。来月1日から、また話せます。計画の項目は、「計画」から自分で変えることもできます。</p>}
       {empty && <p>{emptyConversation(m)}</p>}
     </div> : <form className="coach-input" onSubmit={e => { e.preventDefault(); if (!composing.current) void send(input); }}>
       <textarea placeholder={placeholder} aria-label={placeholder} autoComplete="off" rows={presented ? 1 : 3}

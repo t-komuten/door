@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 
 // 役割を示す場合だけバッジを付ける。週次メモは開閉の印だけ。
 // 「見るだけ」= 破線バッジ / 「直せる」= ネイビーバッジ＋鉛筆。丸い＋ボタンと一行補足つき。
-export function Fold({ title, role, supplement, defaultOpen = false, children }: {
+export function Fold({ title, role, supplement, defaultOpen = false, children, footer }: {
   title: string;
   role?: "view" | "edit";
   supplement?: string;
   defaultOpen?: boolean;
   children: ReactNode;
+  footer?: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
@@ -23,6 +24,7 @@ export function Fold({ title, role, supplement, defaultOpen = false, children }:
       </button>
       {supplement && <p className="fold-supplement">{supplement}</p>}
       {open && <div className="fold-body">{children}</div>}
+      {footer}
     </section>
   );
 }
@@ -123,7 +125,7 @@ export function GapChart({ projected, target, projectedText, targetText, gapText
       {hasGap && <p className="gap-legend">■ オレンジの部分が、目標までの差です</p>}
       {target == null && onSetTarget && (
         <button className="ghost gap-set-target" onClick={onSetTarget}>
-          「これから」で目標を置く
+          「計画」で目標を置く
         </button>
       )}
     </div>
