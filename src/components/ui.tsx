@@ -123,7 +123,7 @@ export function GapChart({ projected, target, projectedText, targetText, gapText
       {hasGap && <p className="gap-legend">■ オレンジの部分が、目標までの差です</p>}
       {target == null && onSetTarget && (
         <button className="ghost gap-set-target" onClick={onSetTarget}>
-          「これから」で目標を置く
+          「計画」で目標を置く
         </button>
       )}
     </div>

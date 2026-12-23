@@ -1,3 +1,4 @@
+// IA2 裁定8・9：遷移先は計画、チャット表示名はAIと話す。検証する導線は維持。
 import { lifePlan } from "../src/lib/calc";
 import { activeMilestones, backcast, backcastValues, editMilestone } from "../src/lib/milestones";
 import { editWishNote, selectStudyAbroad, studyAbroadChoices, wishNotes } from "../src/lib/wishNotes";
@@ -151,12 +152,12 @@ assert.ok(app.includes("send: coachEnabled ?") && readFileSync("src/lib/supabase
 const handling = readFileSync("src/components/DataHandling.tsx","utf8");
 assert.ok(chatScreen.includes("D.O.O.R.の側では、会話の本文をデータベースに保存しません。"));
 // 2026-12-23 IA裁定：4タブへの移設で旧まとめは「これから」、一歩は「ホーム」。表示先のみ更新。
-assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、「これから」から自分で変えることもできます。"));
+assert.ok(chatScreen.includes("今は、ここで話すことができません。計画の項目は、「計画」から自分で変えることもできます。"));
 for (const message of ["今月の壁打ち上限に達しました。", "壁打ちで止まりました。少し待って、もう一度試してください。"])
   assert.ok(chatScreen.includes(message) && coach.includes(message),message);
 for (const phrase of [
   "承認していないAI下書きは画面の中だけにあり、再読み込みで消えます",
-  "「D.O.O.R.と話す」の会話について",
+  "「AIと話す」の会話について",
   // 仕様変更に伴う更新：送信内容と保存内容の説明。
   "話すたびに、書いた言葉、それまでのやりとり、画面に出ている材料（計画の数字と言葉）をGoogleに送ります。",
   "D.O.O.R.の側では、会話の本文と、承認していない提案を、データベースに保存しません。",

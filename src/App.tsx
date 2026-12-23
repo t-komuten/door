@@ -11,6 +11,7 @@ import { coachAmounts, entranceAmounts, entranceReply, inspectCoachResult } from
 import { coach } from "./lib/api";
 import { CoachScreen, type Conversation } from "./components/CoachScreen";
 import type { Topic } from "./lib/coachPlan";
+import { DailyRecords } from "./components/DailyRecords";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
 import { Fold } from "./components/ui";
@@ -35,11 +36,12 @@ function TabIcon({ id }: { id: TabId }) {
     summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="m9 14 2 2 4-4" /></>),
     future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
     me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
+    records: (<><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 3v18"/><path d="M12 8h4.5M12 12h4.5M12 16h3"/></>),
     actions: (<><rect x="4" y="3" width="16" height="18" rx="3" /><path d="m8 11 3 3 5-6M8 17h8"/></>),
   };
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       {paths[id]}
     </svg>
   );
@@ -69,9 +71,12 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
     return revisit(fields).answered || fields.route.state === "confirmed" ? null : { mode: "resume", first:true };
   });
   const incomeLink = useRef(false);
+  const fundingLink = useRef(false);
   useLayoutEffect(() => {
-    const target = incomeLink.current && tab === "summary" && document.getElementById("income");
+    const target = incomeLink.current && tab === "summary" ? document.getElementById("income") :
+      fundingLink.current && tab === "future" && document.getElementById("funding");
     incomeLink.current = false;
+    fundingLink.current = false;
     if (target) {
       target.focus({preventScroll:true});
       target.scrollIntoView();
@@ -83,9 +88,9 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
     if (to !== tab) setTrail(path => [...path, to]);
     if (to === tab) window.scrollTo(0, 0);
   }
-  if (chat) return <CoachScreen {...{ snapshot, client, now, conversation }} topic={chat}
+  if (chat) return <CoachScreen {...{ snapshot, client, now, conversation, goals }} topic={chat}
     close={() => { talk(null); go(chat.topic === "monthly_step" ? "actions" : "summary"); }} />;
-  if (planning) return <ProvisionalPlan initial={snapshot} client={client} now={now}
+  if (planning) return <ProvisionalPlan goals={goals} initial={snapshot} client={client} now={now}
     start={planning === "start"} onSummary={() => go("summary")} />;
   if (entrance) return <EntranceQuestions consultation={consultation} initial={snapshot} client={client}
     documents={entrance.first ? documents : undefined} mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
@@ -99,7 +104,9 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
   </nav>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
+    case "records": return <DailyRecords key={localMonth(now)} {...props} goals={goals} />;
     case "actions": return <GoalArea key={localMonth(now)} {...props} goals={goals} usage={conversation.usage}
+      onFunding={() => { fundingLink.current=true; go("future"); }} onPlan={() => plan("resume")}
       onIncome={() => { incomeLink.current = true; go("summary"); }} />;
     case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}

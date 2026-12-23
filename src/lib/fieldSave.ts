@@ -307,7 +307,8 @@ export const conflicts = [
   "項目の更新が競合しました", "初回保存が競合しました",
 ];
 type Versions = ApplyFieldChangeRPC["Returns"];
-type Args = Omit<ApplyFieldChangeRPC["Args"], "p_field_key" | "p_change"> & {
+export type StepContext = { p_goal_id: string|null; p_routed: boolean; p_restart: boolean };
+type Args = Partial<StepContext> & Omit<ApplyFieldChangeRPC["Args"], "p_field_key" | "p_change"> & {
   p_field_key: SavableKey; p_change: Change<SavableKey>;
 };
 export function requestFrom(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, shared = snapshot): Args {
@@ -575,7 +576,7 @@ export class FieldClient {
     return job;
   }
 
-  save(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, loading?: (reason: ReloadReason) => void): Promise<Phase> {
+  save(snapshot: Snapshot, key: SavableKey, change: Change<SavableKey>, loading?: (reason: ReloadReason) => void, step?: StepContext): Promise<Phase> {
     if (this.pending.has(key)) return Promise.resolve({ kind: "stale" });
     this.pending.add(key);
     const job = this.tail.then(async (): Promise<Phase> => {
@@ -603,6 +604,7 @@ export class FieldClient {
         return this.reload();
       }
       const args = requestFrom(snapshot, key, change, shared);
+      if (key === "next_step" && step) Object.assign(args,step);
       const result = await sendChange(this.service, args);
       if (result.kind !== "saved" && result.kind !== "uncertain" && result.kind !== "conflict") return result;
       this.blocked = { reason: result.kind, change, before };

@@ -1,3 +1,4 @@
+// IA2 メニュー契約変更：旧「これから」→「計画」、旧「未来」→「これから」。遷移・保存・金額の条件は維持。
 import { createRoot } from "react-dom/client";
 import { order, questions } from "../src/lib/fieldDefinitions";
 
@@ -18,8 +19,11 @@ window.synthetic = {
       if(table==="monthly_reflections" && key==="month") return this;
       if(key!=="user_id" || id!==owner.user_id) throw Error("owner");
       return this;
-    },gte(){return this;},order(){return this;},maybeSingle(){return this;},then(resolve){
-      resolve(reloadError ? {data:null,error:{message:"synthetic failure"}} : ok(data[table]));
+    },gte(){return this;},in(){return this;},range(){return this;},order(k){
+      if(k==="sort_order") this.reverse=true;
+      return this;
+    },maybeSingle(){return this;},then(resolve){
+      resolve(reloadError ? {data:null,error:{message:"synthetic failure"}} : ok(this.reverse && data[table]?[...data[table]].reverse():data[table]));
     }};
   },
   rpc(name,args) {
@@ -37,7 +41,7 @@ async function wait(fn,label) {
   check(false,label);
 }
 function button(label,selector="button") {
-  return [...document.querySelectorAll(selector)].find(b=>b.textContent.trim().startsWith(label));
+  return [...document.querySelectorAll(selector)].find(b=>(label==="AIと話す"?b.getAttribute("aria-label")===label:b.textContent.trim().startsWith(label)));
 }
 async function click(label,selector) {
   const b=button(label,selector);
@@ -54,7 +58,7 @@ const root = createRoot($("#root"));
 let id=0;
 async function start(App,profile=null,fields=[],assumptions={},salary_history=[],rows={}) {
   data={profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
-    careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],...rows};
+    careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],step_instances:[],field_candidates:[],...rows};
   reloadError=false;
   sent.length=0;
   // 再訪先の確認には、前のマウントのタブや入口が残っている間は使わない。
@@ -66,7 +70,7 @@ async function start(App,profile=null,fields=[],assumptions={},salary_history=[]
 async function startPlan(...args) {
   await start(...args);
   check(button("ホーム",'.tabs [aria-pressed="true"]') && $(".mp-next") && !$(".plan-scenes"),"revisit home");
-  await click("これから",".tabs button");
+  await click("計画",".tabs button");
 }
 const success=ok({field_version:2,profile_version:2,plan_version:null});
 function locked(sheet) {
@@ -78,8 +82,8 @@ function locked(sheet) {
     dialog.dispatchEvent(cancel);
     check(cancel.defaultPrevented && dialog.open && dialog.isConnected,"Esc blocked while locked");
   } else {
-    check(button("これからへ").disabled,"entrance locked");
-    button("これからへ").click();
+    check(button("計画へ").disabled,"entrance locked");
+    button("計画へ").click();
   }
 }
 function checkPadding() {
@@ -88,6 +92,12 @@ function checkPadding() {
   const side=innerWidth<=380?"14px":"20px";
   check(cards.length && cards.every(card=>{
     const css=getComputedStyle(card);
+    // IA2 裁定7：一歩を目標カードの中へ移設。外枠は従来どおり、内側だけ接続線の字下げを検査。
+    if (card.matches(".goal-steps .mp-next")) {
+      const linked=!!card.closest(".goal-row");
+      return css.paddingLeft===(linked?"16px":"0px") && css.paddingRight==="0px" &&
+        css.paddingTop===(linked?"8px":"12px") && css.paddingBottom===css.paddingTop;
+    }
     const compact=card.closest(".mp-flow")?.querySelector(".stats,.timeline,.income-gap");
     const vertical=compact && card.matches(".mp-card")?"10px":compact && card.matches(".mp-hero")?"12px":side;
     return css.paddingLeft===side && css.paddingRight===side && css.paddingTop===vertical && css.paddingBottom===vertical;
@@ -98,7 +108,7 @@ async function milestones(App,profile,tab) {
   const initial = {monthlyLivingYen:200000,targetIncomeYen:8770000,
     milestones:{3:{incomeYen:9750000}},milestonesManual:{3:{income:false}}};
   await start(App,profile,[row("age"),row("monthly_living"),row("current_income"),row(key,[],"auto")],initial);
-  await tab("未来");
+  await tab("これから");
   const dots = [...document.querySelectorAll(".timeline > section")].map(el=>getComputedStyle(el,"::before"));
   check([22,9,12,15,30].every((n,i)=>dots[i].width===n+"px" && dots[i].height===n+"px"),"dot sizes");
   // 仕様変更に伴う更新：同じグラフの不変性を、移動先の詳細で検査する。
@@ -165,12 +175,12 @@ async function breakdownLock(App,tab) {
   await start(App,{age:40,current_income_yen:5000000},[],{monthlyLivingYen:200000});
   // IA再決定：旧形式の回答でもホームから同一ページの編集へ。
   check(button("ホーム",'.tabs [aria-pressed="true"]') && !$(".entrance"),"legacy home");
-  await tab("これから");
-  check(button("これから",'.tabs [aria-pressed="true"]') && button("チャットのつづき") &&
+  await tab("計画");
+  check(button("計画",'.tabs [aria-pressed="true"]') && button("チャットのつづき") &&
     !$(".entrance"),"legacy values without field states open summary");
   await click("お金の内訳",".fold-head");
   await click("資産目標を決める");
-  check($("dialog").innerText.includes("直すと、これからの表示も変わります。"),"asset goal note");
+  check($("dialog").innerText.includes("直すと、計画の表示も変わります。"),"asset goal note");
   type($("dialog input"),"300万円");
   await tick();
   await click("変更を保存");
@@ -219,7 +229,7 @@ async function emptyEntrance() {
     if (i===3) await wait(()=>button("飛ばす",".entrance section button"),"resume after gate");
     await click(i?"飛ばす":"入れずに進む",".entrance section button");
   }
-  check(button("これからを見る"),"summary remains");
+  check(button("計画を見る"),"summary remains");
 }
 function at(stage) {
   check($(".proposal")?.dataset.stage===stage && !$(".tabs") &&
@@ -228,7 +238,7 @@ function at(stage) {
 }
 // 仕様変更に伴う更新：年収画面の主ボタン改称。保存中のロックもそのまま検査。
 function boundaries(entrance) {
-  for(const title of entrance?[planLink,"これからを見る"]:["戻る","‹ これからに戻る","道を選ぶ"]) {
+  for(const title of entrance?[planLink,"計画を見る"]:["戻る","‹ 計画に戻る","道を選ぶ"]) {
     const b=button(title);
     check(b?.matches(":disabled") && !$(".tabs"),"locked "+title);
     b.click();
@@ -466,7 +476,7 @@ async function planTests(App) {
     const count=sent.length;
     await click(action,".proposal button");
     await wait(()=>sent.length===count+1,"RPC "+key);
-    check(!$(".tabs") && button("‹ これからに戻る").matches(":disabled"),"guard "+key);
+    check(!$(".tabs") && button("‹ 計画に戻る").matches(":disabled"),"guard "+key);
     commit(key);
     await wait(()=>$(".proposal")?.dataset.stage===stage,"saved "+stage);
     at(stage);
@@ -732,7 +742,7 @@ async function planTests(App) {
     if(funding || retired) check(sent.length===1 && !$(".mp-chart") && !text().includes("今回、変えたところ"),"step only");
     if(mode==="ordinary") check(text().includes("今回、変えたところ"),"session changes");
     await click("戻る");
-    await click("これからで見る");
+    await click("計画で見る");
     check($(".tabs") && button("完成した計画を見る"),"return");
     await click("完成した計画を見る");
     at("done");
@@ -740,7 +750,7 @@ async function planTests(App) {
     await openEvidence();
     check(!text().includes("今回、変えたところ"),"no persisted changes");
     await click("戻る");
-    await click("これからで見る");
+    await click("計画で見る");
     // IA再決定：完了先はこれから。一歩・編集・完了条件はホームだけ。
     check($(".plan-scenes") && !$(".mp-next,.review-link") && !text().includes("ここまでできたら完了"),"plan only");
     await click("ホーム",".tabs button");
@@ -755,7 +765,7 @@ async function planTests(App) {
       check(text().includes(stepReason(out.value.reason)) && text().includes("ここまでできたら完了") && !text().includes("上乗せ"),"saved reason");
     }
     if(mode==="ordinary") {
-      await click("未来",".tabs button");
+      await click("これから",".tabs button");
       const first=$('.timeline [data-year="1"]');
       // 仕様変更に伴う更新（裁定1）：道と同じ年齢・名前・終点。個人目標は開いたときだけ翌年の年齢。
       check(first.querySelector(".stage-time").textContent==="1年目・40歳の年" &&
@@ -816,7 +826,7 @@ async function redesignTests(App) {
   checkYearCards();
   await click("お金の内訳",".fold-head");
   // IA統合：内訳は差の下。除外注記とグラフは展開時だけ。
-  check(!button("お金の内訳を見る ›") && !button("これから ›") && !text().includes("この目安には"),"no duplicate links");
+  check(!button("お金の内訳を見る ›") && !button("計画 ›") && !text().includes("この目安には"),"no duplicate links");
   await click("お金の内訳",".fold-head");
   check($(".income-gap").compareDocumentPosition($(".fold-body")) & Node.DOCUMENT_POSITION_FOLLOWING &&
     $(".fold-body").innerText.includes("生涯に必要なお金") && $(".fold-body .mp-row") && $(".fold-body .mp-chart"),"open breakdown");
@@ -862,7 +872,7 @@ async function redesignTests(App) {
     await click("次へ",".entrance section button");
     check($(".entrance section").textContent.includes("いまの地域: 首都圏（東京郊外・神奈川・埼玉・千葉など）") &&
       !$(".entrance section [aria-pressed=true]"),"common area on review");
-    await click("これからへ");
+    await click("計画へ");
     await click("いまの私",".tabs button");
     check(text().includes("首都圏（東京郊外・神奈川・埼玉・千葉など）"),"common area after reload");
   }
@@ -891,7 +901,7 @@ async function batchHistory(App) {
     bars.querySelector(".mp-row").innerText.includes("必要な年収") &&
     [...bars.querySelectorAll("div[aria-hidden] span")].map(el=>getComputedStyle(el).backgroundColor).join("/")===
     "rgb(91, 123, 199)/rgb(138, 147, 168)/rgb(30, 42, 90)","label and bar colors");
-  await tab("未来");
+  await tab("これから");
   await tab("いまの私");
   check(!$(".mp-hero") && $(".position-card") && $(".stats").innerText.includes("およそ2,000万円") &&
     !$(".stats").innerText.includes("毎月の積立") && $(".missing-stats").textContent.includes("まだ答えていない：毎月の積立"),"answered numbers only");
@@ -981,13 +991,13 @@ async function exercise(App) {
       "sticky entrance below resized header");
   }
   shellHeader.style.height=scroller.style.height=scroller.style.flex="";
-  await click("これからへ");
+  await click("計画へ");
   // IA再決定：ホームは3番目。空の初回からはこれからに進む。
   check([...document.querySelectorAll(".tabs button")].map(b=>b.textContent).join("/")===
-    "これから/未来/ホーム/いまの私" && button("最初から、チャットで答えてみる") &&
+    "計画/これから/ホーム/いまの私/日々の記録" && button("最初から、チャットで答えてみる") &&
     !button("チャットを見直す"),"empty summary");
   const tab = label=>click(label,".tabs button");
-  for(const name of ["未来","いまの私","ホーム","これから"]) {
+  for(const name of ["これから","いまの私","日々の記録","ホーム","計画"]) {
     await tab(name);
     checkPadding();
     check(!/精度|入力に戻る|プロフィールを保存|試す|準備中/.test(text()),"legacy");
@@ -1000,13 +1010,13 @@ async function exercise(App) {
   check(button("チャットのつづき") && !button("チャットを見直す") && $(".chat-links").querySelectorAll(".mp-link").length===1,"partial");
   await click("チャットのつづき");
   check($(".entrance section h2").textContent.includes("一緒に"),"resume");
-  await click("これからへ");
+  await click("計画へ");
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
   await click("1つだけ答える");
   check(!$(".tabs,.progress-count,.eq-reply") && text().includes("月にいくら"),"single");
   await click("飛ばす");
   check(!button(planLink) && !$(".entrance input") && !text().includes("家はどうしたい"),"single skip");
-  await click("これからを見る");
+  await click("計画を見る");
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
   await click("1つだけ答える");
   await click("25〜35万円");
@@ -1014,15 +1024,15 @@ async function exercise(App) {
   data.plans={...data.plans,version:2,assumptions:{monthlyLivingYen:300000}};
   data.field_states.push({...row("monthly_living"),origin:"range"});
   reply(ok({field_version:1,plan_version:2,profile_version:null}));
-  await wait(()=>button("これからを見る"),"single saved");
+  await wait(()=>button("計画を見る"),"single saved");
   check(!button(planLink) && !$(".tabs,.eq-reply,.entrance input") && !text().includes("家はどうしたい"),"single only");
-  await click("これからを見る");
+  await click("計画を見る");
   // A4：代表値の表示だけを概数に変更。
   check(text().includes("およそ月30万円"),"saved single on summary");
-  await tab("未来");
+  await tab("これから");
   $(".timeline section:last-child summary").click();
   await click("自分で置いた10年後の年収");
-  check(!$("dialog .fe-impact") && !text().includes("直すと、これから"),"own goal");
+  check(!$("dialog .fe-impact") && !text().includes("直すと、計画"),"own goal");
   type($("dialog input"),"877万円");
   await tick();
   await click("変更を保存");
@@ -1032,9 +1042,9 @@ async function exercise(App) {
   data.field_states.push(row("target_income"));
   reply(ok({field_version:1,plan_version:3,profile_version:null}));
   await wait(()=>!$("dialog"),"target saved");
-  await tab("これから");
+  await tab("計画");
   check(!text().includes("877万円"),"personal goal not required income");
-  await tab("未来");
+  await tab("これから");
   // C1：10年後も閉じている間は編集行を出さない。
   check(!text().includes("877万円"),"target collapsed");
   $(".timeline section:last-child summary").click();
@@ -1048,8 +1058,8 @@ async function exercise(App) {
   check($(".tabs") && !button("チャットのつづき") && button("チャットを見直す"),"all answered");
   await click("チャットを見直す");
   check($(".entrance section h2").textContent==="今の年齢は？","review");
-  await click("これからへ");
-  await tab("未来");
+  await click("計画へ");
+  await tab("これから");
   // 仕様変更に伴う更新：暮らしの編集入口はチップ。
   await click("車",".future-life .mp-chip");
   const chips=()=>["現金","3年ローン","5年ローン","7年ローン"].every(t=>button(t,".fe-chip"));
@@ -1113,9 +1123,9 @@ async function exercise(App) {
     }
     if(!sheet) {
       check($(".entrance section h2").textContent.includes("地域"),"advance after read");
-      await click("これからへ");
+      await click("計画へ");
     }
-    await tab("未来");
+    await tab("これから");
     check(text().includes("42歳") && sent.length===1,"latest snapshot");
   }
   await tab("いまの私");
@@ -1413,7 +1423,7 @@ async function documentTests(App) {
     saves[0].decisions.filter(d=>d.decision==="accept").length===1 && data.profiles.current_income_yen===6000000,"S1 same-year");
   await click("飛ばす",".entrance section button");
   check($(".entrance section h2").textContent.includes("資産"),"S2 skip confirmed income");
-  await click("これからへ");
+  await click("計画へ");
   await tab("いまの私");
   await click("今の年収",".stat");
   type($("dialog input"),"620万円"); await tick();
@@ -1439,10 +1449,10 @@ async function documentTests(App) {
   // 文言裁定①。除外のない場合の非表示条件も維持する。
   check(!text().includes(privacy) && text().includes("推定"),"estimate");
   await click("使う"); await click("確定する"); await wait(()=>$(".tabs"),"S4 saved");
-  for(const t of ["これから","未来","これから"]) {
+  for(const t of ["計画","これから","計画"]) {
     await tab(t);
     // IA：S4 の最新値をこれから・展開した内訳・未来の全箇所で照合。
-    if(t==="これから") {
+    if(t==="計画") {
       check(!$(".mp-chart") && text().includes("約830万円"),"S4 summary total");
       await openEvidence();
       check(text().includes("540万円") && text().includes("推定"),"S4 summary snapshot");
@@ -1838,8 +1848,9 @@ async function chatTests(App) {
     return Promise.resolve(ok(lostReply ? null : saved));
   };
   // IA：一歩の相談はホーム、金額はこれから、暮らしは未来。保存内容の表示先も移設。
-  const open=async(label="D.O.O.R.と話す")=>{
-    if(label==="D.O.O.R.と話す" && !$(".mp-next")) await tab("ホーム");
+  // IA2 裁定9：月の話題と送信条件を保ち、入口を吹き出しのアクセシブル名で検査。
+  const open=async(label="AIと話す")=>{
+    if(label==="AIと話す" && !$(".mp-next")) await tab("ホーム");
     await click(label);
     await wait(()=>$(".coach-screen") && text().includes("今月の残り　"+remaining+"回"),"server usage");
     const note=$(".coach-note");
@@ -1857,7 +1868,7 @@ async function chatTests(App) {
       $(".coach-input, .coach-guidance").getBoundingClientRect().bottom<=innerHeight+1 &&
       $(".coach-log").scrollWidth<=$(".coach-log").clientWidth,"chat viewport");
   };
-  const back=()=>click(button("‹ ホームに戻る")?"‹ ホームに戻る":"‹ これからに戻る");
+  const back=()=>click(button("‹ ホームに戻る")?"‹ ホームに戻る":"‹ 計画に戻る");
   const send=async value=>{
     const count=requests.length;
     type($(".coach-input textarea"),value);
@@ -1877,10 +1888,10 @@ async function chatTests(App) {
       targetIncomeYen:9000000,targetAssetsYen:26000000,decisions:{earn:"合成の決定"}});
   if(window.testChat==="initial") {
     await start(App);
-    await click("これからへ");
+    await click("計画へ");
     await open();
     check(!$(".coach-material-title, .coach-chips, .coach-reply, .coach-screen form") &&
-      $(".coach-guidance").textContent==="話を始めるには、計画の数字が要ります。これからで計画を入れると、ここで話せるようになります。" && !requests.length,"empty");
+      $(".coach-guidance").textContent==="話を始めるには、計画の数字が要ります。計画で計画を入れると、ここで話せるようになります。" && !requests.length,"empty");
     await back();
     // C3：空の会話カードはまとめでも出さない。
     check(!text().includes("話して残したこと"),"no empty card");
@@ -1902,7 +1913,7 @@ async function chatTests(App) {
   const clip=document.createElement("style");
   clip.textContent=".coach-note p:last-child { margin-top: 100vh; }";
   document.head.append(clip);
-  await click("D.O.O.R.と話す");
+  await click("AIと話す");
   await wait(()=>text().includes("今月の残り　17回"),"loaded before notice");
   await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
   check($(".coach-note p:last-child").getBoundingClientRect().top>innerHeight &&
@@ -1927,7 +1938,7 @@ async function chatTests(App) {
   clip.remove();
   await back();
   const links=[
-    ["D.O.O.R.と話す","monthly_step","「合成の場面」——",3],
+    ["AIと話す","monthly_step","「合成の場面」——",3],
     ["この数字について話す","target_income","今の年収は720万円（回答）",3],
     // 仕様変更に伴う更新（裁定10）：名称だけを短縮し、会話の話題と内容は維持。
     ["資産について話す","assets","自分で決めた目標は2,600万円です。",2],
@@ -1935,7 +1946,7 @@ async function chatTests(App) {
   ];
   for(const [label,topic,opening,n] of links) {
     // 仕様変更に伴う更新：金額は内訳、C2で暮らしの回答は「これから」から開く。
-    if(topic!=="monthly_step") await tab(topic==="living"?"未来":"これから");
+    if(topic!=="monthly_step") await tab(topic==="living"?"これから":"計画");
     await open(label);
     check(text().includes(opening) && document.querySelectorAll(".coach-chips button").length===n,"start "+topic);
     const chip=$(".coach-chips button").textContent;
@@ -1980,7 +1991,7 @@ async function chatTests(App) {
   // 仕様変更に伴う更新：月額チップの改称。
   // 仕様変更に伴う更新：移動したチップから同じシートへ。
   // C2：移動後も同じ項目の相談を開ける。
-  await tab("未来");
+  await tab("これから");
   await click("続けたい暮らし",".future-life button");
   const talkButton=()=>button("この項目について話す",".fe-body button");
   check(talkButton() && talkButton().previousElementSibling.matches("fieldset") &&
@@ -2003,18 +2014,18 @@ async function chatTests(App) {
   check(!writes.length && JSON.stringify(data)===baseline,"unchanged before approval");
   await click("承認して変える");
   // C3：保存と同値の両方で移動先をまとめに統一。
-  await wait(()=>text().includes("続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、これからの「話して残したこと」にも出ます。"),"approved");
+  await wait(()=>text().includes("続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、計画の「話して残したこと」にも出ます。"),"approved");
   check(writes.length===1 && writes[0].p_field_key==="monthly_living" && writes[0].p_change.value.yen===350000 &&
     writes[0].p_expected_plan_version===1 && writes[0].p_expected_field_version===1,"single change");
   const kept=$(".coach-keep");
   await click("この一文を残す",".coach-turn .coach-keep button");
-  await wait(()=>text().includes("この一文を残しました。これからに出ます。"),"toast");
+  await wait(()=>text().includes("この一文を残しました。計画に出ます。"),"toast");
   check(text().includes("残した一文です") && text().includes("この一文に入れ替える"),"replacement notice");
   const selected="あ".repeat(499)+"🌱";
   await send(selected);
   await finish();
   await click("この一文に入れ替える",".coach-turn:last-of-type .coach-keep button");
-  await wait(()=>data.plans.assumptions.chatSentence===selected && text().includes("前の一文と入れ替えました。これからに出ます。"),"500 saved");
+  await wait(()=>data.plans.assumptions.chatSentence===selected && text().includes("前の一文と入れ替えました。計画に出ます。"),"500 saved");
   check(writes.length===3 && writes[2].p_expected_field_version===1 && writes[2].p_expected_plan_version===3,"replace");
   // F6。入れ替える前の位置と新しい位置を両方検査する。
   check(kept.querySelector("button")?.textContent==="この一文に入れ替える" &&
@@ -2102,7 +2113,7 @@ async function chatTests(App) {
   await wait(()=>!$(".coach-input") && !$(".coach-typing") && text().includes("上限に達しました"),"limit");
   check(!button("もう一度送る") && $(".coach-top [role=status]").textContent==="今月の残り　0回","no limit retry");
   check(!JSON.stringify([writes,data,localStorage,sessionStorage,location.href,history.state]).includes("合成の会話"),"no transcript");
-  check($(".coach-guidance").textContent==="今月の返事は、上限の23回まで使いました。来月1日から、また話せます。計画の項目は、「これから」から自分で変えることもできます。" &&
+  check($(".coach-guidance").textContent==="今月の返事は、上限の23回まで使いました。来月1日から、また話せます。計画の項目は、「計画」から自分で変えることもできます。" &&
     getComputedStyle($(".coach-guidance p")).color===getComputedStyle($(".coach-screen")).color,"server limit at bottom");
   await back();
   await open();
@@ -2203,12 +2214,12 @@ async function chatTests(App) {
     check(writes.length===n+1 && !text().includes("直した内容と同じです"),"no duplicate save or generic message");
   };
   // C3：同値の返しにも廃止したタブ名を出さない。
-  await verifySame("この一文を残す","この一文を残しました。これからに出ます。");
+  await verifySame("この一文を残す","この一文を残しました。計画に出ます。");
   check(data.plans.assumptions.chatSentence===chip,"typed fallback sentence saved");
   await send("月35万円にする");
   await finish({...safe,proposal:living});
-  await verifySame("この一文に入れ替える","前の一文と入れ替えました。これからに出ます。");
-  await verifySame("承認して変える","続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、これからの「話して残したこと」にも出ます。");
+  await verifySame("この一文に入れ替える","前の一文と入れ替えました。計画に出ます。");
+  await verifySame("承認して変える","続けたい暮らしを、月35万円に変えました。ほかの項目は変えていません。この変更は、計画の「話して残したこと」にも出ます。");
   check(!$(".coach-approval"),"same dismisses card");
   await send("合成の会話");
   await finish({...safe,proposal:step});
@@ -2398,7 +2409,7 @@ async function consultTests(App) {
   remaining=0;
   await finish({error:"今月の壁打ち上限に達しました。"});
   check(input().disabled && text().includes("今月の残り　0回") && text().includes(note) &&
-    !text().includes("計画の項目は、「これから」"),"limit");
+    !text().includes("計画の項目は、「計画」"),"limit");
   await close();
   await open();
   check(send().disabled && text().includes("今月の壁打ち上限に達しました。"),"already limited");
@@ -2426,7 +2437,7 @@ async function consultTests(App) {
   await finish();
   await close();
   check(button(planLink) && !sent.length,"completion preserved");
-  await click("これからを見る");
+  await click("計画を見る");
   check(button("最初から、チャットで答えてみる") && !button(bar),"not answered");
   await startPlan(App,{age:40},[row("age")]);
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
@@ -2435,7 +2446,7 @@ async function consultTests(App) {
   await open(why);
   await close();
   await click("飛ばす");
-  await click("これからを見る");
+  await click("計画を見る");
   await click("チャットのつづき");
   await click("40歳",".eq-reply button");
   check(button(bar).disabled && !$(".consult") && $("dialog[open]"),"edit exclusive");
@@ -2463,7 +2474,7 @@ async function consultTests(App) {
   check($(".entrance textarea").value==="未保存の言葉" && !text().includes(safe.mirror),"draft unchanged");
   await click("選んだ内容で次へ");
   await wait(()=>sent.length===1,"save");
-  check(button(bar).disabled && button("これからへ").disabled && !JSON.stringify([data,sent,localStorage,sessionStorage,history.state,location.href])
+  check(button(bar).disabled && button("計画へ").disabled && !JSON.stringify([data,sent,localStorage,sessionStorage,history.state,location.href])
     .includes("合成の相談"),"separate save");
   reply({data:null,error:{code:"22023",message:"文章の形式・長さ・空白を確認してください"}});
   await wait(()=>!button(bar).disabled,"rejected");
@@ -2501,7 +2512,65 @@ async function consultTests(App) {
 }
 
 // 目標管理第1便。既存チャットを閉じたビルドで、同意、未保存、確定を実画面から検査する。
+async function checklistTests(App) {
+  const {localMonth}=await import("../src/lib/moneySummary");
+  const month=localMonth(new Date());
+  const step={month,text:"役割を広げる条件を、上司に1つ聞く"};
+  const fields=[row("age"),row("current_income"),row("monthly_living"),row("next_step"),row("route",["transfer"]),row("income_growth")];
+  const plan={monthlyLivingYen:320000,incomeGrowthYenPerYear:100000,nextStep:step,routePlan:{upliftYen:4000000}};
+  const goals=["一つ目","二つ目"].map(text=>({...owner,id:text,text,status:"active",period_start:month+"-01",period_end:"2099-12-31"}));
+  const instance={...owner,...step,id:"a",source_field_version:1,completion_items:["聞きたい条件を1つ決める","上司に聞く"],
+    checked_item_ids:[],period_goal_id:null,completed_at:null};
+  const steps=[instance],updates=[];
+  const original=window.synthetic.rpc;
+  window.synthetic.rpc=async(name,p)=>{
+    if(name!=="update_step_instance") return ok(false);
+    updates.push(p);
+    const last=steps[0];
+    check(p.p_version===last.version && p.p_id===last.id && p.p_field_version===1 && p.p_month===month,"instance version");
+    const ids=last.checked_item_ids.filter(id=>id!==p.p_item);
+    if(p.p_checked) ids.push(p.p_item);
+    steps[0]={...last,checked_item_ids:ids,period_goal_id:p.p_goal_id??last.period_goal_id,
+      version:last.version+1,completed_at:ids.length===2?"done":null};
+    return ok(steps[0]);
+  };
+  const visit=async(fail=false)=>{
+    await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{period_goals:fail?null:goals,step_instances:steps});
+    await wait(()=>$(".goal-steps,.goals .error"),"goal load");
+  };
+  await visit(true);
+  check($(".goals .error") && !$(".home-tasks,.review-link,.goal-steps"),"failure does not create tasks");
+  await visit();
+  check(!$(".goal-row .mp-next") && !text().includes("終わると見えるもの") &&
+    document.querySelectorAll(".mp-next .completion button").length===2,"reasonless and unlinked");
+  await click("二つ目",".mp-next button");
+  await wait(()=>$(".goal-row:nth-child(2) .mp-next"),"explicit second parent");
+  checkPadding();
+  $(".completion button").click();
+  await wait(()=>$(".completion button[aria-pressed=true]"),"first check");
+  await visit();
+  check($(".completion button[aria-pressed=true]") && !$(".step-option"),"partial survives reload");
+  $(".completion button[aria-pressed=false]").click();
+  await wait(()=>$(".mp-next .step-option"),"next after all");
+  check(steps[0].completed_at && goals[1].status==="active" && updates.length===3,"only step done");
+  await click("閉じる",".mp-next button");
+  await wait(()=>history.state?.doorDepth===0,"chooser closed");
+  await visit();
+  await click("次の一歩を設定する");
+  check($(".step-option") && $(".mp-next textarea") && updates.length===3,"resume without writes");
+  await click("閉じる",".mp-next button");
+  await wait(()=>history.state?.doorDepth===0,"chooser closed");
+  await click("日々の記録",".tabs button");
+  await wait(()=>text().includes(step.text),"completed visible");
+  check(!button("消す") && !button("完了にする") && !$(".completion button"),"history read only");
+  await wait(()=>history.state?.doorDepth===1,"record tab history");
+  await browserBack();
+  await wait(()=>button("次の一歩を設定する"),"history home");
+  window.synthetic.rpc=original;
+}
+
 async function goalsTests(App) {
+  if(window.testGoals!=="reload") await checklistTests(App);
   const capture = async name => {
     if (document.documentElement.scrollWidth>innerWidth) throw Error("overflow "+name);
     await window.captureGoal?.(name);
@@ -2562,9 +2631,9 @@ async function goalsTests(App) {
   };
   await start(App,profile,fields,plan,[],lists);
   await wait(()=>$(".review-link"),"open");
-  // デザイン裁定4：月替わりの入口だけを一歩の直下に移す。通常月の順も下で確認する。
-  check(!(await import("../src/lib/supabase")).coachEnabled && $(".goals .tab-heading + .mp-next") &&
-    document.querySelectorAll(".review-link").length===1 && $(".mp-next + .review-link + .mp-card + .fold"),"separate entry");
+  // IA2 裁定4・6：目標→一歩の直下に振り返り。メモは記録に集約。
+  check(!(await import("../src/lib/supabase")).coachEnabled && $(".goals .goal-steps .mp-next") &&
+    document.querySelectorAll(".review-link").length===1 && $(".goal-steps + .review-link") && !$(".goals .fold"),"separate entry");
   if (window.testGoals==="reload") {
     check(!text().includes(candidate) && !$("textarea") && !reviews.length,"no draft on reload");
     return;
@@ -2574,8 +2643,8 @@ async function goalsTests(App) {
   check(button("自分で書く",".mp-next button") && button("自分で書く",".goals .mp-card button") &&
     !$(".fold textarea") && !$(".income-gap,.mp-bars"),"separate empty actions");
   check($(".mp-next") && $(".goals .mp-chip") && text().includes("自分で書く"),"choices with empty plan");
-  check(document.querySelectorAll(".tabs button").length===4 && new Set([...document.querySelectorAll(".tabs button")].map(b=>b.offsetTop)).size===1,"four tabs on one row");
-  check(getComputedStyle($(".tabs")).gridTemplateColumns.split(" ").length===4,"four equal columns");
+  check(document.querySelectorAll(".tabs button").length===5 && new Set([...document.querySelectorAll(".tabs button")].map(b=>b.offsetTop)).size===1,"five tabs on one row");
+  check(getComputedStyle($(".tabs")).gridTemplateColumns.split(" ").length===5,"five equal columns");
   await capture("01-actions-empty");
   await enter();
   check(!button("できた") && !button("AIを使わずに進む").disabled,"no previous step");
@@ -2590,7 +2659,7 @@ async function goalsTests(App) {
   check(writes.length===1 && writes[0].p.p_step===null && writes[0].p.p_result===null &&
     data.plans.version===1,"optional blank and no step");
   await click("閉じる");
-  check(!$(".review-link") && $(".mp-next + .mp-card + .fold"),"completed hidden");
+  check(!$(".review-link") && $(".goal-steps .mp-next") && !$(".goals .fold"),"completed hidden");
   reviews.length=0;
   await start(App,profile,fields,plan,[],lists);
   await tab("ホーム");
@@ -2602,26 +2671,41 @@ async function goalsTests(App) {
   await click("目標を残す");
   check(goals.length===1 && goals[0].tag==="work" && writes.at(-1).p.p_months===3 &&
     writes.at(-1).p.p_start===month+"-01","period and tag");
-  await click("目標を立てる");
+  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
   await click("今の仕事で");
   await click("半年");
   await click("目標を残す");
+  await wait(()=>document.querySelectorAll(".goal-row").length===2,"second goal displayed");
   check(goals[1].tag===null && document.querySelectorAll(".goal-row")[0].textContent.includes(goals[0].text),"order");
   // デザイン裁定1：開いた目標にだけ操作を出す。開閉では保存せず、完了・削除対象も照合する。
   const beforeOpen=writes.length;
   check(!button("完了にする") && !button("消す"),"no goal actions at rest");
-  await click(goals[0].text,".goal-row button");
-  await click(goals[1].text,".goal-row button");
-  check(writes.length===beforeOpen && document.querySelectorAll(".goal-row .mp-chips").length===1 &&
-    button("消す",".goal-row:last-child button"),"only opened goal");
-  await click("完了にする",".goal-row:last-child button");
+  await click(goals[0].text,".goal-row strong");
+  await click(goals[1].text,".goal-row strong");
+  check(writes.length===beforeOpen && document.querySelectorAll(".goal-row > .mp-chips").length===1 &&
+    button("消す",".goal-row:has(button[aria-expanded=true]) button"),"only opened goal");
+  await click("完了にする",".goal-row:has(button[aria-expanded=true]) button");
+  await wait(()=>document.querySelectorAll(".goal-row").length===1,"completed hidden");
   await capture("06-goals-done");
   check(goals[1].status==="done" && goals[0].status==="active" && !button("消す"),"done");
-  await click(goals[1].text,".goal-row button");
-  check(!button("完了にする"),"done is not repeatable");
-  await click("消す",".goal-row:last-child button");
+  // IA2 裁定6：完了は読み返し専用。削除は別の進行中の目標で本人の操作と対象を検証。
+  const done=goals[1].text;
+  check(!text().includes(done) && !button("完了にする"),"done removed from home");
+  await tab("日々の記録");
+  check(text().includes(done) && !button("消す") && !button("完了にする"),"done read only");
+  await tab("ホーム");
+  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
+  await click("今の仕事で");
+  type($(".goals textarea"),"削除対象");
+  await click("半年"); await click("目標を残す");
+  await wait(()=>button("削除対象",".goal-row strong"),"third goal saved");
+  await click("削除対象",".goal-row strong");
+  await click("消す",".goal-row button");
   await click("目標を消す");
-  check(goals.length===1 && goals[0].text==="面談で来期の役割を相談する","delete");
+  await wait(()=>!text().includes("削除対象"),"delete refreshed");
+  check(goals.length===2 && goals[0].text==="面談で来期の役割を相談する" && goals[1].text===done &&
+    !text().includes("削除対象"),"delete only selected goal");
+  await tab("日々の記録");
   // IA：閉じた入口から開き、書きかけのまま開閉しても未保存を維持。
   check(!$(".fold textarea") && !$(".fold-head .role-badge") && $(".fold-plus").textContent==="＋","memo initially closed");
   await click("今週のメモ",".fold-head");
@@ -2634,6 +2718,7 @@ async function goalsTests(App) {
   check($(".fold textarea").value==="面談で、来期の役割の話が出た" && beforeFold===writes.length,"memo retained");
   await capture("07-weekly-memo");
   await click("残す");
+  await wait(()=>text().includes(memos[0]?.text),"memo reloaded");
   check(memos.length===1 && text().includes(today.getDate()+"日"),"memo saved");
   await capture("08-actions");
   // 同じ本人の記録を前月の合成データとして再読込。月曜が前月でも投稿日で分ける。
@@ -2646,8 +2731,11 @@ async function goalsTests(App) {
   await resume();
   await capture("09-summary");
   await tab("ホーム");
-  await click("今週のメモ",".fold-head");
-  check(!text().includes(memos[0].text),"previous memo hidden");
+  // IA2 裁定6：ホームに再掲せず日々の記録に過去分も残る。
+  check(!text().includes(old.text) && !text().includes(memos[0].text) && !button("今週のメモ"),"previous memo hidden on home");
+  await tab("日々の記録");
+  check(text().includes(old.text) && text().includes(memos[0].text),"previous memo retained");
+  await tab("ホーム");
   await enter();
   // デザイン裁定1：選択だけでは次に進まないため、3択ともチップ直下で受け止める文だけを表示する。
   check(!text().includes("分かりました。") && $(".reflection textarea"),"optional note before selection");
@@ -2698,7 +2786,7 @@ async function goalsTests(App) {
   await click("これにする");
   await wait(()=>text().includes("振り返りを残しました"),"complete");
   const end=writes.at(-1);
-  check(writes.length===saved+1 && end.name==="finish_reflection" && end.p.p_step===candidate &&
+  check(writes.length===saved+1 && end.name==="finish_reflection" && end.p.p_step===candidate && end.p.p_goal_id===goals[0].id &&
     end.p.p_note==="時間を取りたい" && end.p.p_more==="" && end.p.p_good==="話したいことが見つかった。" &&
     end.p.p_month===previous && end.p.p_expected_plan_version===1 && end.p.p_expected_field_version===1,"atomic approval");
   await capture("13-complete");
@@ -2711,11 +2799,11 @@ async function goalsTests(App) {
   check($("dialog[open]") && !$(".tabs"),"edit approved step");
   await browserBack();
   check(!$("dialog") && $(".mp-next").innerText.includes(candidate) && published===writes.length,"cancel approved step");
-  await tab("これから");
+  await tab("計画");
   check(!$(".review-link,.mp-next"),"no duplicate entry");
   await tab("ホーム");
   check(!$(".review-link"),"both links gone");
-  await click("目標を立てる");
+  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
   await click("働く場所の切り替えに向けた準備を進める");
   await click("1年");
   await capture("21-goal-from-route");
@@ -2733,9 +2821,12 @@ async function goalsTests(App) {
   await capture("16-replace");
   await click("自分で書く");
   type($(".reflection textarea"),"自分で決めた予定");
+  // IA2 裁定2：複数の進行中目標。親を選ぶまでは承認できない。
+  check(button("この一歩にする").disabled,"parent required");
+  $(".reflection [aria-label=この一歩がつながる先] button").click();
   await tick();
   await click("この一歩にする");
-  check(writes.at(-1).p.p_step==="自分で決めた予定","own words");
+  check(writes.at(-1).p.p_goal_id===goals[0].id && writes.at(-1).p.p_step==="自分で決めた予定","own words");
   reviews.length=0; fail=false;
   await resume();
   await enter();
