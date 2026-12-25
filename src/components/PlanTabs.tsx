@@ -3,7 +3,10 @@ import { distinctAchievements } from "../lib/draftImport";
 import { story } from "../lib/planWords";
 import { checkpointFigures } from "./PlanEvidence";
 import { RoadFlag } from "./PlanRoad";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { MeOverview } from "./MeOverview";
+import type { MeData } from "../lib/me";
+import { NETWORK_ERROR } from "../lib/submission";
 import { outputFacts } from "../lib/exportDocs";
 import { loadedOutput } from "../lib/userData";
 import type { ExportSave } from "../lib/exportSave";
@@ -162,9 +165,20 @@ export function Future(props: MoneyProps) {
   </>}</MoneyPage>;
 }
 
-export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Career[]; saveText?: ExportSave }) {
+export function Me({ careers, saveText, readMe, signOut, onFuture, ...props }: MoneyProps & {
+  careers: Career[]; saveText?: ExportSave; readMe?:()=>Promise<MeData>; signOut?:()=>void; onFuture?:()=>void;
+}) {
+  const [history, expand]=useState(false);
+  const [editing, correct]=useState(false);
+  const [extra, setExtra]=useState<MeData|null>();
+  useEffect(()=>{
+    if (!readMe) return;
+    let live=true;
+    readMe().then(data=>{if(live) setExtra(data);},()=>{if(live) setExtra(null);});
+    return ()=>{live=false;};
+  },[readMe]);
   const [output, showOutput] = useState(false);
-  return <MoneyPage props={output ? {...props, tabs:undefined} : props}>{view => {
+  return <MoneyPage className={output ? "mp-flow" : "me-page"} props={output ? {...props, tabs:undefined} : props}>{view => {
     const { m, edit } = view;
     const { currentJobTitle } = readPlan(view.snapshot);
     if (output && saveText && view.documents) {
@@ -183,47 +197,60 @@ export function Me({ careers, saveText, ...props }: MoneyProps & { careers: Care
     const heading = (key: typeof stats[number]) => key === "monthly_saving" ? "毎月の積立" : m.defs[key].heading;
     const unanswered = stats.filter(key => !hasAnswer(m.f[key]));
     const showAge = !pending(m.f.age) && m.age !== null;
-    const facts = (["family", "region"] as const).flatMap(key => {
-      const f = m.f[key];
-      return !pending(f) && hasAnswer(f) ? fieldDisplay(f, m.defs[key]).value || [] : [];
-    });
     return <>
-      <div className="tab-heading"><h1>いまの私</h1></div>
-      <div className="stats">
-        {stats.filter(key => hasAnswer(m.f[key])).map(key => {
-          const field = m.f[key];
-          const d = fieldDisplay(field, m.defs[key]);
-          return <div key={key}>{edit(key, <>
-            <span>{heading(key)}</span>
-            <strong>{d.value || d.badge}</strong>
-            <Tag text={d.origin || d.badge} />
-          </>, "stat")}</div>;
-        })}
-      </div>
-      {!!unanswered.length && <small className="missing-stats">まだ答えていない：{unanswered.map((key,i) =>
-        <span key={key}>{i > 0 && "・"}{edit(key,heading(key),"mp-link")}</span>)}</small>}
-      <section className="mp-card position-card">
-        <h2>{showAge && edit("age", <>今の年齢　{fieldDisplay(m.f.age,m.defs.age).value}</>, "edit-age")}
-          {showAge && facts.length > 0 && " ・ "}{facts.join(" ・ ") || (!showAge && "チャットで答えた現在地")}</h2>
-        <div>{currentJobTitle || "いまの現在地"}</div>
-        {!showAge && <InputRow view={view} field="age" />}
-        {(["family","region","work_style"] as const).map(field => <InputRow key={field} view={view} field={field} />)}
-      </section>
-      {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
-      {saveText && view.documents && <section className="mp-card">
-        <h2>今の材料</h2>
-        <button className="mp-row" onClick={() => showOutput(true)}>
-          実績の1枚・職務経歴書<span aria-hidden>›</span>
-        </button>
-      </section>}
-      {!!careers.length && <section className="mp-card"><h2>ここまでの道</h2>
-        <div className="careers">{careers.map((c,i) => <section key={c.id ?? i}>
-          <div className="stage-time">{[c.start_ym, c.end_ym].filter(Boolean).join(" 〜 ")}</div>
-          <strong>{[c.company_name, c.title].filter(Boolean).join(" ・ ")}</strong>
-          {c.summary && <p className="mp-words">{c.summary}</p>}
-          {distinctAchievements(c.summary, c.achievements).map((line,j) => <p className="mp-words" key={j}>{line}</p>)}
-        </section>)}</div>
-      </section>}
+      {extra===null && <p className="msg error" role="alert">{NETWORK_ERROR}</p>}
+      <MeOverview view={view} now={props.now} careers={careers} data={extra??undefined}
+        role={pending(m.f.current_job_title) ? null : currentJobTitle}
+        plan={()=>props.onSummary?.(view.snapshot)} future={onFuture} signOut={signOut}
+        history={<>
+          <button className="me-details" aria-expanded={history} onClick={()=>expand(!history)}>経歴を詳しく ›</button>
+          <div hidden={!history}><div className="mp-flow">
+            {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
+            {saveText && view.documents && <section className="mp-card">
+              <h2>今の材料</h2>
+              <button className="mp-row" onClick={() => showOutput(true)}>
+                実績の1枚・職務経歴書<span aria-hidden>›</span>
+              </button>
+            </section>}
+            {!!careers.length && <section className="mp-card"><h2>ここまでの道</h2>
+              <div className="careers">{careers.map((c,i) => <section key={c.id ?? i}>
+                <div className="stage-time">{[c.start_ym, c.end_ym].filter(Boolean).join(" 〜 ")}</div>
+                <strong>{[c.company_name, c.title].filter(Boolean).join(" ・ ")}</strong>
+                {c.summary && <p className="mp-words">{c.summary}</p>}
+                {distinctAchievements(c.summary, c.achievements).map((line,j) => <p className="mp-words" key={j}>{line}</p>)}
+              </section>)}</div>
+            </section>}
+          </div></div>
+        </>}
+        corrections={<>
+          <button className="me-correct" aria-expanded={editing} onClick={()=>correct(!editing)}>
+            <svg viewBox="0 0 24 24" aria-hidden><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5c-1.2 0-2.4-.25-3.4-.7L3 20l.8-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg>
+            いまの私と違うところを伝える
+          </button>
+          {editing && <div className="mp-flow">
+            <div className="stats">
+              {stats.filter(key => hasAnswer(m.f[key])).map(key => {
+                const field = m.f[key];
+                const d = fieldDisplay(field, m.defs[key]);
+                return <div key={key}>{edit(key, <>
+                  <span>{heading(key)}</span>
+                  <strong>{d.value || d.badge}</strong>
+                  <Tag text={d.origin || d.badge} />
+                </>, "stat")}</div>;
+              })}
+            </div>
+            {!!unanswered.length && <small className="missing-stats">まだ答えていない：{unanswered.map((key,i) =>
+              <span key={key}>{i > 0 && "・"}{edit(key,heading(key),"mp-link")}</span>)}</small>}
+            <section className="mp-card position-card">
+              <h2>{showAge && edit("age", <>今の年齢　{fieldDisplay(m.f.age,m.defs.age).value}</>, "edit-age")}
+                {!showAge && "チャットで答えた現在地"}</h2>
+              <div>{currentJobTitle || "いまの現在地"}</div>
+              {!showAge && <InputRow view={view} field="age" />}
+              {(["family","region","work_style"] as const).map(field => <InputRow key={field} view={view} field={field} />)}
+            </section>
+          </div>}
+        </>}
+      />
     </>;
   }}</MoneyPage>;
 }

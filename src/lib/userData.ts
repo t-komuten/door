@@ -180,6 +180,8 @@ export function normalizeLists(userId: string, { careers, skills, salary }: List
       careers: (careerRows as Row[]).map((row) => ({
         id: stringOrNull(row.id) ?? undefined,
         company_name: stringOrNull(row.company_name),
+        employment_type: row.employment_type==="employee" || row.employment_type==="contractor" ||
+          row.employment_type==="executive" ? row.employment_type : null,
         title: stringOrNull(row.title),
         start_ym: stringOrNull(row.start_ym),
         end_ym: stringOrNull(row.end_ym),

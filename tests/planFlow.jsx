@@ -27,6 +27,7 @@ window.synthetic = {
     }};
   },
   rpc(name,args) {
+    if (name==="my_work_quotes") return Promise.resolve(ok(data.work_quotes??[]));
     if (name==="document_prompt_available" || name==="claim_document_prompt") return Promise.resolve(ok(false));
     sent.push({name,...args});
     return new Promise(resolve=>{reply=resolve;});
@@ -57,7 +58,7 @@ function type(el,value) {
 const root = createRoot($("#root"));
 let id=0;
 async function start(App,profile=null,fields=[],assumptions={},salary_history=[],rows={}) {
-  data={profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
+  data={income_age_bands:[],profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
     careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],step_instances:[],field_candidates:[],...rows};
   reloadError=false;
   sent.length=0;
@@ -76,7 +77,8 @@ const success=ok({field_version:2,profile_version:2,plan_version:null});
 function locked(sheet) {
   check(!$(".tabs"),"tabs must be unreachable");
   if(sheet) {
-    check($("dialog[open]") && $(".mp-flow[inert]") && button("キャンセル").disabled,"dialog locked");
+    // 凍結版では編集シートの背面が .me-page。背面全体のロックを引き続き確認。
+    check($("dialog[open]") && ($(".me-page") ?? $(".mp-flow"))?.inert && button("キャンセル").disabled,"dialog locked");
     const dialog = $("dialog");
     const cancel = new Event("cancel",{bubbles:true,cancelable:true});
     dialog.dispatchEvent(cancel);
@@ -874,11 +876,21 @@ async function redesignTests(App) {
       !$(".entrance section [aria-pressed=true]"),"common area on review");
     await click("計画へ");
     await click("いまの私",".tabs button");
+    await openCorrections();
     check(text().includes("首都圏（東京郊外・神奈川・埼玉・千葉など）"),"common area after reload");
   }
 }
 
 // D1：ブラウザの実際の履歴を使い、戻ったときに書き込まないことを確認。
+// 凍結版の移設裁定。元の金額・保存・本人照合・戻るの検査を維持し、実際の入口から開く。
+async function openCorrections() {
+  if (!$(".me-correct[aria-expanded=true]")) await click("いまの私と違うところを伝える");
+  check($(".position-card")?.offsetWidth>0,"editing available");
+}
+async function openCareers() {
+  if (!$(".me-details[aria-expanded=true]")) await click("経歴を詳しく");
+  check($(".doc-entry")?.offsetWidth>0,"documents available");
+}
 async function browserBack() {
   const url=location.href;
   const popped=new Promise(resolve=>window.addEventListener("popstate",resolve,{once:true}));
@@ -903,6 +915,7 @@ async function batchHistory(App) {
     "rgb(91, 123, 199)/rgb(138, 147, 168)/rgb(30, 42, 90)","label and bar colors");
   await tab("これから");
   await tab("いまの私");
+  await openCorrections();
   check(!$(".mp-hero") && $(".position-card") && $(".stats").innerText.includes("およそ2,000万円") &&
     !$(".stats").innerText.includes("毎月の積立") && $(".missing-stats").textContent.includes("まだ答えていない：毎月の積立"),"answered numbers only");
   const amount=$(".stats > :nth-child(2) strong");
@@ -926,6 +939,7 @@ async function batchHistory(App) {
   await click("キャンセル");
   await click("キャンセル");
   await wait(()=>history.state.doorDepth===3,"sheet consumed");
+  await openCareers();
   await click("実績の1枚・職務経歴書");
   await browserBack();
   check(!$(".output") && $(".position-card"),"back from output");
@@ -951,14 +965,19 @@ async function batchHistory(App) {
   await browserBack();
   check($(".plan-scenes") && !sent.length,"back without writing");
   await tab("いまの私");
+  await openCareers();
   await click("書類を選ぶ");
   check($(".doc-flow"),"document flow opened");
   await browserBack();
+  // 凍結版の書類導線からの復帰。既存の現在地カードも訂正先で確認する。
+  check($(".me-details")?.ariaExpanded==="true","career detail retained");
+  await openCorrections();
   check($(".position-card") && !$(".doc-flow") && !sent.some(r=>r.name!=="my_ai_usage"),"document closed without saving");
 
   // C2：積立も回答済みの3列でも、資産の範囲ラベルを重ねず1行に収める。
   await start(App,{...profile,monthly_saving_yen:50000},[row("age"),range("current_income"),range("current_assets"),row("monthly_saving")]);
   await tab("いまの私");
+  await openCorrections();
   const asset=$(".stats > :nth-child(2) strong");
   // フォントによる折り返しを切り分けるため、失敗時にカード内の実測値を残す。
   const style=getComputedStyle(asset);
@@ -1085,6 +1104,7 @@ async function exercise(App) {
     await startPlan(App,{age:40},[row("age")]);
     if(sheet) {
       await tab("いまの私");
+      await openCorrections();
       // 仕様変更に伴う更新（裁定5）：重複行を除き、見出しから同じ年齢編集を開く。
       check(!button("今の年齢",".mp-row") && !$(".stats").innerText.includes("未確認") && !$(".stats .stat") && $(".missing-stats").innerText.includes("毎月の積立"),"compact facts");
       await click("今の年齢",".edit-age");
@@ -1129,6 +1149,7 @@ async function exercise(App) {
     check(text().includes("42歳") && sent.length===1,"latest snapshot");
   }
   await tab("いまの私");
+  await openCorrections();
   await click("今の年齢",".edit-age");
   type($("dialog input"),"44");
   await tick();
@@ -1329,6 +1350,7 @@ async function documentTests(App) {
   }
   await start(App,{age:40},[row("age")]);
   await tab("いまの私");
+  await openCareers();
   plain("書類で確かめる"); plain(restoreLabel);
   data.field_candidates=[];
   await click(restoreLabel);
@@ -1425,6 +1447,7 @@ async function documentTests(App) {
   check($(".entrance section h2").textContent.includes("資産"),"S2 skip confirmed income");
   await click("計画へ");
   await tab("いまの私");
+  await openCorrections();
   await click("今の年収",".stat");
   type($("dialog input"),"620万円"); await tick();
   await click("変更を保存");
@@ -1436,6 +1459,7 @@ async function documentTests(App) {
   await wait(()=>$(".tabs"),"S3 save");
   check(text().includes("620万円"),"S3 latest edit");
   // 文言裁定③に基づき、同じ常設入口を確定ラベルで操作する。
+  await openCareers();
   await click(restoreLabel);
   await wait(()=>button("使う"),"restore");
   check(text().includes("6,200,000円") && text().includes("4,000,000円") && !$(".doc-preview"),"both values, no file");
@@ -1444,6 +1468,7 @@ async function documentTests(App) {
   check(text().includes("400万円") && allRead(),"S1 local snapshot");
   await start(App,{age:40,current_income_yen:3000000},[row("age"),row("monthly_living"),row("current_income")],{monthlyLivingYen:250000});
   await tab("いまの私");
+  await openCareers();
   draft={kind:"payslip",gross_yen:450000,annual_estimate:{gross_yen:5400000,is_estimate:true},confidence:"high",unreadable_notes:[]};
   await click("書類を選ぶ"); await click("給与明細"); await send();
   // 文言裁定①。除外のない場合の非表示条件も維持する。
@@ -1469,7 +1494,7 @@ async function documentTests(App) {
     for(const failure of ["conflict","unknown","list",""]) {
       await start(App,{age:40},[row("age")]);
       data.field_candidates=[];
-      await tab("いまの私"); await click("書類を選ぶ");
+      await tab("いまの私"); await openCareers(); await click("書類を選ぶ");
       if(rows) draft={kind:"resume",current_job_title:null,careers:[{title:"合成職種",summary:"合成経歴",confidence:"high"}],
         skills:[{category_code:"sales",note:"合成スキル",confidence:"high"}],unreadable_notes:[]};
       await click(rows ? "職務経歴書":"給与明細"); await send();
@@ -1512,7 +1537,7 @@ async function documentTests(App) {
   for(const timing of ["afterReload","betweenReads","betweenReadsSameYear"]) {
     const sameYear=timing==="betweenReadsSameYear";
     await start(App,{age:40},[row("age")]);
-    await tab("いまの私"); await click("書類を選ぶ");
+    await tab("いまの私"); await openCareers(); await click("書類を選ぶ");
     draft={kind:"withholding",unreadable_notes:[],years:sameYear?[year,amount(2023,5100000)]:[year]};
     await send();
     const id=data.field_candidates[0].id;
@@ -1568,7 +1593,7 @@ async function documentTests(App) {
   }
   // 結果不明でも、本人が明示的に選び直せば保留した編集を使える。
   await start(App,{age:40},[row("age")]);
-  await tab("いまの私"); await click("書類を選ぶ"); await send();
+  await tab("いまの私"); await openCareers(); await click("書類を選ぶ"); await send();
   await click("直して使う",field+" button");
   type($(field+" input"),"6780000"); await tick();
   outcome="unknown";
@@ -1584,7 +1609,7 @@ async function documentTests(App) {
   // M1 先にDBだけ成功し、その後の明細再取得が失敗するケース。既知の競合とも比較する。
   for(const failure of ["conflict","list"]) {
     await start(App,{age:40},[row("age")]);
-    await tab("いまの私"); await click("書類を選ぶ");
+    await tab("いまの私"); await openCareers(); await click("書類を選ぶ");
     draft={kind:"withholding",unreadable_notes:[],years:[year]};
     await send();
     const id=data.field_candidates[0].id;
@@ -1618,6 +1643,7 @@ async function documentTests(App) {
     }
   }
   await tab("いまの私");
+  await openCareers();
   await click("書類を選ぶ"); await click("職務経歴書");
   draft={kind:"resume",current_job_title:"開発",careers:[{title:"合成の役割",confidence:"high"}],skills:[],unreadable_notes:[]};
   await send();
@@ -1715,6 +1741,7 @@ async function outputTests(App) {
   const headings=()=>Array.from($(".output iframe")?.contentDocument?.querySelectorAll("h2") ?? [],h=>h.textContent);
   async function openOutput() {
     await click("いまの私",".tabs button");
+    await openCareers();
     await click("実績の1枚・職務経歴書");
     await wait(()=>preview().includes("実績の1枚"),"preview");
     check(!$(".tabs") && $("#exp-name").value==="","output only, no restored name");
@@ -2607,8 +2634,76 @@ async function checklistTests(App) {
   window.synthetic.rpc=original;
 }
 
+async function openFrozenMe(App,age=37,count=4,full=true) {
+  const fields=[row("current_income"),row("current_assets"),row("family",["partner","children"])];
+  if(age!==null) fields.push(row("age"));
+  const careers=[
+    ["合成制作室","contractor","2022-02",null],
+    ["合成研究所","executive","2020-03",null],
+    ["合成企画","employee","2018-01","2019-10"],
+    ["合成企画","employee","2017-01","2017-05"],
+    ["合成開発",null,"2013-01","2016-10"],
+  ].map(([company_name,employment_type,start_ym,end_ym],sort_order)=>({...owner,company_name,employment_type,start_ym,end_ym,sort_order,title:"合成の制作責任者"}));
+  const income_age_bands=[20,25,30,35].slice(0,count).map((age_from,i)=>({...owner,age_from,
+    amount_yen:[2910000,3640000,5870000,7630000][i],source:"self_estimate"})).reverse();
+  const user_skills=[{...owner,category_code:"cs",note:"合成の支援経験 3年"},{...owner,category_code:"design"}];
+  const work_quotes=[{slot:"first",quote:"家族と過ごす時間を朝に作る"},{slot:"second",quote:"ものづくりを続ける"}];
+  await start(App,{age,current_income_yen:7630000,current_assets_yen:9180000},fields,{familyChildCount:2},[],
+    {income_age_bands,...(full?{careers,user_skills,work_quotes}:{careers:careers.slice(0,count===0?0:1)})});
+  await click("いまの私",".tabs button");
+  await wait(()=>$(".me-income,.me-income-line"),"income loaded");
+}
+async function frozenMeTests(App) {
+  await openFrozenMe(App);
+  await wait(()=>$(".me-quotes"),"registered quotes");
+  check(!$(".header-logout").offsetWidth && $(".me-logout").offsetWidth && !$(".doc-entry").offsetWidth &&
+    !$(".position-card"),"me actions behind links, logout at foot");
+  const jobs=[...document.querySelectorAll(".me-timeline .me-job:not(.me-axis)")];
+  check(jobs.length===4 && jobs.filter(j=>j.querySelector("small")).length===2 &&
+    jobs[0].innerText.includes("業務委託") && jobs[1].innerText.includes("経営者・役員") &&
+    jobs[2].innerText.includes("2年9ヶ月") && !text().includes("正社員"),"forms and merged period");
+  check($(".me-role").innerText==="合成の制作責任者" && $(".me-skills").innerText.includes("合成の支援経験 3年") &&
+    $(".me-skills").innerText.includes("デザイン") && text().includes("家族は、パートナーと子ども2人") &&
+    text().includes("資産はおよそ918万円"),"registered facts");
+  check(text().includes("『家族と過ごす時間を朝に作る』") && text().includes("『ものづくりを続ける』") &&
+    $(".me-exits p"),"quotes and related facts");
+  check([...document.querySelectorAll(".me-point strong")].map(e=>e.textContent).join()==="約291万円,約364万円,約587万円,約763万円" &&
+    !$(".me-reference"),"ordered four registered bands");
+  await click("同年代の年収を参考に見る");
+  check($(".me-average") && $(".me-reference").innerText.includes("35〜39歳の平均は約540万円") &&
+    text().includes("国税庁「民間給与実態統計調査」"),"comparison and source");
+  await click("人生計画を確認する");
+  check($(".plan-scenes") && $(".header-logout").offsetWidth,"plan exit");
+  await click("いまの私",".tabs button");
+  await click("キャリアを確認する");
+  check($(".timeline") && $(".header-logout").offsetWidth,"future exit");
+  for(const age of [null,34,35,39,40]) {
+    await openFrozenMe(App,age,4,false);
+    await wait(()=>$(".me-income"),"all bands with age "+age);
+    check(!!$(".me-income button")===(age===35 || age===39),"reference ages "+age);
+  }
+  for(const n of [0,3]) {
+    await openFrozenMe(App,36,n,false);
+    check(!$(".me-income,.me-quotes,.me-exits p") && $(".me-income-line").innerText==="年収はおよそ763万円" &&
+      document.querySelectorAll(".me-track").length===(n?1:0),"current only, no invented quotes "+n);
+  }
+  // 追加の読み取りで本人以外の年代行が混じった場合、パネルも引用も公開しない。
+  await start(App,{age:36},[row("age")],{},[],{
+    income_age_bands:[{user_id:"other",age_from:25,amount_yen:2910000,source:"self_estimate"}],
+    work_quotes:[{slot:"first",quote:"合成の引用"}],
+  });
+  await click("いまの私",".tabs button");
+  await wait(()=>$(".me-page .msg.error"),"owner check");
+  check(!$(".me-income,.me-quotes") && !text().includes("合成の引用"),"no partial publication");
+  let signedOut=false;
+  window.synthetic.auth.signOut=async()=>{signedOut=true; return ok(null);};
+  await click("ログアウト",".me-logout");
+  check(signedOut && !$(".tabs,.me-page"),"sign out from me");
+  delete window.synthetic.auth.signOut;
+}
+
 async function goalsTests(App) {
-  if(window.testGoals!=="reload") await checklistTests(App);
+  if(window.testGoals!=="reload") { await frozenMeTests(App); await checklistTests(App); }
   const capture = async name => {
     if (document.documentElement.scrollWidth>innerWidth) throw Error("overflow "+name);
     await window.captureGoal?.(name);
@@ -2640,6 +2735,7 @@ async function goalsTests(App) {
       step:candidate,reason:"次の相談の準備になります。"}});
   }};
   window.synthetic.rpc=async(name,p)=>{
+    if (name==="my_work_quotes") return ok(data.work_quotes??[]);
     if (name==="my_ai_usage") return ok([{kind:"coach",remaining:24,monthly_limit:30}]);
     if (name==="document_prompt_available" || name==="claim_document_prompt") return ok(false);
     writes.push({name,p});
@@ -2680,6 +2776,7 @@ async function goalsTests(App) {
   for (const label of ["計画","これから","ホーム","いまの私","日々の記録"]) {
     await tab(label);
     const entry=button("AIと話す");
+    check(getComputedStyle(entry).border==="2px solid rgb(255, 255, 255)","white AI rim "+label);
     check(entry && document.querySelectorAll('button[aria-label="AIと話す"]').length===1,"single AI entry "+label);
     const rect=entry.getBoundingClientRect(), bar=$(".tabs").getBoundingClientRect();
     const icon=entry.querySelector("svg");
