@@ -39,17 +39,26 @@ function duration(n:number) {
 
 export function careerTimeline(careers:Career[], now:Date) {
   const today=now.getFullYear()*12+now.getMonth();
-  type Row={company:string; form:Career["employment_type"]; start:number|null; end:number|null; current:boolean; title:string|null};
+  type Row={company:string; form:Career["employment_type"]; title:string|null} & (
+    | { validPeriod:true; start:number; end:number; current:boolean }
+    | { validPeriod:false; start:number|null; end:number|null; current:false }
+  );
   const rows:Row[]=[];
   let first=2009*12;
   // sort_order順の隣接判定を先に行う。日付順に並べ替えてからでは再入社を誤って結合する。
   for (const c of [...careers].sort((a,b)=>a.sort_order-b.sort_order)) {
     const company=c.company_name?.trim()??"";
-    const start=month(c.start_ym), current=!c.end_ym, end=current ? today : month(c.end_ym);
-    if (start!==null) first=Math.min(first,start);
+    const info={company,form:c.employment_type,title:c.title};
+    const start=month(c.start_ym), end=c.end_ym ? month(c.end_ym) : today;
+    // 期間を使えない行も登録順の区切りとして残し、現職や集約の根拠にはしない。
+    if (start===null || end===null || start>end || end>today) {
+      rows.push({...info,validPeriod:false,start,end,current:false});
+      continue;
+    }
+    const current=!c.end_ym;
+    first=Math.min(first,start);
     const prior=rows.at(-1);
-    if (company && prior?.company===company && prior.start!==null && start!==null &&
-        prior.end!==null && end!==null && end>=start && prior.end>=prior.start) {
+    if (company && prior?.validPeriod && prior.company===company) {
       if (end>prior.end || (current && !prior.current)) {
         prior.title=c.title;
         prior.form=c.employment_type;
@@ -57,14 +66,17 @@ export function careerTimeline(careers:Career[], now:Date) {
       prior.start=Math.min(prior.start,start);
       prior.current ||= current;
       prior.end=prior.current ? today : Math.max(prior.end,end);
-    } else rows.push({company,form:c.employment_type,start,end,current,title:c.title});
+    } else rows.push({...info,validPeriod:true,start,end,current});
   }
-  rows.sort((a,b)=>Number(b.current)-Number(a.current) || (b.end??-1)-(a.end??-1) || (b.start??-1)-(a.start??-1));
+  rows.sort((a,b)=>{
+    if (!a.validPeriod || !b.validPeriod) return Number(b.validPeriod)-Number(a.validPeriod);
+    return Number(b.current)-Number(a.current) || b.end-a.end || b.start-a.start;
+  });
   const percent=(value:number)=>100*value/(today-first);
   const ticks=[2015,2020].map(year=>({year,x:percent(year*12-first)}));
   return { firstYear:Math.floor(first/12), ticks, rows: rows.map(row=>{
+    if (!row.validPeriod) return {...row,bar:null};
     const {start,end}=row;
-    if (start===null || end===null || start>end || end>today) return {...row,bar:null};
     const length=end-start;
     return {...row,bar:{left:percent(start-first),width:percent(length),duration:duration(length)}};
   })};

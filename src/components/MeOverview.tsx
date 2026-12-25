@@ -75,7 +75,7 @@ type Props={
 };
 export function MeOverview({view,now,careers,data,role,history,corrections,plan,future,signOut}:Props) {
   const timeline=careerTimeline(careers,now);
-  const title=role || timeline.rows[0]?.title;
+  const title=role || timeline.rows.find(row=>row.validPeriod)?.title;
   const skills=view.documents?.lists.skills??[];
   const family=familyLine(view);
   const assets=usable(view.m.f.current_assets);

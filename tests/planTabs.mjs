@@ -39,6 +39,28 @@ try {
   assert.deepEqual(older.rows[0].bar,{left:0,width:100,duration:"19年10ヶ月"});
   assert.equal(careerTimeline([job("丁",0,null)],now).rows[0].bar,null);
   assert.deepEqual(careerTimeline([],now).rows,[]);
+  // M1：現在は2026年1月。未来行が隣接しても、正常行単独の位置・期間・役職・形態を保つ。
+  const pastJob={...job("甲",1,"2020-01","2021-01"),title:"担当",employment_type:"contractor",achievements:[]};
+  const currentJob={...pastJob,end_ym:null,title:"現職の役割"};
+  const futureJob={...job("甲",2,"2027-01","2028-01"),title:"未来の役割",employment_type:"executive",achievements:[]};
+  const futureOpen={...futureJob,company_name:"乙",end_ym:null};
+  const pastRow=careerTimeline([pastJob],now).rows[0];
+  const currentRow=careerTimeline([currentJob],now).rows[0];
+  assert.equal(pastRow.bar.duration,"1年");
+  assert.equal(currentRow.bar.duration,"6年");
+  assert.deepEqual(careerTimeline([pastJob,futureJob],now).rows[0],pastRow,"M1 A: past bar");
+  assert.deepEqual(careerTimeline([currentJob,futureJob],now).rows[0],currentRow,"M1 B: current role and form");
+  const withFuture=careerTimeline([currentJob,futureOpen],now);
+  assert.deepEqual(withFuture.rows[0],currentRow,"M1 C: current job first");
+  assert.equal(withFuture.rows[1].current,false);
+  assert.equal(withFuture.rows[1].bar,null);
+  // 開始だけが古い未来終了行、開始不明、逆転期間も軸・集約に使わない。登録順の区切りは残す。
+  for (const invalid of [{...futureJob,start_ym:"2005-01"},job("甲",2,null),job("甲",2,"2005-01","2004-12")]) {
+    const mixed=careerTimeline([currentJob,invalid,{...pastJob,sort_order:3}],now);
+    assert.equal(mixed.firstYear,2009);
+    assert.deepEqual(mixed.rows.slice(0,2),[currentRow,pastRow]);
+    assert.equal(mixed.rows[2].bar,null);
+  }
   const empty = { profile:null, assumptions:{}, fieldStates:[], profileVersion:null, plan:null };
   const row = (field_key,choice_codes=[],state="confirmed") => ({ user_id:"synthetic", field_key, choice_codes,
     state, origin:"direct", version:1, confidence:null, approved_at:null, own_words:null, updated_at:"" });
@@ -201,6 +223,9 @@ try {
   assert.ok(!future.match(/<button\b[^>]*>.*?<\/button>/gs).some(b=>b.includes(long)));
   assert.equal(render(Future,{...words,assumptions:{...words.assumptions,scene:"別の文"}}).split("別の文").length,2);
   assert.doesNotMatch(render(Me,empty),/0円|ここまでの道|大事にしたいこと/);
+  // M1：プロフィールの役職がない場合も、未来行を見出しに採用しない。
+  assert.match(render(Me,ordinary,{careers:[currentJob,futureOpen]}),/class="me-role">現職の役割</);
+  assert.doesNotMatch(render(Me,ordinary,{careers:[futureOpen]}),/class="me-role"/);
   const me = render(Me,{...ordinary,profile:{...ordinary.profile,current_job_title:"合成の仕事"}},
     {careers:[{title:"合成の経歴",achievements:[]}]});
   assert.match(me,/合成の仕事.*ここまでの道.*合成の経歴/s);
