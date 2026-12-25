@@ -16,6 +16,7 @@ export interface Profile {
 export interface Career {
   id?: string;
   company_name: string | null;
+  employment_type?: "employee" | "contractor" | "executive" | null;
   title: string | null;
   start_ym: string | null;
   end_ym: string | null;

@@ -21,6 +21,24 @@ try {
   const { validDefinition, startDraft, enter, buildChange } = await load("lib/fieldSave.ts");
   const { NUMBER_SPECS } = await load("lib/format.ts");
   const now = new Date(2026, 0, 1);
+  const { careerTimeline } = await load("lib/me.ts");
+  const job = (company_name,sort_order,start_ym,end_ym=null)=>({company_name,sort_order,start_ym,end_ym});
+  // 凍結版。登録順で隣接する同社の空白だけをつなぎ、軸と期間の年月差を同じ単位で検査。
+  const jobs=[job("甲",2,"2016-01","2018-03"),job("甲",1,"2014-01","2015-06"),
+    job("乙",3,"2019-05","2020-05"),job("甲",4,"2023-03")];
+  const timeline=careerTimeline(jobs,now);
+  assert.equal(timeline.firstYear,2009);
+  assert.deepEqual(timeline.rows.map(r=>r.company),["甲","乙","甲"]);
+  assert.deepEqual(timeline.rows[2].bar,{left:100*60/204,width:100*50/204,duration:"4年2ヶ月"});
+  assert.deepEqual(timeline.rows[0].bar,{left:100*170/204,width:100*34/204,duration:"2年10ヶ月"});
+  assert.equal(timeline.rows[0].current,true);
+  assert.equal(timeline.rows[1].bar.duration,"1年");
+  assert.equal(jobs[0].start_ym,"2016-01");
+  const older=careerTimeline([job("丙",0,"2006-03")],now);
+  assert.equal(older.firstYear,2006);
+  assert.deepEqual(older.rows[0].bar,{left:0,width:100,duration:"19年10ヶ月"});
+  assert.equal(careerTimeline([job("丁",0,null)],now).rows[0].bar,null);
+  assert.deepEqual(careerTimeline([],now).rows,[]);
   const empty = { profile:null, assumptions:{}, fieldStates:[], profileVersion:null, plan:null };
   const row = (field_key,choice_codes=[],state="confirmed") => ({ user_id:"synthetic", field_key, choice_codes,
     state, origin:"direct", version:1, confidence:null, approved_at:null, own_words:null, updated_at:"" });

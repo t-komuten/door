@@ -462,7 +462,7 @@ header .brand, .header-logout { color: #1e2a5a; }
   padding: 10px 16px; border-radius: 22px; background: #1e2a5a; color: white; }
 .plan-nav { position: fixed; inset: auto 0 0; z-index: 20; width: min(576px,100%); margin: auto; }
 .plan-nav .coach-open { position: absolute; right: 16px; bottom: calc(100% + 16px);
-  width: 58px; height: 58px; padding: 0; margin: 0; border: 0; border-radius: 50%;
+  width: 58px; height: 58px; padding: 0; margin: 0; border: 2px solid white; border-radius: 50%;
   background: #1e2a5a; display: grid; place-items: center; cursor: pointer; }
 .plan-main:has(.plan-nav) { padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
 nav.tabs { position: static; background: #ffffffef; backdrop-filter: blur(12px); display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); }
@@ -923,3 +923,70 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .daily .review-block small { margin: 0; }
 .daily .review-block p { margin: 2px 0 0; }
 .daily h2.history-title { font-size: .875rem; }
+
+/* いまの私。操作は経歴・訂正を開いた先にまとめる。 */
+.shell:has(.me-page) > header { display: none; }
+.plan-main:has(.me-page) { padding-bottom: 0; background: #e9edf7; }
+.me-page { padding: 24px 20px 0; color: #1e2a5a; line-height: 1.65; overflow-wrap: anywhere; }
+.me-page .mp-flow { padding: 16px 0 0; }
+.me-page > h1, .me-page :is(.me-work,.me-life,.me-skills,.me-exits) > h2 {
+  color: #5b6172; font-size: .875rem; font-weight: 900; margin: 0 0 16px;
+}
+.me-page > h1 { margin-bottom: 28px; color: #1e2a5a; font-size: 1rem; }
+.me-page > h1::before { content: ""; display: block; width: 34px; height: 4px;
+  border-radius: 4px; margin-bottom: 8px; background: #1e2a5a; }
+.me-page :is(.me-role,.me-main-quote) { font-size: 1.375rem; font-weight: 900; line-height: 1.45; margin: 0; }
+.me-page :is(.me-details,.me-correct,.me-income button,.me-exits button) {
+  font: inherit; font-size: .9rem; font-weight: 900; color: #1e2a5a; cursor: pointer;
+  border: none; padding: 0; background: none; text-align: start; min-height: 40px;
+}
+.me-timeline { margin: 16px 0 8px; display: grid; gap: 8px; }
+.me-job { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) 4.2rem;
+  gap: 8px; font-size: .8125rem; align-items: center; line-height: 1.35; }
+.me-job > span { text-align: end; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.me-job small { display: block; margin-top: 4px; font-size: .7rem; color: #5b6172; }
+.me-track { height: 22px; position: relative; border-radius: 6px; background: #e5e8ef; overflow: hidden; }
+.me-track i { position: absolute; inset-block: 0; border-left: 1px solid #1e2a5a20; }
+.me-track span { position: absolute; top: 6px; height: 10px; border-radius: 6px; background: #8596bd; }
+.me-track span[data-current=true] { background: #1e2a5a; }
+.me-axis > div { grid-column: 2; position: relative; height: 1rem; color: #5b6172; font-size: .68rem; }
+.me-axis span { position: absolute; white-space: nowrap; transform: translateX(-50%); }
+.me-axis span:last-child { right: 0; transform: none; }
+.me-skills { margin-top: 28px; }
+.me-skills p { margin: 8px 0 0; white-space: pre-wrap; }
+.me-skills strong { font-weight: 900; margin-right: 12px; }
+.me-skills small { color: #5b6172; font-size: .8rem; }
+.me-income, .me-income-line { margin: 40px 0 0; }
+.me-income { background: #1e2a5a; color: white; padding: 20px 16px; border-radius: 18px; }
+.me-income h2 { margin: 0; font-weight: 900; font-size: 1.125rem; }
+.me-plot { position: relative; height: 112px; margin: 24px 0 36px; border-bottom: 1px solid #ffffff66; }
+.me-plot svg { width: 100%; height: 100%; position: absolute; inset: 0; overflow: visible; }
+.me-point { position: absolute; height: 100%; width: 25%; transform: translateX(-50%);
+  text-align: center; font-size: clamp(.625rem,2.9vw,.8rem); line-height: 1.2; }
+.me-point > span, .me-point strong { position: absolute; left: 0; width: 100%; }
+.me-point > span { top: calc(100% + 6px); color: #ffffffcf; }
+.me-point strong { font-weight: 900; padding-bottom: 10px; text-shadow: 0 0 3px #1e2a5a; }
+.me-point strong::after { content:""; width: 7px; height: 7px; border-radius: 50%; background: white;
+  position: absolute; left: 50%; bottom: 0; transform: translate(-50%,50%); }
+.me-average { position: absolute; width: 100%; border-top: 1px dashed #ffffffa6; }
+.me-average span { position: absolute; right: -8px; bottom: 2px; font-size: .65rem; }
+.me-page .me-income button { color: white; text-decoration: underline; text-underline-offset: 4px; }
+.me-reference { margin-top: 8px; font-size: .875rem; }
+.me-reference small { display: block; margin-top: 4px; color: #ffffffcf; }
+.me-life { margin-top: 64px; }
+.me-life > p, .me-exits p { margin: 0; }
+.me-life > p + p { margin-top: 12px; }
+.me-quotes { margin-top: 48px; font-weight: 900; white-space: pre-wrap; }
+.me-quotes p { margin: 0; }
+.me-quotes p + p { margin-top: 20px; }
+.me-page .me-correct { margin-top: 40px; text-decoration: underline; text-underline-offset: 4px; }
+.me-correct svg, .me-exits svg { width: 1.25em; height: 1.25em; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.me-correct svg { vertical-align: middle; margin-right: 8px; }
+.me-exits { margin: 72px -20px 0; background: #e9edf7; padding: 32px 20px calc(170px + env(safe-area-inset-bottom)); }
+.me-exits > div { display: grid; grid-template-columns: 1fr 1fr; background: white; border-radius: 16px;
+  box-shadow: 0 6px 18px #1e2a5a14; margin: 24px 0 28px; }
+.me-page .me-exits button { text-align: center; padding: 16px 4px; }
+.me-exits svg { display: block; margin: 0 auto 8px; }
+.me-page .me-exits button + button { border-left: 1px solid #d8dce8; }
+.me-page .me-exits .me-logout { display: block; margin: auto; color: #5b6172; font-weight: 500; text-decoration: underline; }
