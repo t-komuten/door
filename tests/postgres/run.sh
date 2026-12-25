@@ -136,3 +136,5 @@ do $$ begin
 end $$;
 SQL
 echo '0020 concurrent final check passed'
+
+"${db[@]}" -f supabase/migrations/0021_me.sql -f tests/postgres/me.sql

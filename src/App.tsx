@@ -1,3 +1,4 @@
+import { loadMe, type MeData } from "./lib/me";
 import { GoalArea } from "./components/GoalArea";
 import { goalService, type GoalService } from "./lib/goals";
 import { localMonth } from "./lib/moneySummary";
@@ -48,9 +49,9 @@ function TabIcon({ id }: { id: TabId }) {
 }
 
 type Entrance = { first?: boolean; mode: Mode; question?: Question };
-type Loaded = { goals: GoalService; consultation: Consultation; conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
+type Loaded = { readMe:()=>Promise<MeData>; goals: GoalService; consultation: Consultation; conversation: Conversation; saveText: ExportSave; documents: Documents; snapshot: Snapshot; careers: Career[]; client: FieldClient; now: Date };
 
-function Plan({ goals, snapshot, client, now: initialNow, careers, documents, saveText, conversation, consultation }: Loaded) {
+function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, careers, documents, saveText, conversation, consultation }: Loaded & {signOut:()=>void}) {
   const [now, setNow] = useState(initialNow);
   useEffect(() => {
     const update = () => {
@@ -120,7 +121,7 @@ function Plan({ goals, snapshot, client, now: initialNow, careers, documents, sa
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
       onQuestion={question => open({ mode: "review", question })} />;
     case "future": return <Future {...props} />;
-    case "me": return <Me {...props} saveText={saveText} careers={careers} />;
+    case "me": return <Me {...props} readMe={readMe} signOut={signOut} onSummary={()=>go("summary")} onFuture={()=>go("future")} saveText={saveText} careers={careers} />;
   }
 }
 
@@ -240,7 +241,7 @@ export default function App() {
         return entranceReply(raw, entranceAmounts(topic.entrance.answers, history));
       } : null,
     };
-    setLoaded({ snapshot: result.data.snapshot, goals:goalService(db,userId,submit,client), consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
+    setLoaded({ snapshot: result.data.snapshot, readMe:()=>loadMe(db,userId,submit), goals:goalService(db,userId,submit,client), consultation, conversation, documents, saveText, careers: result.data.careers, client, now: new Date() });
     dataReadyRef.current = true;
     setDataState("ready");
   }
@@ -381,7 +382,7 @@ export default function App() {
             {loadError && <p className="note">{loadError}</p>}
             <button className="primary" onClick={() => beginLoad(session.user.id)}>もう一度読み込む</button>
           </section>
-        ) : loaded && <PlanHistory key={session.user.id}><Plan {...loaded} /></PlanHistory>}
+        ) : loaded && <PlanHistory key={session.user.id}><Plan {...loaded} signOut={signOut} /></PlanHistory>}
         {msg && (
           <div className={`msg status-toast${msg.error ? " error" : ""}`}
             role={msg.error ? "alert" : "status"} aria-live={msg.error ? "assertive" : "polite"}>
