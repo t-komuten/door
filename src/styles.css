@@ -929,6 +929,9 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .plan-main:has(.me-page) { padding-bottom: 0; background: #e9edf7; }
 .me-page { padding: 24px 20px 0; color: #1e2a5a; line-height: 1.65; overflow-wrap: anywhere; }
 .me-page .mp-flow { padding: 16px 0 0; }
+@media (max-width: 380px) {
+  .me-page .me-life .stats:has(> :nth-child(3)) button.stat { padding-inline: 1px; }
+}
 .me-page > h1, .me-page :is(.me-work,.me-life,.me-skills,.me-exits) > h2 {
   color: #5b6172; font-size: .875rem; font-weight: 900; margin: 0 0 16px;
 }
