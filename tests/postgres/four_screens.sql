@@ -62,4 +62,122 @@ do $$ begin
   begin perform approve_milestone('internal',1,'別の目標になっている',4); assert false;
   exception when raise_exception then assert sqlerrm like '%競合%'; end;
 end $$;
+-- Legacy whole-plan writes cannot grant approval, even when creating the plan.
+set local request.jwt.claim.sub=:'b';
+do $$
+declare
+  bogus jsonb := '{"approvedMilestones":{"internal":{"1":"別の文になっている"}}}';
+  next_version bigint;
+begin
+  begin
+    perform save_own_plan(auth.uid(),null,10,null,null,null,bogus);
+    assert false, 'M1: legacy insert accepted a new approval';
+  exception when insufficient_privilege then null; end;
+  select plan_version into strict next_version from save_own_plan(auth.uid(),null,10,null,null,null,'{}');
+  assert next_version=1;
+  begin
+    perform save_own_plan(auth.uid(),1,10,null,null,null,bogus);
+    assert false, 'M1: legacy update accepted a new approval';
+  exception when insufficient_privilege then null; end;
+  assert (select version=1 and assumptions='{}' from plans);
+end $$;
+
+reset role;
+update plans set assumptions=null where user_id=:'b';
+insert into field_states(user_id,field_key,state,origin,choice_codes,approved_at)
+  values(:'b','route','confirmed','direct','{internal}',now());
+set local role authenticated;
+do $$
+declare
+  expected jsonb := '{"internal":{"1":"連携が円滑に進行している"}}';
+  bad jsonb;
+  rejected text;
+  v bigint;
+begin
+  assert (select assumptions is null from plans);
+  begin
+    perform approve_milestone('transfer',1,'連携が進行している',1);
+    assert false, 'M2: unselected route';
+  exception when raise_exception then assert sqlerrm like '%競合%'; end;
+  assert (select version=1 and assumptions is null from plans), 'M2: failed approval advanced version';
+  assert approve_milestone('internal',1,'連携が円滑に進行している',1)=2;
+  assert (select version=2 and assumptions->'approvedMilestones'=expected from plans), 'M2: missing approved text';
+
+  foreach bad in array array['null'::jsonb,'{}'::jsonb,'{"internal":{"1":"変わっている"}}'::jsonb] loop
+    begin
+      perform save_own_plan(auth.uid(),2,10,null,null,null,jsonb_build_object('approvedMilestones',bad));
+      assert false, 'M1: legacy deletion or replacement';
+    exception when insufficient_privilege then null; end;
+  end loop;
+  select plan_version into strict v from save_own_plan(auth.uid(),2,10,null,null,null,'{"scene":"合成"}');
+  assert v=3 and (select assumptions->'approvedMilestones'=expected and assumptions->>'scene'='合成' from plans),
+    'M1: omitted key must survive the old format';
+  select plan_version into strict v from save_own_plan(auth.uid(),3,10,null,null,null,
+    jsonb_build_object('approvedMilestones',expected));
+  assert v=4;
+  assert not exists(select from save_own_plan(auth.uid(),3,10,null,null,null,'{}'));
+  assert approve_milestone('internal',3,'経験が伝わっている',4)=5;
+  assert (select assumptions#>>'{approvedMilestones,internal,3}'='経験が伝わっている'
+    and assumptions#>>'{approvedMilestones,internal,1}'='連携が円滑に進行している' from plans);
+
+  foreach rejected in array array['5まんえん','４万円','四万円','ごまんえん','50ドル','五どる','５ マ ン エ ン','五十ユーロ','USD50','ごせんえん','五十ぽんど','伍円','50 dollars',
+    '５ 回','三件','さんかい',
+    '年収を増やして','ねんしゅうをあげて','きゅうりょうをふやして','増額を提案して','収入をアップして'] loop
+    begin
+      perform approve_milestone('internal',5,rejected||'と伝えている',5);
+      assert false, 'R1: accepted '||rejected;
+    exception when invalid_parameter_value then null; end;
+  end loop;
+  assert (select version=5 and assumptions#>'{approvedMilestones,internal,5}' is null from plans);
+end $$;
+
+-- A valid timestamp is insufficient once another input has started.
+do $$
+declare
+  a uuid:=gen_random_uuid();
+  b uuid:=gen_random_uuid();
+  va timestamptz;
+  vb timestamptz;
+begin
+  va:=save_weekly_draft(a,current_date,'最初',null);
+  va:=save_weekly_draft(a,current_date,'継続',va);
+  vb:=save_weekly_draft(b,current_date,'次',null);
+  begin
+    perform save_weekly_draft(a,current_date,'遅延',va);
+    assert false, 'R2: old session with current timestamp';
+  exception when raise_exception then assert sqlerrm like '%競合%'; end;
+  begin
+    perform save_weekly_draft(a,current_date,'再作成',null);
+    assert false, 'R2: reused ended session';
+  exception when raise_exception then assert sqlerrm like '%競合%'; end;
+  assert save_weekly_draft(b,current_date,'次の続き',vb)>vb;
+  assert (select count(*)=2 and bool_and(text in ('継続','次の続き')) from weekly_memos);
+  perform add_weekly_memo(current_date,'旧入力欄からの新規メモ');
+  begin
+    perform save_weekly_draft(b,current_date,'遅延',(select updated_at from weekly_memos where text='次の続き'));
+    assert false, 'R2: a legacy insert also closes its predecessor';
+  exception when raise_exception then assert sqlerrm like '%競合%'; end;
+end $$;
+
+-- Simulate an otherwise valid session in the previous week, with a known
+-- latest timestamp and no successor in that week.
+reset role;
+insert into weekly_memos(id,user_id,week_start,text,created_at)
+values(md5(:'b'||:'a')::uuid,:'b',date_trunc('week',current_date::timestamp)::date-7,'先週',now()-interval '7 days');
+set local role authenticated;
+do $$
+declare old weekly_memos;
+begin
+  select * into strict old from weekly_memos where text='先週';
+  begin
+    perform save_weekly_draft('00000000-0000-0000-0000-000000000089',old.week_start+6,'遅延',old.updated_at);
+    assert false, 'R2: past week';
+  exception when invalid_parameter_value then null;
+    when raise_exception then assert sqlerrm like '%競合%'; end;
+  assert (select text='先週' and updated_at=old.updated_at from weekly_memos where id=old.id);
+  assert not has_table_privilege('authenticated','weekly_memo_heads','select,insert,update,delete');
+  assert not has_function_privilege('authenticated',
+    'door22_save_plan_body(uuid,bigint,int,bigint,bigint,bigint,jsonb)','execute');
+  assert not has_table_privilege('authenticated','plans','insert,update,delete');
+end $$;
 rollback;

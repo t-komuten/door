@@ -61,6 +61,30 @@ begin
   end if;
 end $$;
 
+-- Serialize the handoff on one row per owner/week, not on timestamps
+-- (two inserts in the same transaction have the same created_at). The
+-- original add_weekly_memo RPC also ends a previous editing session.
+create table public.weekly_memo_heads (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  week_start date not null,
+  memo_id uuid not null references public.weekly_memos(id) on delete cascade,
+  primary key (user_id,week_start)
+);
+alter table public.weekly_memo_heads enable row level security;
+revoke all on public.weekly_memo_heads from public,anon,authenticated,service_role;
+
+create function public.door22_start_memo() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  insert into public.weekly_memo_heads(user_id,week_start,memo_id)
+    values(new.user_id,new.week_start,new.id)
+    on conflict(user_id,week_start) do update set memo_id=excluded.memo_id;
+  return null;
+end $$;
+revoke all on function public.door22_start_memo() from public,anon,authenticated,service_role;
+create trigger start_weekly_memo after insert on public.weekly_memos
+  for each row execute function public.door22_start_memo();
+
 -- A fresh client UUID belongs to one editing session. A retry can never
 -- create another row or replace an existing memo without its timestamp.
 create function public.save_weekly_draft(p_session uuid,p_day date,p_text text,p_expected timestamptz)
@@ -72,36 +96,96 @@ declare
   saved timestamptz;
 begin
   if uid is null then raise insufficient_privilege; end if;
-  if not isfinite(p_day) or abs(p_day-(now() at time zone 'UTC')::date)>1 then raise invalid_parameter_value; end if;
+  if p_session is null or p_day is null or not isfinite(p_day)
+    or abs(p_day-(clock_timestamp() at time zone 'UTC')::date)>1 then raise invalid_parameter_value; end if;
   if p_expected is null then
     insert into public.weekly_memos(id,user_id,week_start,text) values(p_id,uid,monday,p_text)
       on conflict(id) do nothing returning updated_at into saved;
   else
+    perform 1 from public.weekly_memo_heads
+      where user_id=uid and week_start=monday and memo_id=p_id for update;
+    if not found then raise exception 'メモの更新が競合しました'; end if;
     update public.weekly_memos set text=p_text,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond')
       where user_id=uid and id=p_id and updated_at=p_expected and week_start=monday
-        and created_at >= (monday::timestamp at time zone 'UTC') - interval '14 hours'
       returning updated_at into saved;
   end if;
-  if saved is null then raise exception 'メモの更新が競合しました'; end if;
+  -- Check after any lock wait. The one-day tolerance must not reopen a closed week.
+  if saved is null or monday<>date_trunc('week',clock_timestamp())::date
+    then raise exception 'メモの更新が競合しました'; end if;
   return saved;
 end $$;
 
+-- The only whole-object writer is 0004's save_own_plan. Keep its validation,
+-- conflict and return contracts, but expose only the guarded entry point.
+alter function public.save_own_plan(uuid,bigint,int,bigint,bigint,bigint,jsonb)
+  rename to door22_save_plan_body;
+revoke all on function public.door22_save_plan_body(uuid,bigint,int,bigint,bigint,bigint,jsonb)
+  from public,anon,authenticated,service_role;
+create function public.save_own_plan(
+  p_user_id uuid, p_expected_version bigint, p_target_years int,
+  p_target_assets_yen bigint, p_required_income_yen bigint, p_target_income_yen bigint,
+  p_assumptions jsonb
+) returns table(plan_id uuid,plan_version bigint,plan_updated_at timestamptz)
+language plpgsql security definer set search_path='' as $$
+declare approved jsonb;
+begin
+  if auth.uid() is null or auth.uid() is distinct from p_user_id then raise insufficient_privilege; end if;
+  if p_expected_version is not null then
+    select assumptions->'approvedMilestones' into approved from public.plans
+      where user_id=p_user_id and version=p_expected_version for update;
+    if not found then return; end if;
+  end if;
+  if p_assumptions ? 'approvedMilestones' then
+    if p_assumptions->'approvedMilestones' is distinct from approved then raise insufficient_privilege; end if;
+  elsif approved is not null and jsonb_typeof(p_assumptions)='object' then
+    p_assumptions := jsonb_set(p_assumptions,'{approvedMilestones}',approved);
+  end if;
+  return query select * from public.door22_save_plan_body(p_user_id,p_expected_version,p_target_years,
+    p_target_assets_yen,p_required_income_yen,p_target_income_yen,p_assumptions);
+end $$;
+revoke all on function public.save_own_plan(uuid,bigint,int,bigint,bigint,bigint,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function public.save_own_plan(uuid,bigint,int,bigint,bigint,bigint,jsonb) to authenticated;
+
 create function public.approve_milestone(p_route text,p_year int,p_text text,p_expected bigint)
 returns bigint language plpgsql security definer set search_path='' as $$
-declare uid uuid := auth.uid(); saved bigint;
+declare
+  uid uuid := auth.uid();
+  saved bigint;
+  stored text;
+  plain text;
+  kana text;
+  spoken constant text := 'ぜろ|れい|いち|に|さん|よん|し|ご|ろく|なな|しち|はち|きゅう|く|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん';
 begin
   if uid is null then raise insufficient_privilege; end if;
   if p_year is null or p_year not in (1,3,5,10) or p_route is null
     or p_route not in ('baseline','internal','combo','transfer','independent')
-    or p_text is null or p_text !~ '^.+ている。?$' or p_text ~ '[円¥￥万億。！？!?].+'
-    or p_text ~ '[円¥￥]|あなた' or length(p_text)>500 then raise invalid_parameter_value; end if;
+    or p_text is null or length(p_text)>500 or p_text !~ '^[^。.!?！？]+ている。?$'
+    then raise invalid_parameter_value; end if;
+
+  -- Same numeric, monetary and increase checks as coach.shortResult, also
+  -- for direct RPC calls. Only normalize the inspection copy.
+  plain := regexp_replace(normalize(p_text,NFKC),U&'[[:space:]\00AD\200B-\200F\202A-\202E\2060-\206F\FE00-\FE0F\FEFF]','','g');
+  kana := translate(plain,
+    'ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶ',
+    'ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ');
+  plain := regexp_replace(plain,'一連|十分(?=に|な)','。','g');
+  if plain ~* 'あなた|Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|上乗せ|届き方|置き方|計算上の目安'
+    or plain ~ '[0-9٠-٩۰-۹०-९〇零二三四五六七八九十百千万億兆壱壹弐貳貮參肆伍陸漆柒捌玖拾佰陌仟阡萬¥$€£₩₹₽¢]'
+    or plain ~ '一(?!歩|緒|方|旦|部|覧|致|層|応)|参(?!加|考|照|画|入|り|る|った)|(?<!東)京(?!都)'
+    or kana ~* 'USD|JPY|EUR|GBP|CNY|KRW|(?:米|豪|香港)どる'
+    or kana ~* ('(?:'||spoken||')(?:まん|おく|ちょう|えん|円(?!滑|満|形|周|卓|盤|筒|弧|ぐらふ)|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|dollars?|yen|euros?|かい|けん|にん|ねん|かげつ|にち|じかん|わり|ばい|ぱーせんと|[回件人年月日倍割%])')
+    or kana ~* '(?:まん|おく|ちょう|せん|ひゃく|じゅう)(?:えん|円|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|dollars?|yen|euros?)'
+    or kana ~ '増額|ぞうがく|値上げ|ねあげ|(?:もっと|さらに)(?:稼|かせ)|(?:収入|しゅうにゅう|給与|きゅうよ|年収|ねんしゅう|月収|げっしゅう|金額|きんがく|予算|よさん|積み?立て?|つみたて|資産|しさん|貯金|ちょきん|貯蓄|ちょちく|給料|きゅうりょう|賃金|ちんぎん|手取り|てどり|報酬|ほうしゅう|お金|おかね|稼ぎ|かせぎ|賃上げ|計画|目標|一歩).{0,40}(?:変更|変え|増や|ふや|引き?上|ひきあげ|上げ|あげ|高め|たかめ|更新|伸ば|のば|あっぷ|修正|見直|設定|増加|ぞうか|倍増|ばいぞう)'
+    then raise invalid_parameter_value; end if;
   perform 1 from public.plans where user_id=uid and version=p_expected for update;
   if not found or not exists(select from public.field_states where user_id=uid and field_key='route'
       and state='confirmed' and choice_codes=array[p_route]) then raise exception '計画の更新が競合しました'; end if;
-  update public.plans set assumptions=public.door7_put(assumptions,
+  update public.plans set assumptions=public.door7_put(coalesce(assumptions,'{}'),
     array['approvedMilestones',p_route,p_year::text],to_jsonb(p_text)),version=version+1,updated_at=now()
-    where user_id=uid and version=p_expected returning version into saved;
-  if saved is null then raise exception '計画の更新が競合しました'; end if;
+    where user_id=uid and version=p_expected
+      returning version,assumptions#>>array['approvedMilestones',p_route,p_year::text] into saved,stored;
+  if saved is null or stored is distinct from p_text then raise exception '計画の更新が競合しました'; end if;
   return saved;
 end $$;
 

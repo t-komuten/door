@@ -136,7 +136,7 @@ for (const name of ["coach", "extract-document"]) {
         // M2: 送信した履歴は従来どおり照合し、金額検査には切断位置も分かる共有側の履歴を使う。
         const history = shared.coachHistory(input.history ?? []);
         assert.deepEqual(context.history, JSON.parse(JSON.stringify(history)));
-        inspectRequest?.(context, request.generationConfig.responseSchema);
+        inspectRequest?.(context, request.generationConfig.responseSchema, request);
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
@@ -230,6 +230,33 @@ for (const name of ["coach", "extract-document"]) {
     const bare={numbers:undefined,history:undefined,words:undefined};
     const a={...bare,topic:"home_comment",material:{comment:"面談しました",step:"合成",goals:["4万円"],pairs:[],extra:"synthetic-private"}};
     const b={...bare,topic:"milestone_draft",material:{goal:"合成",year:3,income:4560000,assets:null,approved:[]}};
+    // Inspect the parsed wire body on BOTH attempts, including regeneration.
+    const amounts=["5まんえん","４万円","四万円","ごまんえん","50ドル","五どる","５ マ ン エ ン","五十ユーロ","USD50","ごせんえん","五十ぽんど","伍円","50 dollars"];
+    for (const amount of amounts) {
+      await check(400,null,{patch:{...a,material:{...a.material,comment:"面談で"+amount}}});
+    }
+    const neutral="円滑に進みました";
+    for (const amount of amounts) {
+      let sent=0;
+      await check(200,"completed",{patch:{...a,material:{
+        comment:neutral,step:amount,goals:[amount,"連携"],pairs:[neutral,amount]
+      }},output:{text:"４万円"},retryOutput:{text:neutral},expectedCalls:2,inspectRequest:(context,_schema,request)=>{
+        assert.ok(!JSON.stringify(request).includes(amount),"M3: amount in generation request");
+        assert.deepEqual(context,{topic:"home_comment",history:[],item_key:null,
+          comment:neutral,step:"",goals:["連携"],pairs:[neutral]});
+        sent++;
+      }});
+      assert.equal(sent,2);
+    }
+    for (const patch of [a,b]) {
+      for (const bad of [...amounts,"５ 回","三件","さんかい","年収を増やして","ねんしゅうをあげて",
+        "きゅうりょうをふやして","増額を提案して","収入をアップして"]) {
+        await check(200,"failed",{patch,output:{text:bad+"と伝えている"},expectedCalls:2});
+      }
+      await check(200,"completed",{patch,output:{text:"連携が円滑に進行している"}});
+      await check(200,"completed",{patch,output:{text:"一緒に面談に参加している"}});
+    }
+    await check(200,"completed",{patch:a,output:{text:neutral}});
     for (const patch of [a,b]) {
       await check(400,null,{patch:{...patch,material:{}}});
       await check(400,null,{patch:{...patch,numbers:{current_income_yen:7654321}}});
