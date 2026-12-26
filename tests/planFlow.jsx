@@ -923,6 +923,10 @@ async function batchHistory(App) {
   await click("回答を見直す",".revisit summary");
   await click("必要な年収を見る");
   check(document.activeElement===$("#income") && text().includes("およそ500万円") && !$(".life .mp-row"),"plan approximate");
+  // The fixed AI button must leave the breakdown amounts readable at any scroll position.
+  const aiLeft=$(".coach-open").getBoundingClientRect().left;
+  const costs=[...document.querySelectorAll(".life .cost b.trial")];
+  check(costs.length>0 && costs.every(el=>el.getBoundingClientRect().right<aiLeft),"plan amounts clear AI button");
   await tab("キャリア");
   await tab("いまの私");
   await openCorrections();

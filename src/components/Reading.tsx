@@ -66,8 +66,12 @@ export function pathData({snapshot,m}:MoneyView) {
   return {route,rows,goal};
 }
 
-// S6: the reference scale is fixed, independent of the user’s current income.
-export const thickness=(yen:number)=>Math.min(14,6*yen/15000000);
+// S6 検収裁定：低い年収でも成長が見えるよう、現在を6pxの基準にする。
+// 0円・未設定は比率を取れないため、従来の基準を使う。
+export function thickness(yen:number, currentIncome:number|null=null) {
+  const base=currentIncome!==null && currentIncome>0 ? Math.min(currentIncome,15000000) : 15000000;
+  return Math.min(14,6*yen/base);
+}
 export function Career(props:MoneyProps) {
   return <MoneyPage props={props} className="reading career">{view=>{
     const {m,snapshot}=view;
@@ -82,7 +86,7 @@ export function Career(props:MoneyProps) {
       {m.age!==null && <div className="growth">
         {[{year:0,age:m.age,amount:income,words:job,display:null},...rows].map(p=>{
           const next=rows.find(r=>r.year>p.year);
-          const a=thickness(p.amount??0)/2,b=thickness(next?.amount??0)/2;
+          const a=thickness(p.amount??0,income)/2,b=thickness(next?.amount??0,income)/2;
           return <section key={p.year} data-year={p.year}>
             {next && <i className="segment" style={{clipPath:
               `polygon(${7-a}px 0,${7+a}px 0,${7+b}px 100%,${7-b}px 100%)`}}/>}

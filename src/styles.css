@@ -1019,6 +1019,8 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .cost-bar { border-radius:12px; overflow:hidden; margin:14px 0 8px }
 .cost-bar i { height:10px }
 .cost { font-weight:900; gap:8px; margin-block:10px }
+/* Leave 8px before the fixed AI button (16px inset + 58px, less the page's 20px padding). */
+.life .cost { padding-inline-end:62px }
 .cost[data-space=true] { margin-top:22px }
 .cost i { height:8px; width:8px; border-radius:50% }
 .cost b { margin-left:auto }

@@ -327,6 +327,14 @@ try {
   assert.equal(thickness(7500000),3);
   assert.equal(thickness(18000000),7.2);
   assert.equal(thickness(40000000),14);
+  // S6 検収裁定。現年収が基準未満なら現在からの伸びに比例し、上限は共通。
+  assert.equal(thickness(7500000,7500000),6);
+  assert.equal(thickness(11250000,7500000),9);
+  assert.equal(thickness(18000000,7500000),14);
+  assert.equal(thickness(15000000,15000000),6);
+  assert.equal(thickness(18000000,18000000),7.2);
+  assert.equal(thickness(0,0),0);
+  assert.equal(thickness(7500000,null),3);
   const double={...ordinary,fieldStates:[...ordinary.fieldStates,row("housing",["buy","second_home"])]};
   const grouped=render(LifePlan,double);
   assert.equal(grouped.match(/class="scene-art"/g)?.length,1);
