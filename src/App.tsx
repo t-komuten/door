@@ -12,13 +12,14 @@ import { coachAmounts, entranceAmounts, entranceReply, inspectCoachResult } from
 import { coach } from "./lib/api";
 import { CoachScreen, type Conversation } from "./components/CoachScreen";
 import type { Topic } from "./lib/coachPlan";
-import { DailyRecords } from "./components/DailyRecords";
+import { DailyRecords, useWeeklyDraft } from "./components/DailyRecords";
 import { APP_NAME, TABS, type TabId } from "./lib/config";
 import Logo from "./components/Logo";
 import { Fold } from "./components/ui";
 import type { Consultation } from "./components/EntranceConsult";
 import { EntranceQuestions } from "./components/EntranceQuestions";
 import { ProvisionalPlan } from "./components/ProvisionalPlan";
+import { LifePlan, Career as CareerPage } from "./components/Reading";
 import { PlanSummary, type MoneyProps } from "./components/PlanSummary";
 import { Future, Me } from "./components/PlanTabs";
 import { revisit, type Mode } from "./lib/entrance";
@@ -33,12 +34,12 @@ import { loadUserData, reloadSnapshot, type Snapshot } from "./lib/userData";
 type DataState = "idle" | "loading" | "ready" | "error";
 // Lucide系の線アイコン（依存を増やさずインラインSVGで）
 function TabIcon({ id }: { id: TabId }) {
-  const paths: Record<TabId, ReactNode> = {
+  if (id==="actions") return <Logo size={22} title="" />;
+  const paths = {
     summary: (<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="m9 14 2 2 4-4" /></>),
     future: (<><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>),
     me: (<><path d="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z" /><circle cx="12" cy="10" r="2.6" /></>),
     records: (<><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M9 3v18"/><path d="M12 8h4.5M12 12h4.5M12 16h3"/></>),
-    actions: (<><rect x="4" y="3" width="16" height="18" rx="3" /><path d="m8 11 3 3 5-6M8 17h8"/></>),
   };
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -53,6 +54,7 @@ type Loaded = { readMe:()=>Promise<MeData>; goals: GoalService; consultation: Co
 
 function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, careers, documents, saveText, conversation, consultation }: Loaded & {signOut:()=>void}) {
   const [now, setNow] = useState(initialNow);
+  const weekly=useWeeklyDraft(goals);
   useEffect(() => {
     const update = () => {
       const date = new Date();
@@ -64,7 +66,8 @@ function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, caree
   },[now]);
   const [chat, talk] = useState<Topic | null>(null);
   const [planning, plan] = useState<"start" | "resume" | null>(null);
-  const [trail, setTrail] = useState<TabId[]>(["actions"]);
+  type Destination=TabId|"planReview"|"careerReview";
+  const [trail, setTrail] = useState<Destination[]>(["actions"]);
   const tab = trail.at(-1)!;
   useBack("tabs", trail.length - 1, () => setTrail(path => path.slice(0,-1)));
   const [entrance, open] = useState<Entrance | null>(() => {
@@ -75,7 +78,7 @@ function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, caree
   const fundingLink = useRef(false);
   useLayoutEffect(() => {
     const target = incomeLink.current && tab === "summary" ? document.getElementById("income") :
-      fundingLink.current && tab === "future" && document.getElementById("funding");
+      fundingLink.current && tab === "careerReview" && document.getElementById("funding");
     incomeLink.current = false;
     fundingLink.current = false;
     if (target) {
@@ -83,19 +86,19 @@ function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, caree
       target.scrollIntoView();
     } else window.scrollTo(0, 0);
   }, [tab]);
-  function go(to: TabId) {
+  function go(to: Destination) {
     plan(null);
     open(null);
     if (to !== tab) setTrail(path => [...path, to]);
     if (to === tab) window.scrollTo(0, 0);
   }
   if (chat) return <CoachScreen {...{ snapshot, client, now, conversation, goals }} topic={chat}
-    close={() => { talk(null); go(chat.topic === "monthly_step" ? "actions" : "summary"); }} />;
+    close={() => { talk(null); go(chat.topic === "monthly_step" ? "actions" : "planReview"); }} />;
   if (planning) return <ProvisionalPlan goals={goals} initial={snapshot} client={client} now={now}
-    start={planning === "start"} onSummary={() => go("summary")} />;
+    start={planning === "start"} onSummary={() => go(tab==="planReview" ? tab : "summary")} />;
   if (entrance) return <EntranceQuestions consultation={consultation} initial={snapshot} client={client}
     documents={entrance.first ? documents : undefined} mode={entrance.mode} startKey={entrance.question} single={!!entrance.question}
-    onPlan={() => plan("start")} onSummary={() => go("summary")} />;
+    onPlan={() => plan("start")} onSummary={() => go(tab==="planReview" ? tab : "summary")} />;
 
   // タブもシートと同じ境界に置き、開いている間は遷移先を作らない。
   const tabs = <div className="plan-nav">
@@ -106,21 +109,24 @@ function Plan({ readMe, signOut, goals, snapshot, client, now: initialNow, caree
       </svg>
     </button>
     <nav className="tabs">
-      {TABS.map(t => <button key={t.id} type="button" onClick={() => go(t.id)} aria-pressed={tab === t.id}>
+      {TABS.map(t => <button key={t.id} type="button" onClick={() => go(t.id)} aria-pressed={(tab==="planReview" || tab==="careerReview" ? "actions" : tab) === t.id}>
         <TabIcon id={t.id} /><span className="tab-label">{t.label}</span>
       </button>)}
     </nav>
   </div>;
   const props: MoneyProps = { initial: snapshot, client, now, tabs, documents, talk };
   switch (tab) {
-    case "records": return <DailyRecords key={localMonth(now)} {...props} goals={goals} />;
+    case "records": return <DailyRecords draft={weekly} key={localMonth(now)} {...props} goals={goals} />;
     case "actions": return <GoalArea key={localMonth(now)} {...props} goals={goals} usage={conversation.usage}
-      onFunding={() => { fundingLink.current=true; go("future"); }} onPlan={() => plan("resume")}
+      onEntrance={latest=>open({mode:revisit(readPlan(latest).fields).missing.length?"resume":"review"})} onReview={go}
+      onFunding={() => { fundingLink.current=true; go("careerReview"); }} onPlan={() => plan("resume")}
       onIncome={() => { incomeLink.current = true; go("summary"); }} />;
-    case "summary": return <PlanSummary {...props} onPlan={() => plan("resume")}
+    case "summary": return <LifePlan {...props} career={()=>go("future")} />;
+    case "planReview": return <PlanSummary {...props} onPlan={() => plan("resume")}
       onEntrance={latest => open({ mode: revisit(readPlan(latest).fields).missing.length ? "resume" : "review" })}
       onQuestion={question => open({ mode: "review", question })} />;
-    case "future": return <Future {...props} />;
+    case "future": return <CareerPage {...props} careerDetails />;
+    case "careerReview": return <Future {...props} />;
     case "me": return <Me {...props} readMe={readMe} signOut={signOut} onSummary={()=>go("summary")} onFuture={()=>go("future")} saveText={saveText} careers={careers} />;
   }
 }

@@ -1,3 +1,4 @@
+import {Comment,Question,Milestone,deferred} from "./Feed";
 import { useEffect, useMemo, useState } from "react";
 import { localMonth, moneySummary } from "../lib/moneySummary";
 import { conditions, flow, growthAnswer, savedRoute, stepChange, type Step } from "../lib/provisionalPlan";
@@ -43,13 +44,14 @@ export type GoalContext = ReturnType<typeof context>;
 type Props = MoneyProps & {
   goals: GoalService;
   usage: Conversation["usage"];
+  onReview:(kind:"planReview"|"careerReview")=>void;
   onIncome: () => void; onFunding:()=>void;
 };
 
 export function GoalArea(props: Props) {
   const {goals,initial:snapshot,now,usage,documents}=props;
   const [records,setRecords]=useState<Records>();
-  const [pending,setPending]=useState(false);
+  const [pending,setPending]=useState("");
   const [error,setError]=useState(false);
   const [revision,reload]=useState(0);
   const [reflect,open]=useState(false);
@@ -58,7 +60,7 @@ export function GoalArea(props: Props) {
     let live=true;
     setError(false);
     void Promise.all([goals.load(now),documents?.loadCandidates()??[]]).then(([data,fields])=>{
-      if (live) {setRecords(data); setPending(pendingDocuments(fields));}
+      if (live) {setRecords(data); setPending(fields.find(c=>pendingDocuments([c]))?.id??"");}
     },()=>{if(live) setError(true);});
     return ()=>{live=false;};
   },[goals,now,documents,revision,snapshot.plan?.version]);
@@ -66,24 +68,25 @@ export function GoalArea(props: Props) {
   if (reflect && records) return <Reflection {...{goals,snapshot,now,records,usage}} context={ctx}
     saved={()=>setRecords({...records,completed:true})} close={()=>{open(false);refresh();}} />;
   const current=records?.steps.find(s=>!s.superseded_at && s.month===localMonth(now));
-  return <MoneyPage props={{...props,documentsClosed:refresh,stepOptions:records && {
-    goals:records.goals,parent:current?.period_goal_id,routed:ctx.routed}}} className="mp-flow goals">{view => <>
-    <div className="mp-head"><h2 className="tab-heading">ホーム</h2></div>
+  return <MoneyPage props={{...props,documentsClosed:refresh,
+    edited:(field,version)=>{void goals.answer(field,String(version),"edit").then(refresh,()=>setError(true));},
+    stepOptions:records && {
+    goals:records.goals,parent:current?.period_goal_id,routed:ctx.routed}}} className="mp-flow goals feed">{view => <>
     {error ? <p role="alert" className="msg error">目標とメモを読み込めませんでした。
       <button className="mp-link" onClick={refresh}>もう一度読み込む</button></p> :
       !records ? <><div inert><NextStep view={view}/></div><p role="status">読み込んでいます…</p></> :
       <Home {...{props,records,pending,refresh,view,current,ctx}} review={()=>open(true)} />}
-    <button className="mp-link" onClick={props.onIncome}>必要な年収を見る</button>
+
   </>}</MoneyPage>;
 }
 
 function Home({props,records,pending,refresh,view,current,ctx,review}:{
-  props:Props;records:Records;pending:boolean;refresh:()=>void;view:MoneyView;current?:Instance;ctx:GoalContext;review:()=>void;
+  props:Props;records:Records;pending:string;refresh:()=>void;view:MoneyView;current?:Instance;ctx:GoalContext;review:()=>void;
 }) {
   const {goals,now,client}=props;
   const {m,snapshot}=view;
   const month=localMonth(now);
-  const shelf=useMemo(()=>homeTasks(m,month,records,pending),[m,month,records,pending]);
+  const shelf=useMemo(()=>homeTasks(m,month,records,!!pending),[m,month,records,pending]);
   const [adding,setAdding]=useState(false);
   const [sentence,setSentence]=useState("");
   const [selected,select]=useState<number|null>(null);
@@ -100,6 +103,16 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   const linked=shelf.goals.find(g=>g.id===instance?.period_goal_id);
   const finished=!!instance?.completed_at;
   const {options}=ctx;
+  const feed={goals,records,view,refresh};
+  const [notice,notify]=useState("");
+  const [manage,manageGoals]=useState(false);
+  const prompt=shelf.tasks.find(t=>t.id==="H4" && !deferred(records,t.field,String(m.f[t.field].version??0)));
+  const tasks=shelf.tasks.flatMap(t=>{
+    if(t.id==="H4") return [];
+    const subject="field" in t?t.field:t.id==="H9"?"goal":t.id==="H7"?"documents":"funding";
+    const rev=t.id==="H9"?t.goal.id:t.id==="H7"?pending:String(("field" in t?m.f[t.field].version:snapshot.plan?.version)??0);
+    return records.cleared.some(c=>c.subject===subject && c.revision===rev)?[]:[{t,subject,rev}];
+  });
   const active=adding || shelf.needsGoal;
   function clear() {
     setAdding(false);setSentence("");select(null);setTag(null);setDuration(null);
@@ -123,41 +136,55 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   }
   function goalRow(goal:Goal, expired=false) {
     const opened=expanded===goal.id;
+    const seen=records.answers.some(a=>a.subject==="goal" && a.revision===goal.id && a.answer==="seen");
     return <div className="goal-row" key={goal.id}>
-      <button className="mp-row" aria-expanded={opened} onClick={()=>{
-        remove(null);setExpanded(opened?null:goal.id);
-      }}>
-        <span><small>{period(goal)}の目標{expired && "を確認する"}</small><strong>{goal.text}</strong>
-          {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
-        <span aria-hidden>{opened?"−":"＋"}</span>
-      </button>
-      {opened && <div className="mp-chips">
-        {removing===goal.id ? <><button onClick={()=>save(()=>goals.change(goal.id,"delete"),()=>{remove(null);setExpanded(null);})}>目標を消す</button>
-          <button onClick={()=>remove(null)}>キャンセル</button></> :
-          <><button onClick={()=>save(()=>goals.change(goal.id,"done"),()=>setExpanded(null))}>完了にする</button>
-            <button className="mp-link" onClick={()=>remove(goal.id)}>消す</button></>}
+      {(expired || manage || !seen) && <div className="period-card">
+        <button className="mp-row" aria-expanded={opened} onClick={()=>{
+          remove(null);setExpanded(opened?null:goal.id);
+        }}>
+          <span><small>{period(goal)}の目標{expired && "を確認する"}</small><strong>{goal.text}</strong>
+            {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
+          <span aria-hidden>{opened?"−":"＋"}</span>
+        </button>
+        {opened && <div className="mp-chips">
+          {removing===goal.id ? <><button onClick={()=>save(()=>goals.change(goal.id,"delete"),()=>{remove(null);setExpanded(null);})}>目標を消す</button>
+            <button onClick={()=>remove(null)}>キャンセル</button></> :
+            <><button onClick={()=>save(()=>goals.change(goal.id,"done"),()=>setExpanded(null))}>完了にする</button>
+              <button className="mp-link" onClick={()=>remove(goal.id)}>消す</button></>}
+        </div>}
+        {!expired && !seen && <div className="answers"><button onClick={()=>save(()=>goals.answer("goal",goal.id,"seen"),()=>notify("確認した"))}>確認した</button></div>}
       </div>}
       {linked===goal && next}
     </div>;
   }
   const items=instance?.completion_items??(m.step.current?completionItems(m.step.current,ctx.routed):[]);
   const confirmed=m.f.next_step.state==="confirmed" && !!m.step.current;
-  const next=<NextStep view={view} finished={finished}>
+  // H14: keep the original item index for saves. Only the displayed sentence changes.
+  const captions=items.map(label=>label!==m.step.current?label:label==="新しい仕事を探す"?
+    "応募したい求人を1件見つけられた":completionItems(label,false)[0]);
+  const identical=captions.findIndex(label=>label===m.step.current);
+  function check(i:number) {
+    const checked=!!instance?.checked_item_ids.includes(i+1);
+    return <button className="choice" aria-label={captions[i]} aria-pressed={checked} disabled={busy}
+      onClick={()=>save(async()=>{
+        await update({item:i+1,checked:!checked});
+        if(!checked) {
+          if ((instance?.checked_item_ids.length ?? 0)===items.length-1) {show(true);notify("今月の一歩が完了した");}
+          else notify("条件の"+(i+1)+"つ目にチェックがついた");
+          await goals.answer("step",String(m.f.next_step.version??0)+":"+(i+1),"check");
+        }
+      })}>{checked?"✓":""}</button>;
+  }
+  const next=<NextStep view={view} finished={finished} inline={confirmed && identical>=0?check(identical):null}
+    progress={confirmed?(instance?.checked_item_ids.length??0)+" / "+items.length:undefined}>
     {confirmed && !finished && <>
       {!linked && !!shelf.goals.length && <div className="mp-chips">
         <small>この一歩がつながる先</small>
         {shelf.goals.map(g=><button className="mp-chip" key={g.id} onClick={()=>save(()=>update({parent:g.id}))}>{g.text}</button>)}
       </div>}
-      <h2>ここまでできたら完了</h2>
-      <div className="completion">{items.map((label,i)=>{
-        const checked=!!instance?.checked_item_ids.includes(i+1);
-        return <div className="mp-row" key={i}><span>{label}</span>
-          <button className="choice" aria-label={label} aria-pressed={checked} disabled={busy}
-            onClick={()=>save(()=>update({item:i+1,checked:!checked}),()=>{
-              if (!checked && (instance?.checked_item_ids.length ?? 0)===items.length-1) show(true);
-            })}/>
-        </div>;
-      })}</div>
+      <div className="completion">{captions.map((label,i)=>i===identical?null:
+        <div className="mp-row" key={i}>{check(i)}<span>{label}</span></div>
+      )}</div>
     </>}
     {(finished || shelf.needsStep) && !choosing && <button className="mp-link" onClick={()=>show(true)}>
       {finished?"次の一歩を設定する":"何から始めるか決める"}</button>}
@@ -184,9 +211,10 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   const periods = [[3,"3か月"],[6,"半年"],[12,"1年"]] as const;
   return <>
     {error && <p role="alert">{error}</p>}
-    <section className="mp-card goal-steps" inert={busy}>
+    <Question {...feed} field={prompt?.id==="H4"?prompt.field:undefined}/>
+    {notice && <div className="log" role="status">{notice}</div>}
+    <section className="goal-steps" inert={busy}>
       {shelf.goals.map(goal=>goalRow(goal))}
-      {!active && <button className="mp-link" onClick={()=>setAdding(true)}>目標を立てる</button>}
       {active && <>
         <p>この期間に、進めたいこと</p>
         <div className="mp-chips">
@@ -212,17 +240,35 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     </section>
     {shelf.review && <button className="mp-card review-link" disabled={busy} onClick={review}>先月を振り返る
       <small>先月の一歩とメモから、下書きを作れます。</small></button>}
-    {!!shelf.tasks.length && <section className="mp-card home-tasks" inert={busy}>
-      {shelf.tasks.map(t=>{
-        if(t.id==="H9") return goalRow(t.goal,true);
-        if(t.id==="H7") return <button key={t.id} className="mp-row" onClick={()=>view.openDocuments?.(true)}>残っている候補・元の値を見る ›</button>;
-        if(t.id==="H6") return <button key={t.id} className="mp-row" onClick={props.onFunding}>この時期のお金を確認する ›</button>;
-        if(t.field==="route") return <button key={t.id} className="mp-row" onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ ›</button>;
-        const def=view.defs[t.field];
-        const action=t.id==="H4" ? "を確認する" : t.field==="target_assets" ? "を決める" : "を入れる";
-        return <div key={t.field}>{view.edit(t.field,<span>{def.shortName??def.heading}{action}
-          {t.id==="H4" && <span className="field-tag">仮案</span>}</span>)}</div>;
+    {!!tasks.length && <section className="mp-card home-tasks" inert={busy}>
+      <h2>未完了の棚</h2><small>済んだものはタップで片付ける</small>
+      {tasks.map(({t,subject,rev})=>{
+        function row(){
+          if(t.id==="H9") return goalRow(t.goal,true);
+          if(t.id==="H7") return <button className="mp-row" onClick={()=>view.openDocuments?.(true)}>残っている候補・元の値を見る ›</button>;
+          if(t.id==="H6") return <button className="mp-row" onClick={props.onFunding}>この時期のお金を確認する ›</button>;
+          if(t.field==="route") return <button className="mp-row" onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ ›</button>;
+          const def=view.defs[t.field];
+          return view.edit(t.field,<span>{def.shortName??def.heading}{t.field==="target_assets"?"を決める":"を入れる"}</span>,"mp-row life-edit");
+        }
+        return <div className="shelf-item" key={subject+rev}>
+          <button aria-label={("field" in t && t.field!=="route"?view.defs[t.field].heading:
+            t.id==="H9"?t.goal.text:t.id==="H7"?"候補":t.id==="H6"?"この時期のお金":"道")+"を片付ける"}
+            onClick={()=>save(()=>goals.answer(subject,rev,"clear"))}/>{row()}</div>;
       })}
     </section>}
+    <Milestone key={snapshot.plan?.version} {...feed}/>
+    <Comment {...feed}/>
+    <details className="revisit"><summary>回答を見直す</summary>
+      <div className="answers">
+        <button onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ</button>
+        {!active && <button onClick={()=>{setAdding(true);manageGoals(false);window.scrollTo(0,0);}}>この期間の目標</button>}
+        {!!shelf.goals.length && <button onClick={()=>{manageGoals(true);window.scrollTo(0,0);}}>目標を確認する</button>}
+        <button onClick={()=>props.onReview("planReview")}>人生計画を見直す</button>
+        <button onClick={()=>props.onReview("careerReview")}>キャリアを見直す</button>
+        <button onClick={()=>props.onEntrance?.(snapshot)}>入力に戻る</button>
+        <button onClick={props.onIncome}>必要な年収を見る</button>
+      </div>
+    </details>
   </>;
 }
