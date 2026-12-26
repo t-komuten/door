@@ -761,19 +761,25 @@ function shortPlain(text:string) {
 }
 
 const spokenNumber = "ぜろ|れい|いち|に|さん|よん|し|ご|ろく|なな|しち|はち|きゅう|く|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん";
-const currencyUnit = "えん|円(?!滑|満|形|周|卓|盤|筒|弧|ぐらふ)|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|dollars?|yen|euros?";
+const currencyUnit = "えん|円(?!滑|満|形|周|卓|盤|筒|弧|ぐらふ)|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|ふらん|dollars?|yen|euros?|francs?";
 const spokenAmount = new RegExp(
   "(?:"+numeral.source+"|"+spokenNumber+")(?:まん|おく|ちょう|"+currencyUnit+")"+
   "|(?:まん|おく|ちょう|せん|ひゃく|じゅう)(?:"+currencyUnit+")"+
   "|(?:どる|ゆーろ|ぽんど|うぉん|えん)"+numeral.source,"iu");
+// A qualifier can be a country, a region or several words. Match the unit
+// after the qualifier, without enumerating countries or crossing clauses.
+// Exclude the idiom 「を元に」 (e.g. 「1件の記録を元に話す」).
+const qualifiedAmount = new RegExp(
+  "(?:"+numeral.source+"|"+spokenNumber+")" +
+  String.raw`[\p{L}\p{M}・.‐-]+?` + "(?!(?<=を)元に)(?:"+currencyUnit+")", "iu");
 const spokenCount = new RegExp(
   "(?:"+spokenNumber+")(?:かい|けん|にん|ねん|かげつ|にち|じかん|わり|ばい|ぱーせんと|[回件人年月日倍割%])","u");
-const increaseWords = /増額|ぞうがく|値上げ|ねあげ|(?:もっと|さらに)(?:稼|かせ)|(?:収入|しゅうにゅう|給与|きゅうよ|年収|ねんしゅう|月収|げっしゅう|金額|きんがく|予算|よさん|積み?立て?|つみたて|資産|しさん|貯金|ちょきん|貯蓄|ちょちく|給料|きゅうりょう|賃金|ちんぎん|手取り|てどり|報酬|ほうしゅう|お金|おかね|稼ぎ|かせぎ|賃上げ|計画|目標|一歩).{0,40}(?:変更|変え|増や|ふや|引き?上|ひきあげ|上げ|あげ|高め|たかめ|更新|伸ば|のば|あっぷ|修正|見直|設定|増加|ぞうか|倍増|ばいぞう)/u;
+const increaseWords = /増額|ぞうがく|値上げ|ねあげ|(?:もっと|さらに)(?:稼|かせ)|(?:収入|しゅうにゅう|給与|きゅうよ|年収|ねんしゅう|月収|げっしゅう|金額|きんがく|予算|よさん|生活費|せいかつひ|積み?立て?|つみたて|資産|しさん|貯金|ちょきん|貯蓄|ちょちく|給料|きゅうりょう|賃金|ちんぎん|手取り|てどり|報酬|ほうしゅう|お金|おかね|稼ぎ|かせぎ|賃上げ|計画|目標|一歩).{0,40}(?:変更|変え|増や|ふや|引き?上|ひきあげ|上げ|あげ|高め|たかめ|更新|伸ば|のば|あっぷ|修正|見直|設定|増加|ぞうか|倍増|ばいぞう)/u;
 
 function shortMoney(s:string) {
   return /[\p{Sc}万億兆萬]|USD|JPY|EUR|GBP|CNY|KRW|(?:米|豪|香港)どる/iu.test(s)
     || /[0-9〇零一二三四五六七八九十](?:せん|ひゃく)|[0-9]{3}|[0-9][,.][0-9]|[百千壱弐]|参(?!加|考|照|画|入|り|る|った)/u.test(s)
-    || spokenAmount.test(s) || extractAmountsYen(s).length>0;
+    || spokenAmount.test(s) || qualifiedAmount.test(s) || extractAmountsYen(s).length>0;
 }
 
 // Reconstruct the material list. No general chat history, profile or plan object.

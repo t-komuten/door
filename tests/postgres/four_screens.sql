@@ -129,6 +129,17 @@ begin
     exception when invalid_parameter_value then null; end;
   end loop;
   assert (select version=5 and assumptions#>'{approvedMilestones,internal,5}' is null from plans);
+
+  -- Try to replace a real, already-approved milestone at its current version.
+  foreach rejected in array array['生活費を増やしましょう。','生活費を増やすよう提案している',
+                                  'せいかつひをふやすよう提案している'] loop
+    begin
+      perform approve_milestone('internal',3,rejected,5);
+      assert false, 'R1: accepted living cost increase: '||rejected;
+    exception when invalid_parameter_value then null; end;
+    assert (select version=5 and assumptions#>>'{approvedMilestones,internal,3}'='経験が伝わっている' from plans),
+      'R1: approval changed text or version';
+  end loop;
 end $$;
 
 -- A valid timestamp is insufficient once another input has started.

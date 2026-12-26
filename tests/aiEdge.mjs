@@ -248,6 +248,33 @@ for (const name of ["coach", "extract-document"]) {
       }});
       assert.equal(sent,2);
     }
+    // M3: contaminate one field at a time. Compare both outbound bodies with
+    // the exact safe material, so dropping unaffected fields also fails.
+    const clean={comment:neutral,step:"面談を１件、円滑に進める",goals:["1件の記録を元に話す"],pairs:[neutral]};
+    for (const amount of ["50カナダドル","50人民元","５０ニュージーランド・ドル","五十英国ポンド",
+                          "50スイスフラン","50 Canadian dollars","50中国人民元","ごじゅうカナダドル","50カナダのドル"]) {
+      const text="毎月の支払いは"+amount+"です";
+      await check(400,null,{patch:{...a,material:{...clean,comment:text}},expectedCalls:0});
+      for (const field of ["step","goals","pairs"]) {
+        const material={...clean,[field]:field==="step"?text:[...clean[field],text]};
+        let sent=0;
+        await check(200,"completed",{patch:{...a,material},expectedCalls:2,
+          output:{text:"４万円"},retryOutput:{text:neutral},inspectRequest:(context,_schema,request)=>{
+            assert.ok(!JSON.stringify(request).includes(amount),"M3: "+field+" on attempt "+(sent+1));
+            assert.deepEqual(context,{topic:a.topic,item_key:null,history:[],...clean,
+              step:field==="step"?"":clean.step});
+            sent++;
+          }});
+        assert.equal(sent,2);
+      }
+    }
+    // R1: check() also requires a single reservation and exactly one failed
+    // finalization for the two generation attempts (no completed call).
+    for (const patch of [a,b]) {
+      for (const text of ["生活費を増やしましょう。","生活費を増やすよう提案している","せいかつひをふやすよう提案している"])
+        await check(200,"failed",{patch,output:{text},expectedCalls:2});
+      await check(200,"completed",{patch,output:{text:"生活費の記録が円滑に続いている"}});
+    }
     for (const patch of [a,b]) {
       for (const bad of [...amounts,"５ 回","三件","さんかい","年収を増やして","ねんしゅうをあげて",
         "きゅうりょうをふやして","増額を提案して","収入をアップして"]) {
