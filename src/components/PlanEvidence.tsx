@@ -137,15 +137,15 @@ function IncomeChart({ m, routes }: { m: MoneySummary; routes?: Routes }) {
   </>;
 }
 
-export function SavedEvidence({ m, inlineBreakdown = false }: { m: MoneySummary; inlineBreakdown?: boolean }) {
+export function SavedEvidence({ m, inlineBreakdown = false, career }: { m: MoneySummary; career?:boolean; inlineBreakdown?: boolean }) {
   const { key, routes } = savedRoute(m);
   const compare = m.f.route.state === "confirmed" || m.f.income_growth.state === "confirmed" || m.f.income_growth.state === "unknown";
-  return <Evidence m={m} inlineBreakdown={inlineBreakdown} compare={compare} routes={routes} selected={key} c={conditions(m.f.route)}
+  return <Evidence m={m} career={career} inlineBreakdown={inlineBreakdown} compare={compare} routes={routes} selected={key} c={conditions(m.f.route)}
     growth={growthAnswer(m.f.income_growth)} amount={key ? m.f.route.upliftYen : null} />;
 }
 
-export function Evidence({ m, routes, selected, c, growth, amount, compare = true, inlineBreakdown = false, children }: StatusProps & {
-  m: MoneySummary; inlineBreakdown?: boolean; compare?: boolean; amount?: number | null; children?: ReactNode;
+export function Evidence({ m, routes, selected, c, growth, amount, compare = true, inlineBreakdown = false, career, children }: StatusProps & {
+  m: MoneySummary; career?:boolean; inlineBreakdown?: boolean; compare?: boolean; amount?: number | null; children?: ReactNode;
 }) {
   const comparison = compare && routeFigures(m.result,m.input,routes);
   const i = m.income && comparison ? {...m.income, ...incomeDisplay(m.input,m.result.actual!,comparison.figures,m.income)} : m.income;
@@ -191,6 +191,9 @@ export function Evidence({ m, routes, selected, c, growth, amount, compare = tru
         {m.assumptions && i && <>
           <li>働く年数　{m.workingYears}年（65歳まで）</li>
           <li>本人の手取りは年収の7割</li>
+          {career && m.assumptions.rows.filter(r=>r.key==="pension_monthly").map(r=>
+            <li key={r.key}>年金でまかなう分　{r.note || r.value}</li>)}
+          {career && <li>老後の暮らしは、通常の生活費と旅行とは別のゆとり分のみ</li>}
           <li>運用で育つ分は、資産の見込みだけ</li>
           {m.assumptions.living && <li>{m.assumptions.living.replace(/^\d+歳から(\d+)歳になるまでの/,"$1歳までの").replace("が続く前提の概算です。","")}</li>}
         </>}

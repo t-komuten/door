@@ -939,7 +939,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .me-page > h1::before { content: ""; display: block; width: 34px; height: 4px;
   border-radius: 4px; margin-bottom: 8px; background: #1e2a5a; }
 .me-page :is(.me-role,.me-main-quote) { font-size: 1.375rem; font-weight: 900; line-height: 1.45; margin: 0; }
-.me-page :is(.me-details,.me-correct,.me-income button,.me-exits button) {
+.career .basis-link,.me-page :is(.me-details,.me-correct,.me-income button,.me-exits button) {
   font: inherit; font-size: .9rem; font-weight: 900; color: #1e2a5a; cursor: pointer;
   border: none; padding: 0; background: none; text-align: start; min-height: 40px;
 }
@@ -993,3 +993,130 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .me-exits svg { display: block; margin: 0 auto 8px; }
 .me-page .me-exits button + button { border-left: 1px solid #d8dce8; }
 .me-page .me-exits .me-logout { display: block; margin: auto; color: #5b6172; font-weight: 500; text-decoration: underline; }
+
+/* Frozen four-screen layout. Keep the entrance and edit sheets independent. */
+.shell:has(.reading,.goals,.me-page,.plan-nav) > header { display:none }
+.plan-nav nav.tabs { background:white; box-shadow:none; border-top:1px solid #d8dce8; padding:5px 4px calc(5px + env(safe-area-inset-bottom)) }
+.plan-nav nav.tabs button { background:none; box-shadow:none; border:0; color:#9199ae; font-size:11px; font-weight:700; padding:7px 0 4px }
+.plan-nav nav.tabs button[aria-pressed=true] { color:#1e2a5a; background:none; box-shadow:none }
+.tabs [aria-pressed=false] img { filter:grayscale(1); opacity:.5 }
+.reading,.mp-flow.goals { font:500 15px/1.6 "Zen Kaku Gothic New",sans-serif; color:#171a26; overflow-wrap:anywhere }
+.reading { padding:20px 20px 0 }
+.reading .tab-heading { font-size:24px; font-weight:900; margin:0 0 26px }
+.reading .tab-heading::before { display:block; content:""; width:48px; height:6px; border-radius:6px; background:#1e2a5a; margin-bottom:12px }
+.reading h2,.reading h3 { margin:0; line-height:1.5; font-weight:900 }
+.reading .trial,.feed .trial { color:#5b6172; text-decoration:underline dotted; text-underline-offset:4px; font-weight:900 }
+.life h2 { color:#5b6172; font-size:14px }
+.life .scene-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px 10px; margin:14px 0 32px }
+.life .scene-grid > div { text-align:center; padding:0; background:none; border:0 }
+.life .scene-art { width:100%; height:auto; max-width:105px; margin:auto }
+.life .scene-grid h3 { font-size:13px; line-height:1.4; color:#1e2a5a; margin-top:5px }
+.life #income { color:#5b6172; margin:28px 0 38px }
+.life #income p { margin:6px 0 }
+.life #income b { font-size:20px }
+.life #income strong { display:block; font-size:24px; color:#e4572e; margin-top:8px }
+.costs > div { display:flex; align-items:center; justify-content:space-between; font-size:14px }
+.cost-bar { border-radius:12px; overflow:hidden; margin:14px 0 8px }
+.cost-bar i { height:10px }
+.cost { font-weight:900; gap:8px; margin-block:10px }
+.cost[data-space=true] { margin-top:22px }
+.cost i { height:8px; width:8px; border-radius:50% }
+.cost b { margin-left:auto }
+[data-part=monthly_living] { background:#1e2a5a }
+[data-part=housing] { background:#34519e }
+[data-part=wish_education] { background:#5b7bc7 }
+[data-part=wish_car] { background:#7d95d9 }
+[data-part=wish_travel] { background:#8fa3e8 }
+[data-part=wish_oldage] { background:#b9c5e6 }
+[data-part=wish_big] { background:#d8dce8 }
+.life .career-door { display:flex; align-items:center; gap:10px; width:100%; margin:28px 0; padding:18px; border-radius:14px; border:1px solid #d8dce8; background:white; color:#1e2a5a; font-weight:900 }
+.career-door span { margin-left:auto }
+.career > small,.growth section > small { font-size:13px; color:#5b6172; font-weight:900 }
+.career > h2 { margin:8px 0 30px; font-size:20px }
+.growth section { position:relative; padding:0 0 33px 31px; color:#5b6172; font-size:14px }
+.growth section[data-year="5"]:not(:last-child) { padding-bottom:72px }
+.growth section h3 { font-size:16px; margin:3px 0 6px; color:#171a26 }
+.growth section b:not(.trial) { color:#171a26 }
+.career .growth section small { color:#34519e }
+.growth .segment { position:absolute; left:1px; top:10px; height:100%; width:14px; background:#b9c5e6 }
+.growth .stop { position:absolute; top:5px; left:2.5px; width:11px; height:11px; border-radius:100%; background:#34519e }
+.growth section:first-child .stop { top:3px; left:0; height:16px; width:16px; background:#1e2a5a }
+.growth .road-flag { position:absolute; width:19px; height:19px; left:2px; top:2px; color:#1e2a5a }
+
+/* Conversation, with one high-contrast panel for the current step. */
+.plan-main .feed { gap:14px; padding:18px 18px 96px }
+.feed .goal-steps,.feed .goal-row { display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.feed .goal-row:empty { display:none }
+.feed .mp-card,.feed .period-card,.feed .mp-next,.feed .bubble { background:white; border:1px solid #d8dce8; border-radius:14px; box-shadow:none; margin:0; padding:16px }
+.feed .mp-card { padding:20px }
+.feed .goal-steps > p { margin:0 }
+.feed .goal-steps > .mp-chips { margin:0 }
+.feed .goal-steps .mp-chip:not([aria-pressed=true]),.feed .goal-steps > .mp-chips .mp-link { padding:9px 12px; background:#e8edf8; border-radius:999px; color:#1e2a5a; border:0 }
+.feed .goal-row .mp-row { border:0; padding:0 }
+.feed .period-card > button { color:#171a26 }
+.feed .period-card strong { font-size:16px; font-weight:900 }
+.feed .period-card button > span:first-child { flex:1 }
+.feed .period-card > button > [aria-hidden] { display:none }
+.feed .greeting,.feed .question { display:flex; gap:9px; align-items:flex-start; font-size:14.5px; font-weight:700; line-height:1.65 }
+.feed .question > div { min-width:0 }
+.feed .bubble { padding:11px 14px; border-radius:4px 16px 16px 16px }
+.feed .mine { width:fit-content; max-width:90%; margin-left:auto; padding:12px; background:#e8edf8; border-radius:16px 16px 4px 16px; white-space:pre-wrap }
+.feed .answers { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
+.feed .period-card .answers { justify-content:flex-end }
+.feed .answers button,.feed .mp-next:not(.underway) > :is(.mp-link,.mp-chip) { border:0; background:#e8edf8; color:#1e2a5a; border-radius:999px; padding:9px 12px; font-size:13px; font-weight:900 }
+.feed .past,.feed .log,.feed .revisit,.feed .home-tasks h2 { color:#5b6172; font-size:13px; font-weight:700 }
+.feed .past p { margin:6px 0; text-align:right }
+.feed .log,.feed > [role=status] { color:#5b6172; text-align:center; position:static; transform:none; margin:auto; background:none; padding:0; font-size:13px }
+.feed .mp-next.underway { background:#1e2a5a; border-color:#1e2a5a; color:white }
+.feed .mp-next.underway h2 { display:flex; justify-content:space-between; margin:0 0 6px; font-size:13px }
+.feed .underway .mp-quote { margin:0; padding:0; color:white }
+.feed .underway .mp-lead { font-size:19px; font-weight:900 }
+.feed .underway details { font-size:12px }
+.feed .underway .mp-chips small { color:white }
+.feed .underway .mp-row,.feed .step-title { display:flex; align-items:center; gap:12px; color:inherit; font-weight:700 }
+.feed .underway .completion .mp-row { padding:9px 0; justify-content:flex-start }
+.feed .completion .mp-row > span:nth-child(2) { flex:1; min-width:0; max-width:none }
+.feed .underway .completion:not(:empty) { margin-top:8px; border-top:1px solid #ffffff40 }
+.feed .underway .choice { width:30px; min-width:30px; flex:0 0 30px; min-height:30px; height:30px; margin:0; padding:0; border:2px solid white; border-radius:50%; background:none; display:grid; place-items:center; font-size:18px }
+.feed .underway .choice[aria-pressed=true] { background:white; color:#1e2a5a }
+.feed .choice::before,.feed .choice::after { display:none }
+.feed .choice[aria-pressed=true]+span { opacity:.65 }
+.shelf-item { display:flex; gap:12px; align-items:center }
+.feed .shelf-item > button:first-child { min-height:22px; width:22px; height:22px; border:1.8px solid #9199ae; border-radius:50%; background:none; padding:0; flex:none }
+.shelf-item .period-card { padding:0; border:none }
+.feed-end > small,.feed .bubble small { display:block; color:#5b6172; font-weight:500 }
+.feed .insight-input textarea { border-radius:10px }
+.comment-bar { position:fixed; z-index:19; inset:auto 0 calc(61px + env(safe-area-inset-bottom)); margin:auto; width:min(100%,576px); display:flex; flex-wrap:wrap; align-items:center; gap:8px; background:white; padding:10px 14px; border-top:1px solid #d8dce8 }
+.comment-bar small { flex:1 0 100%; color:#5b6172; font-size:12px }
+.comment-bar input { margin:0; flex:1; min-width:0; border:1px solid #d8dce8; padding:12px 16px; height:50px; border-radius:999px }
+.feed .comment-bar button { display:grid; place-items:center; border:0; background:#1e2a5a; font-size:20px; width:48px; height:48px; border-radius:50%; color:white; opacity:1 }
+.mp:has(.comment-bar) .coach-open { bottom:calc(100% + 90px) }
+.mp:has(.comment-bar small) .coach-open { bottom:calc(100% + 164px) }
+.coach-input textarea { border-radius:999px }
+@media (max-width:380px) {
+  .feed .mp-card { padding:14px }
+  .feed .answers button { font-size:12px; padding-inline:9px }
+}
+
+/* The reading order, rather than stacked cards, separates the weeks and months. */
+.plan-main:has(.daily) { background:linear-gradient(#fafbfc,#e8ebf3); min-height:100dvh }
+.daily .tab-heading { font-size:16px; color:#5b6172 }
+.daily .tab-heading::before { width:32px; height:4px }
+.daily h2 { font-size:17px }
+.daily .weekly-memos h2 { font-size:21px }
+.daily .weekly-memos textarea { width:100%; padding:16px; margin:14px 0 0; border:none; border-radius:14px; background:#e8edf8; font:inherit; display:block; height:80px }
+.daily .weekly-memos p { padding:0; margin:6px 0; font-size:14.5px; line-height:1.8; white-space:pre-wrap; border:none; background:none }
+.daily h3 { color:#5b6172; font-size:14px; margin:22px 0 6px }
+.daily section { margin-top:36px }
+.daily .insights p { display:grid; grid-template-columns:66px minmax(0,1fr); gap:8px; font-size:14px; line-height:1.7; white-space:pre-wrap }
+.daily time,.daily summary,.daily small { color:#5b6172; font-size:12px; font-weight:700 }
+.daily .reflect-paper { box-shadow:0 2px 10px rgba(23,26,38,.05); border-radius:16px; background:white; padding:18px; margin-top:14px }
+.daily .review-block { margin:0; padding:0 0 12px }
+.daily .review-block + .review-block { border-top:1px solid #edf0f6; padding-top:12px }
+.daily .review-block p { margin:5px 0 0; font-weight:900; white-space:pre-wrap }
+.daily .history-title { font-size:14px; color:#5b6172 }
+.daily .ended p { font-size:14px }
+
+/* S3: leave the first view quiet, keeping permanent actions reachable below it. */
+.feed:has(.underway):not(:has(.question,.home-tasks,.period-card,.review-link,.goal-steps > .mp-chips)) .past { display:none }
+.feed:has(.underway):not(:has(.question,.home-tasks,.period-card,.review-link,.goal-steps > .mp-chips)) .goal-steps { align-content:start; min-height:calc(100dvh - 220px) }

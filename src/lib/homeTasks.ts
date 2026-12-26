@@ -22,7 +22,7 @@ export function homeTasks(m:MoneySummary,month:string,records:Records,documents:
   if (m.age===null && !m.income) tasks.push({id:"H3",field:"age"});
   const defs={...m.defs,...futureDefinitions};
   for (const field of Object.keys(defs) as Editable[]) {
-    if (m.f[field].state==="auto" && (defs[field].calculated || field==="target_assets" ||
+    if ((m.f[field].state==="auto" || m.f[field].state==="unconfirmed") && (defs[field].calculated || field==="target_assets" ||
         field==="target_income" || field.startsWith("milestone_"))) tasks.push({id:"H4",field});
   }
   const {key,routes}=savedRoute(m);

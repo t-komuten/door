@@ -45,3 +45,17 @@ export async function reflectionDraft(submit: Submit, reflection: ReflectionInpu
   });
   return inspectReflection(result, reflection);
 }
+
+export type HomeTopic = "home_comment"|"milestone_draft";
+// Free comments never share the plan context or history of the chat screen.
+export function safeWords(text:string) {
+  const plain=text.normalize("NFKC").replace(/[\s\p{Cf}]/gu,"");
+  return /[¥$€£円万億兆萬百千壱弐参]|[0-9]{3}|[0-9][,.][0-9]/u.test(plain) ? "" : text.trim();
+}
+export async function homeResponse(submit:Submit,topic:HomeTopic,material:Record<string,unknown>) {
+  const {result}=await invoke<{result?:{text?:unknown}}>(submit,"coach",{topic,material,consent:true});
+  const text=result?.text;
+  if (typeof text!=="string" || !safeWords(text) || /あなた|Will|Must|重要な結果|トラッキング|KR|Good|More|達成率|[0-9]/i.test(text.normalize("NFKC")) ||
+    (topic==="milestone_draft" && !/^[^。.!?！？]+ている。?$/.test(text))) throw Error();
+  return text;
+}

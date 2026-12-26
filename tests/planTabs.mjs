@@ -249,12 +249,14 @@ try {
   // IA再決定：一歩の全状態はホーム、大事にしたいことはこれからに分けて固定する。
   const { GoalArea } = await load("components/GoalArea.tsx");
   const home = initial => render(GoalArea, initial);
-  assert.match(home(empty),/今月の一歩は、まだ決めていません。書きたくなったときで大丈夫です。.*自分で書く/s);
+  // H11 は未決定を説明せず、問いと選択肢を開いて表示する。
+  assert.doesNotMatch(home(empty),/まだ決めていません/);
+  assert.match(home(empty),/今月、何から始めよう.*自分で書く/s);
   const legacy = {...empty,assumptions:{importantValues:["合成の言葉"],decisions:{use:"合成の方向"},
     nextStep:{month:"2025-12",text:"前月の文"}}};
   const previous = home(legacy);
   // IA2 裁定6：前月の一歩は日々の記録だけに移す。今月の状態と非表示を別々に固定。
-  assert.match(previous,/まだ決めていません/);
+  assert.match(previous,/今月、何から始めよう/);
   assert.doesNotMatch(previous,/前月の文/);
   assert.doesNotMatch(previous,/合成の言葉|考え方の方向|合成の方向|決めたくなったとき/);
   const plan = render(PlanSummary,legacy);
@@ -298,5 +300,36 @@ try {
   assert.equal(pendingDocuments([doc],0),true);
   assert.equal(pendingDocuments([{...doc,status:"not_chosen"},{...doc,saved_snapshot:true},
     {...doc,expires_at:"1970-01-01T00:00:00Z"}],0),false);
+  // P1/P6。元の費目ごとの円額は維持し、購入前家賃を含む住まいだけ集約する。
+  const { LifePlan, Career, breakdown, thickness }=await load("components/Reading.tsx");
+  const full={...ordinary,assumptions:{monthlyLivingYen:385000,
+    housingRent:{timingCode:"within_3y",rentUntilPurchaseYen:90000},carPaymentCode:"cash",
+    wishTiming:{car:"within_5y",big:"within_5y"},
+    wantDetails:{house:{budgetYen:39400000},car:{budgetYen:2120000},travel:{budgetYen:350000},
+      education:{budgetYen:19200000},oldage:{budgetYen:8700000},big:{budgetYen:15300000}}},
+    fieldStates:[...ordinary.fieldStates,row("housing",["buy"]),row("wish_car",["buy_new"]),
+      row("wish_education",["through_university"]),row("wish_oldage",["hobbies_travel"]),
+      row("wish_travel",["yearly_2_3"]),row("wish_big",["business_investment"])]};
+  const costs=breakdown(model(full));
+  assert.deepEqual(costs.map(c=>c.label),["日々の暮らし","住まい","子どもの教育","車","旅と趣味","老後の暮らし","事業への挑戦"]);
+  assert.deepEqual(costs.map(c=>c.group),[0,0,1,1,1,2,2]);
+  assert.equal(costs[1].yen,39400000+24*90000);
+  assert.equal(costs.reduce((sum,r)=>sum+r.yen,0),model(full).total);
+  assert.deepEqual(breakdown({...model(full),expenses:[{field:"housing",yen:0}]}),[]);
+  const reading=render(LifePlan,full);
+  assert.equal(reading.match(/class="scene-art"/g)?.length,6);
+  assert.match(reading,/必要な年収は .*約.*今の年収 およそ500万円.*差は、年.*約.*お金の内訳.*キャリア/s);
+  for(const component of [Career,LifePlan]) {
+    assert.doesNotMatch(render(component,empty),/万円|約[0-9]|cost-bar|growth|id="income"/);
+    assert.doesNotMatch(render(component,full),/仮案|直せる|✎|年収を置く|資産を置く|field-tag|mp-quote|mp-row/);
+  }
+  assert.match(render(Career,empty),/次はここ/);
+  assert.equal(thickness(7500000),3);
+  assert.equal(thickness(18000000),7.2);
+  assert.equal(thickness(40000000),14);
+  const double={...ordinary,fieldStates:[...ordinary.fieldStates,row("housing",["buy","second_home"])]};
+  const grouped=render(LifePlan,double);
+  assert.equal(grouped.match(/class="scene-art"/g)?.length,1);
+  assert.match(grouped,/家を買って暮らす.*二つの拠点で暮らす/s);
   console.log("planTabs tests passed");
 } finally { await server.close(); }
