@@ -121,11 +121,16 @@ begin
     and assumptions#>>'{approvedMilestones,internal,1}'='連携が円滑に進行している' from plans);
 
   foreach rejected in array array['5まんえん','４万円','四万円','ごまんえん','50ドル','五どる','５ マ ン エ ン','五十ユーロ','USD50','ごせんえん','五十ぽんど','伍円','50 dollars',
+    '50カナダドル','50人民元','５０ニュージーランド・ドル','五十英国ポンド',
+    '50スイスフラン','50 Canadian dollars','50中国人民元','ごじゅうカナダドル','50カナダのドル',
+    '50 British pounds','50（カナダ）ドル',
+    -- Kana-only quantities must fail even without a digit or kanji to reject.
+    'ごじゅう (British) pounds','ごじゅう（カナダ）ドル',
     '５ 回','三件','さんかい',
     '年収を増やして','ねんしゅうをあげて','きゅうりょうをふやして','増額を提案して','収入をアップして'] loop
     begin
       perform approve_milestone('internal',5,rejected||'と伝えている',5);
-      assert false, 'R1: accepted '||rejected;
+      assert false, 'M3/R1: accepted '||rejected;
     exception when invalid_parameter_value then null; end;
   end loop;
   assert (select version=5 and assumptions#>'{approvedMilestones,internal,5}' is null from plans);
@@ -140,6 +145,12 @@ begin
     assert (select version=5 and assumptions#>>'{approvedMilestones,internal,3}'='経験が伝わっている' from plans),
       'R1: approval changed text or version';
   end loop;
+
+  -- Approval still needs a sentence describing a state.
+  assert approve_milestone('internal',5,'生活費の記録が円滑に続いている',5)=6;
+  assert approve_milestone('internal',10,'「円滑に進みました」と伝えている',6)=7;
+  assert (select version=7 and assumptions#>>'{approvedMilestones,internal,5}'='生活費の記録が円滑に続いている'
+    and assumptions#>>'{approvedMilestones,internal,10}'='「円滑に進みました」と伝えている' from plans);
 end $$;
 
 -- A valid timestamp is insufficient once another input has started.

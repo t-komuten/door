@@ -156,6 +156,9 @@ declare
   plain text;
   kana text;
   spoken constant text := 'ぜろ|れい|いち|に|さん|よん|し|ご|ろく|なな|しち|はち|きゅう|く|じゅう|ひゃく|びゃく|ぴゃく|せん|ぜん';
+  currency_unit constant text :=
+    '(?:えん|円(?!滑|満|形|周|卓|盤|筒|弧|ぐらふ)|どる|ゆーろ|ぽんど|元|げん|うぉん|るぴー|ばーつ|ふらん'
+    ||'|yen|yuan|won|baht|(?:dollar|euro|pound|rupee|franc)s?)';
 begin
   if uid is null then raise insufficient_privilege; end if;
   if p_year is null or p_year not in (1,3,5,10) or p_route is null
@@ -174,8 +177,10 @@ begin
     or plain ~ '[0-9٠-٩۰-۹०-९〇零二三四五六七八九十百千万億兆壱壹弐貳貮參肆伍陸漆柒捌玖拾佰陌仟阡萬¥$€£₩₹₽¢]'
     or plain ~ '一(?!歩|緒|方|旦|部|覧|致|層|応)|参(?!加|考|照|画|入|り|る|った)|(?<!東)京(?!都)'
     or kana ~* 'USD|JPY|EUR|GBP|CNY|KRW|(?:米|豪|香港)どる'
-    or kana ~* ('(?:'||spoken||')(?:まん|おく|ちょう|えん|円(?!滑|満|形|周|卓|盤|筒|弧|ぐらふ)|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|dollars?|yen|euros?|かい|けん|にん|ねん|かげつ|にち|じかん|わり|ばい|ぱーせんと|[回件人年月日倍割%])')
-    or kana ~* '(?:まん|おく|ちょう|せん|ひゃく|じゅう)(?:えん|円|どる|ゆーろ|ぽんど|うぉん|元|げん|るぴー|ばーつ|dollars?|yen|euros?)'
+    or kana ~* ('(?:'||spoken||')(?:まん|おく|ちょう|かい|けん|にん|ねん|かげつ|にち|じかん|わり|ばい|ぱーせんと|[回件人年月日倍割%])')
+    -- Digits and kanji numbers are already rejected above. For kana, allow
+    -- optional qualifiers including brackets between the number and unit.
+    or kana ~* ('(?:'||spoken||'|まん|おく|ちょう)[^、。！？!?;；:：,，]*(?!(?<=を)元に)'||currency_unit)
     or kana ~ '増額|ぞうがく|値上げ|ねあげ|(?:もっと|さらに)(?:稼|かせ)|(?:収入|しゅうにゅう|給与|きゅうよ|年収|ねんしゅう|月収|げっしゅう|金額|きんがく|予算|よさん|生活費|せいかつひ|積み?立て?|つみたて|資産|しさん|貯金|ちょきん|貯蓄|ちょちく|給料|きゅうりょう|賃金|ちんぎん|手取り|てどり|報酬|ほうしゅう|お金|おかね|稼ぎ|かせぎ|賃上げ|計画|目標|一歩).{0,40}(?:変更|変え|増や|ふや|引き?上|ひきあげ|上げ|あげ|高め|たかめ|更新|伸ば|のば|あっぷ|修正|見直|設定|増加|ぞうか|倍増|ばいぞう)'
     then raise invalid_parameter_value; end if;
   perform 1 from public.plans where user_id=uid and version=p_expected for update;

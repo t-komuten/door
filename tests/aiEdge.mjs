@@ -250,9 +250,13 @@ for (const name of ["coach", "extract-document"]) {
     }
     // M3: contaminate one field at a time. Compare both outbound bodies with
     // the exact safe material, so dropping unaffected fields also fails.
-    const clean={comment:neutral,step:"面談を１件、円滑に進める",goals:["1件の記録を元に話す"],pairs:[neutral]};
-    for (const amount of ["50カナダドル","50人民元","５０ニュージーランド・ドル","五十英国ポンド",
-                          "50スイスフラン","50 Canadian dollars","50中国人民元","ごじゅうカナダドル","50カナダのドル"]) {
+    const normalMilestone="生活費の記録が円滑に続いている";
+    const clean={comment:neutral,step:"面談を１件、円滑に進める",goals:["1件の記録を元に話す"],pairs:[neutral,normalMilestone]};
+    const qualified=["50カナダドル","50人民元","５０ニュージーランド・ドル","五十英国ポンド",
+      "50スイスフラン","50 Canadian dollars","50中国人民元","ごじゅうカナダドル","50カナダのドル"];
+    const fixedAmounts=[...amounts,...qualified,"50 British pounds","50（カナダ）ドル"];
+    assert.equal(new Set(fixedAmounts).size,24);
+    for (const amount of fixedAmounts) {
       const text="毎月の支払いは"+amount+"です";
       await check(400,null,{patch:{...a,material:{...clean,comment:text}},expectedCalls:0});
       for (const field of ["step","goals","pairs"]) {
@@ -273,10 +277,10 @@ for (const name of ["coach", "extract-document"]) {
     for (const patch of [a,b]) {
       for (const text of ["生活費を増やしましょう。","生活費を増やすよう提案している","せいかつひをふやすよう提案している"])
         await check(200,"failed",{patch,output:{text},expectedCalls:2});
-      await check(200,"completed",{patch,output:{text:"生活費の記録が円滑に続いている"}});
+      await check(200,"completed",{patch,output:{text:normalMilestone}});
     }
     for (const patch of [a,b]) {
-      for (const bad of [...amounts,"５ 回","三件","さんかい","年収を増やして","ねんしゅうをあげて",
+      for (const bad of [...fixedAmounts,"ごじゅう (British) pounds","ごじゅう（カナダ）ドル","５ 回","三件","さんかい","年収を増やして","ねんしゅうをあげて",
         "きゅうりょうをふやして","増額を提案して","収入をアップして"]) {
         await check(200,"failed",{patch,output:{text:bad+"と伝えている"},expectedCalls:2});
       }
