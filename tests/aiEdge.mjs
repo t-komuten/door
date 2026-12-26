@@ -140,6 +140,14 @@ for (const name of ["coach", "extract-document"]) {
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        if (["home_comment","milestone_draft"].includes(context.topic)) {
+          assert.deepEqual(Object.keys(request.generationConfig.responseSchema.properties),["text"]);
+          assert.match(prompt,/増額提案/);
+          assert.doesNotMatch(prompt,/synthetic-private|7654321|4万円/);
+          if (final==="completed" && i===calls-1) assert.deepEqual(reply.result,raw);
+          if (final==="failed") assert.equal(reply.result,null);
+          continue;
+        }
         if (context.topic === "reflection") {
           assert.match(prompt, /未達を責めず/);
           const draft = shared.inspectReflection(raw,context.reflection);
@@ -219,6 +227,24 @@ for (const name of ["coach", "extract-document"]) {
   await check(502, "failed", { malformed: true });
   await check(502, "failed");
   if (coach) {
+    const bare={numbers:undefined,history:undefined,words:undefined};
+    const a={...bare,topic:"home_comment",material:{comment:"面談しました",step:"合成",goals:["4万円"],pairs:[],extra:"synthetic-private"}};
+    const b={...bare,topic:"milestone_draft",material:{goal:"合成",year:3,income:4560000,assets:null,approved:[]}};
+    for (const patch of [a,b]) {
+      await check(400,null,{patch:{...patch,material:{}}});
+      await check(400,null,{patch:{...patch,numbers:{current_income_yen:7654321}}});
+      await check(403,null,{patch,allowed:false});
+      await check(429,null,{patch,result:"limit"});
+      await check(200,"completed",{patch,output:{text:"役割が広がっている"},inspectRequest:c=>{
+        if (patch===a) assert.deepEqual(c.goals,[]);
+        else assert.equal(c.income,b.material.income);
+      }});
+      for (const text of ["４万円になっている","年収を上げましょう","あなたが進めている","目標を変更している"])
+        await check(200,"failed",{patch,output:{text},expectedCalls:2});
+    }
+    await check(200,"failed",{patch:b,output:{text:"経験を書き出す"},expectedCalls:2});
+    await check(200,"failed",{patch:a,output:{text:"あ。い。う。え。"},expectedCalls:2});
+    await check(200,"completed",{patch:a,output:{text:"よかったですね。"}});
     await check(200, "failed", { output: { mirror: "999円" }, expectedCalls: 2 });
     await check(200, "completed", { output: { mirror: "合成の返事" } });
     await checkConversation(check);

@@ -138,3 +138,6 @@ SQL
 echo '0020 concurrent final check passed'
 
 "${db[@]}" -f supabase/migrations/0021_me.sql -f tests/postgres/me.sql
+
+"${db[@]}" -f supabase/migrations/0022_four_screens.sql -f tests/postgres/four_screens.sql \
+  -f tests/postgres/step_instances.sql -f tests/postgres/goals.sql
