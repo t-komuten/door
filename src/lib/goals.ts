@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { reflectionDraft } from "./api";
+import { reflectionDraft, homeResponse, type HomeTopic } from "./api";
 import type { ReflectionInput, ReflectionDraft } from "./coachCheck";
 import { buildChange, startDraft, type FieldClient } from "./fieldSave";
 import { localMonth, moneySummary } from "./moneySummary";
@@ -12,7 +12,8 @@ export type Goal = {
   id: string; text: string; tag: keyof typeof tags | null; status: "active" | "done";
   period_start: string; period_end: string;
 };
-type Memo = { text:string; created_at:string };
+export type Answer={subject:string;revision:string;answer:"confirm"|"edit"|"later"|"seen"|"check";created_at:string};
+type Memo = { updated_at?:string; week_start?:string; text:string; created_at:string };
 export type Instance = {
   id:string; month:string; text:string; period_goal_id:string|null; reflection_id:string|null;
   completion_items:string[]; checked_item_ids:number[]; completed_at:string|null; superseded_at:string|null;
@@ -20,7 +21,9 @@ export type Instance = {
 };
 type ReflectionRecord = { id:string; month:string; step_note:string; step_result:keyof typeof results|null;
   memo:string; good:string; more:string };
-export type Records = { goals: Goal[]; memos: Memo[]; completed: boolean; steps:Instance[]; reviews:ReflectionRecord[] };
+export type Records = {
+  answers:Answer[]; cleared:Pick<Answer,"subject"|"revision">[];
+  insights:Memo[]; links:{reflection_id:string;step_id:string}[]; goals: Goal[]; memos: Memo[]; completed: boolean; steps:Instance[]; reviews:ReflectionRecord[] };
 export function activeGoals(goals:Goal[],month:string) {
   return goals.filter(g=>g.status==="active" && g.period_start.slice(0,7)<=month && g.period_end.slice(0,7)>=month);
 }
@@ -46,7 +49,7 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
     for (;;) {
       let query=db.from(table).select("user_id,"+columns).eq("user_id",owner);
       if (from) query=query.gte(...from);
-      const {data,error}=await submit(()=>query.order(order,{ascending:false}).order("id")
+      const {data,error}=await submit(()=>query.order(order,{ascending:false}).order(table==="shelf_cleared"?"revision":table==="reflection_next_steps"?"step_id":"id")
         .range(items.length,items.length+199));
       if (error || !Array.isArray(data) || data.some(row=>!("user_id" in row) || row.user_id!==owner)) throw Error();
       items.push(...data as unknown as T[]);
@@ -59,15 +62,19 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
     async load(now:Date,history=false):Promise<Records> {
       const {previous}=months(now);
       const start=new Date(now.getFullYear(),now.getMonth()-1,1).toISOString();
-      const [goals,memos,reviews,steps]=await Promise.all([
+      const [goals,memos,reviews,steps,answers,cleared,insights,links]=await Promise.all([
         readGoals(),
-        rows<Memo>("weekly_memos","text,created_at","created_at",history?undefined:["created_at",start]),
+        rows<Memo>("weekly_memos","week_start,text,created_at,updated_at","created_at",history?undefined:["created_at",start]),
         rows<ReflectionRecord>("monthly_reflections",history?"id,month,step_note,step_result,memo,good,more":"id,month",
           "month",history?undefined:["month",previous]),
         rows<Instance>("step_instances","id,month,text,period_goal_id,reflection_id,completion_items,checked_item_ids,completed_at,superseded_at,source_field_version,version",
           "source_field_version",history?undefined:["month",previous]),
+        history ? [] : rows<Answer>("home_answers","subject,revision,answer,created_at","created_at"),
+        history ? [] : rows<Records["cleared"][number]>("shelf_cleared","subject,revision","subject"),
+        history ? rows<Memo>("monthly_insights","text,created_at","created_at",["created_at",new Date(now.getFullYear(),now.getMonth(),1).toISOString()]) : [],
+        history ? rows<Records["links"][number]>("reflection_next_steps","reflection_id,step_id","reflection_id") : [],
       ]);
-      return {goals,memos,reviews,steps,completed:reviews.some(r=>r.month===previous)};
+      return {goals,memos,reviews,steps,answers,cleared,insights,links,completed:reviews.some(r=>r.month===previous)};
     },
     async update(month:string,fieldVersion:number|null,step:Instance|undefined,routed:boolean,
       action:{item:number;checked:boolean}|{parent:string|null}) {
@@ -82,9 +89,29 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
     change(id:string,action:"done"|"delete") {
       return write("change_period_goal",{p_id:id,p_action:action});
     },
-    memo(text:string) {
-      const date = new Date();
-      return write("add_weekly_memo",{p_text:text,p_day:localMonth(date)+"-"+String(date.getDate()).padStart(2,"0")});
+    insight:(text:string)=>write("record_insight",{p_text:text}),
+    answer:(subject:string,revision:string,answer:Answer["answer"]|"clear")=>
+      write("record_home_action",{p_subject:subject,p_revision:revision,p_answer:answer}),
+    async memo(session:string,text:string,day:string,expected:string|null) {
+      const {data,error}=await submit(()=>db.rpc("save_weekly_draft",{
+        p_session:session,p_text:text,p_day:day,p_expected:expected
+      }));
+      if(error || typeof data!=="string" || !Number.isFinite(Date.parse(data))) throw Error();
+      return data;
+    },
+    home:(topic:HomeTopic,material:Record<string,unknown>)=>homeResponse(submit,topic,material),
+    async approve(snapshot:Snapshot,route:string,year:number,text:string) {
+      const version=snapshot.plan?.version;
+      if (!version) throw Error();
+      const phase=await client.document(snapshot,async()=>{
+        const {data,error}=await submit(()=>db.rpc("approve_milestone",{
+          p_route:route,p_year:year,p_text:text,p_expected:version
+        }));
+        if (error || data!==version+1) return {kind:"conflict"};
+        return {kind:"success",planVersion:data};
+      },async()=>()=>{});
+      if(phase.kind!=="success" || !client.latest) throw Error();
+      return client.latest;
     },
     draft: (input:ReflectionInput, key:string) => reflectionDraft(submit,input,key),
     async finish(snapshot:Snapshot, now:Date, review:Review) {

@@ -123,8 +123,15 @@ function Illustration({ category, code }: { category: Wish; code: string }) {
   </svg>;
 }
 
-export function PlanScenes({ m, done = false, edit }: { m: MoneySummary; done?: boolean; edit?: MoneyView["edit"] }) {
+export function PlanScenes({ m, done = false, edit, compact }: { m: MoneySummary; compact?:boolean; done?: boolean; edit?: MoneyView["edit"] }) {
   const scenes = scenesFor(m);
+  if (compact) return <div className="scene-grid">{wishKeys.map(key=>{
+    const answers=scenes.filter(s=>s.key===key);
+    return answers.length ? <div key={key}>
+      <Illustration category={key} code={answers[0].code}/>
+      {answers.map(a=><h3 key={a.code}>{a.title}</h3>)}
+    </div> : null;
+  })}</div>;
   if (!scenes.length) return done ? <p>{m.intro}</p> : null;
   return <>
     {done && <><p>ここに並ぶのは、選んだ暮らしです。この絵に向かって、一歩ずつ進んでいきましょう。</p>

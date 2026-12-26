@@ -59,7 +59,7 @@ const root = createRoot($("#root"));
 let id=0;
 async function start(App,profile=null,fields=[],assumptions={},salary_history=[],rows={}) {
   data={income_age_bands:[],profiles:profile && {...owner,...profile},plans:{...owner,id:"plan",assumptions},field_states:fields,
-    careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],step_instances:[],field_candidates:[],...rows};
+    careers:[],user_skills:[],salary_history,period_goals:[],weekly_memos:[],monthly_reflections:[],step_instances:[],field_candidates:[],home_answers:[],shelf_cleared:[],monthly_insights:[],reflection_next_steps:[],...rows};
   reloadError=false;
   sent.length=0;
   // 再訪先の確認には、前のマウントのタブや入口が残っている間は使わない。
@@ -67,11 +67,22 @@ async function start(App,profile=null,fields=[],assumptions={},salary_history=[]
   root.render(<App key={++id} />);
   await wait(()=>!previous?.isConnected && $(".entrance, .tabs"),"mount");
 }
-// 2026-12-23 IA再決定：再訪はホーム。従来の「まとめ」の検査は「これから」を選んで続ける。
+// 凍結版の裁定4。閲覧画面から外した編集操作はホーム経由で同じシート・金額・RPCを検査する。
+async function review(kind) {
+  if(!$(".feed")) await click("ホーム",".tabs button");
+  await wait(()=>$(".revisit"),"review menu");
+  if(!$(".revisit").open) await click("回答を見直す",".revisit summary");
+  await click(kind+"を見直す",".revisit button");
+}
+async function addGoal() {
+  await wait(()=>button("この期間の目標",".revisit button"),"reload goals");
+  if(!$(".revisit").open) await click("回答を見直す",".revisit summary");
+  await click("この期間の目標",".revisit button");
+}
 async function startPlan(...args) {
   await start(...args);
   check(button("ホーム",'.tabs [aria-pressed="true"]') && $(".mp-next") && !$(".plan-scenes"),"revisit home");
-  await click("計画",".tabs button");
+  await review("人生計画");
 }
 const success=ok({field_version:2,profile_version:2,plan_version:null});
 function locked(sheet) {
@@ -94,12 +105,9 @@ function checkPadding() {
   const side=innerWidth<=380?"14px":"20px";
   check(cards.length && cards.every(card=>{
     const css=getComputedStyle(card);
-    // IA2 裁定7：一歩を目標カードの中へ移設。外枠は従来どおり、内側だけ接続線の字下げを検査。
-    if (card.matches(".goal-steps .mp-next")) {
-      const linked=!!card.closest(".goal-row");
-      return css.paddingLeft===(linked?"16px":"0px") && css.paddingRight==="0px" &&
-        css.paddingTop===(linked?"8px":"12px") && css.paddingBottom===css.paddingTop;
-    }
+    // H3 独立したパネルに変更。親の有無によらず四辺の余白と凍結値を固定する。
+    if (card.matches(".goal-steps .mp-next"))
+      return css.padding==="16px" && css.borderRadius==="14px" && css.boxShadow==="none";
     const compact=card.closest(".mp-flow")?.querySelector(".stats,.timeline,.income-gap");
     const vertical=compact && card.matches(".mp-card")?"10px":compact && card.matches(".mp-hero")?"12px":side;
     return css.paddingLeft===side && css.paddingRight===side && css.paddingTop===vertical && css.paddingBottom===vertical;
@@ -110,7 +118,7 @@ async function milestones(App,profile,tab) {
   const initial = {monthlyLivingYen:200000,targetIncomeYen:8770000,
     milestones:{3:{incomeYen:9750000}},milestonesManual:{3:{income:false}}};
   await start(App,profile,[row("age"),row("monthly_living"),row("current_income"),row(key,[],"auto")],initial);
-  await tab("これから");
+  await review("キャリア");
   const dots = [...document.querySelectorAll(".timeline > section")].map(el=>getComputedStyle(el,"::before"));
   check([22,9,12,15,30].every((n,i)=>dots[i].width===n+"px" && dots[i].height===n+"px"),"dot sizes");
   // 仕様変更に伴う更新：同じグラフの不変性を、移動先の詳細で検査する。
@@ -177,8 +185,8 @@ async function breakdownLock(App,tab) {
   await start(App,{age:40,current_income_yen:5000000},[],{monthlyLivingYen:200000});
   // IA再決定：旧形式の回答でもホームから同一ページの編集へ。
   check(button("ホーム",'.tabs [aria-pressed="true"]') && !$(".entrance"),"legacy home");
-  await tab("計画");
-  check(button("計画",'.tabs [aria-pressed="true"]') && button("チャットのつづき") &&
+  await review("人生計画");
+  check(button("ホーム",'.tabs [aria-pressed="true"]') && button("チャットのつづき") &&
     !$(".entrance"),"legacy values without field states open summary");
   await click("お金の内訳",".fold-head");
   await click("資産目標を決める");
@@ -745,6 +753,8 @@ async function planTests(App) {
     if(mode==="ordinary") check(text().includes("今回、変えたところ"),"session changes");
     await click("戻る");
     await click("計画で見る");
+    // P8 完了内容を再度開く操作もホームに集約。
+    if(empty) await review("人生計画");
     check($(".tabs") && button("完成した計画を見る"),"return");
     await click("完成した計画を見る");
     at("done");
@@ -754,20 +764,22 @@ async function planTests(App) {
     await click("戻る");
     await click("計画で見る");
     // IA再決定：完了先はこれから。一歩・編集・完了条件はホームだけ。
-    check($(".plan-scenes") && !$(".mp-next,.review-link") && !text().includes("ここまでできたら完了"),"plan only");
+    check($(".life .scene-grid,.plan-scenes") && !$(".mp-next,.review-link") && !text().includes("ここまでできたら完了"),"plan only");
     await click("ホーム",".tabs button");
-    check(button("ホーム",'.tabs [aria-pressed="true"]') && document.querySelectorAll(".mp-next").length===1 && $(".mp-next h2").textContent==="今月の一歩","single step");
+    await wait(()=>$(".goal-steps"),"step loaded");
+    check(button("ホーム",'.tabs [aria-pressed="true"]') && document.querySelectorAll(".mp-next").length===1 && $(".mp-next h2").textContent.startsWith(!retired?"今月の一歩の確認":"今月、何から始めよう"),"single step");
     check(!/考え方の方向|合成の方向/.test(text()),"no old directions");
     if(!empty && !retired) {
       const { stepReason }=await import("../src/lib/planWords");
-      const [step,completion]=$(".mp-next").querySelectorAll("h2");
-      check(completion?.textContent==="ここまでできたら完了" && $(".mp-next .completion") &&
-        getComputedStyle(step).fontSize===getComputedStyle(completion).fontSize &&
+      // H3/H14。進み具合とチェックをパネル内に置き、根拠は開いて確認する。
+      const step=$(".underway h2");
+      check(/^0 \/ [1-9]/.test(step.querySelector("span").textContent) && $(".underway .choice") &&
         parseFloat(getComputedStyle(step).fontSize)<parseFloat(getComputedStyle($(".mp-next .mp-lead")).fontSize),"step subheading");
-      check(text().includes(stepReason(out.value.reason)) && text().includes("ここまでできたら完了") && !text().includes("上乗せ"),"saved reason");
+      await click("終わると見えるもの",".underway summary");
+      check(text().includes(stepReason(out.value.reason)) && !text().includes("ここまでできたら完了") && !text().includes("上乗せ"),"saved reason");
     }
     if(mode==="ordinary") {
-      await click("これから",".tabs button");
+      await review("キャリア");
       const first=$('.timeline [data-year="1"]');
       // 仕様変更に伴う更新（裁定1）：道と同じ年齢・名前・終点。個人目標は開いたときだけ翌年の年齢。
       check(first.querySelector(".stage-time").textContent==="1年目・40歳の年" &&
@@ -906,14 +918,16 @@ async function batchHistory(App) {
   const tab=label=>click(label,".tabs button");
   // IA：再訪後の小さいリンクは金額を載せずに年収の位置へ。履歴は1段だけ増える。
   check(!$(".mp-bars,.income-gap") && !text().includes("万円") && $(".mp-next"),"home without numbers");
+  // X1/P8/C7 閲覧専用の2画面。従来の棒の値・色は見直し先で検査する。
+  await wait(()=>$(".revisit"),"home ready");
+  await click("回答を見直す",".revisit summary");
   await click("必要な年収を見る");
-  check(document.activeElement===$("#income") && text().includes("およそ月30万円"),"summary approximate");
-  const bars=$(".income-gap .mp-bars");
-  check(bars && $("#income").contains(bars) && !$(".life-estimate").innerText.includes("必要な年収") &&
-    bars.querySelector(".mp-row").innerText.includes("必要な年収") &&
-    [...bars.querySelectorAll("div[aria-hidden] span")].map(el=>getComputedStyle(el).backgroundColor).join("/")===
-    "rgb(91, 123, 199)/rgb(138, 147, 168)/rgb(30, 42, 90)","label and bar colors");
-  await tab("これから");
+  check(document.activeElement===$("#income") && text().includes("およそ500万円") && !$(".life .mp-row"),"plan approximate");
+  // The fixed AI button must leave the breakdown amounts readable at any scroll position.
+  const aiLeft=$(".coach-open").getBoundingClientRect().left;
+  const costs=[...document.querySelectorAll(".life .cost b.trial")];
+  check(costs.length>0 && costs.every(el=>el.getBoundingClientRect().right<aiLeft),"plan amounts clear AI button");
+  await tab("キャリア");
   await tab("いまの私");
   await openCorrections();
   check(!$(".mp-hero") && $(".position-card") && $(".stats").innerText.includes("およそ2,000万円") &&
@@ -944,12 +958,20 @@ async function batchHistory(App) {
   await browserBack();
   check(!$(".output") && $(".position-card"),"back from output");
   await browserBack();
-  check($(".timeline"),"previous tab");
+  check($(".career"),"previous tab");
   await openEvidence();
   await browserBack();
-  check($(".timeline") && !$(".plan-details"),"close details");
+  check($(".career") && !$(".plan-details"),"close details");
   await browserBack();
-  check($(".plan-scenes"),"summary tab");
+  check($(".life"),"summary tab");
+  await review("人生計画");
+  check(text().includes("およそ月30万円"),"summary approximate");
+  const bars=$(".income-gap .mp-bars");
+  check(bars && $("#income").contains(bars) && !$(".life-estimate").innerText.includes("必要な年収") &&
+    bars.querySelector(".mp-row").innerText.includes("必要な年収") &&
+    [...bars.querySelectorAll("div[aria-hidden] span")].map(el=>getComputedStyle(el).backgroundColor).join("/")===
+    "rgb(91, 123, 199)/rgb(138, 147, 168)/rgb(30, 42, 90)","label and bar colors");
+
   await click("チャットのつづき");
   await browserBack();
   check(!$(".entrance") && $(".plan-scenes"),"exit questions");
@@ -1011,18 +1033,20 @@ async function exercise(App) {
   }
   shellHeader.style.height=scroller.style.height=scroller.style.flex="";
   await click("計画へ");
-  // IA再決定：ホームは3番目。空の初回からはこれからに進む。
+  // X1/X4 空の初回は人生計画へ。初回の操作はホームから見直せる。
   check([...document.querySelectorAll(".tabs button")].map(b=>b.textContent).join("/")===
-    "計画/これから/ホーム/いまの私/日々の記録" && button("最初から、チャットで答えてみる") &&
-    !button("チャットを見直す"),"empty summary");
+    "人生計画/キャリア/ホーム/日々の記録/いまの私" && $(".life") && !$(".life .costs,#income"),"empty plan");
   const tab = label=>click(label,".tabs button");
-  for(const name of ["これから","いまの私","日々の記録","ホーム","計画"]) {
+  for(const name of ["キャリア","いまの私","日々の記録","ホーム","人生計画"]) {
     await tab(name);
-    checkPadding();
-    check(!/精度|入力に戻る|プロフィールを保存|試す|準備中/.test(text()),"legacy");
+    if(name==="ホーム") checkPadding();
+    check(!$(".header-logout").offsetWidth && !/精度|入力に戻る|プロフィールを保存|試す|準備中/.test(text()),"legacy");
     check(document.documentElement.scrollWidth<=innerWidth,"overflow "+name);
     check(!document.querySelector('img:not([src="./logo-points-road.png"])'),"logo");
   }
+  await review("人生計画");
+  check(button("最初から、チャットで答えてみる") && !button("チャットを見直す"),"empty review");
+  checkPadding();
   await breakdownLock(App,tab);
   await startPlan(App,{age:40},[row("age")]);
   // 仕様変更に伴う更新（裁定6）：途中では再開だけ。先頭からの見直しは全回答時に検査。
@@ -1048,7 +1072,7 @@ async function exercise(App) {
   await click("計画を見る");
   // A4：代表値の表示だけを概数に変更。
   check(text().includes("およそ月30万円"),"saved single on summary");
-  await tab("これから");
+  await review("キャリア");
   $(".timeline section:last-child summary").click();
   await click("自分で置いた10年後の年収");
   check(!$("dialog .fe-impact") && !text().includes("直すと、計画"),"own goal");
@@ -1061,9 +1085,9 @@ async function exercise(App) {
   data.field_states.push(row("target_income"));
   reply(ok({field_version:1,plan_version:3,profile_version:null}));
   await wait(()=>!$("dialog"),"target saved");
-  await tab("計画");
+  await review("人生計画");
   check(!text().includes("877万円"),"personal goal not required income");
-  await tab("これから");
+  await review("キャリア");
   // C1：10年後も閉じている間は編集行を出さない。
   check(!text().includes("877万円"),"target collapsed");
   $(".timeline section:last-child summary").click();
@@ -1078,7 +1102,7 @@ async function exercise(App) {
   await click("チャットを見直す");
   check($(".entrance section h2").textContent==="今の年齢は？","review");
   await click("計画へ");
-  await tab("これから");
+  await review("キャリア");
   // 仕様変更に伴う更新：暮らしの編集入口はチップ。
   await click("車",".future-life .mp-chip");
   const chips=()=>["現金","3年ローン","5年ローン","7年ローン"].every(t=>button(t,".fe-chip"));
@@ -1145,7 +1169,7 @@ async function exercise(App) {
       check($(".entrance section h2").textContent.includes("地域"),"advance after read");
       await click("計画へ");
     }
-    await tab("これから");
+    await review("キャリア");
     check(text().includes("42歳") && sent.length===1,"latest snapshot");
   }
   await tab("いまの私");
@@ -1475,7 +1499,7 @@ async function documentTests(App) {
   check(!text().includes(privacy) && text().includes("推定"),"estimate");
   await click("使う"); await click("確定する"); await wait(()=>$(".tabs"),"S4 saved");
   for(const t of ["計画","これから","計画"]) {
-    await tab(t);
+    await review(t==="計画"?"人生計画":"キャリア");
     // IA：S4 の最新値をこれから・展開した内訳・未来の全箇所で照合。
     if(t==="計画") {
       check(!$(".mp-chart") && text().includes("約830万円"),"S4 summary total");
@@ -1973,7 +1997,7 @@ async function chatTests(App) {
   ];
   for(const [label,topic,opening,n] of links) {
     // 仕様変更に伴う更新：金額は内訳、C2で暮らしの回答は「これから」から開く。
-    if(topic!=="monthly_step") await tab(topic==="living"?"これから":"計画");
+    if(topic!=="monthly_step") await review(topic==="living"?"キャリア":"人生計画");
     await open(label);
     check(text().includes(opening) && document.querySelectorAll(".coach-chips button").length===n,"start "+topic);
     const chip=$(".coach-chips button").textContent;
@@ -2018,7 +2042,7 @@ async function chatTests(App) {
   // 仕様変更に伴う更新：月額チップの改称。
   // 仕様変更に伴う更新：移動したチップから同じシートへ。
   // C2：移動後も同じ項目の相談を開ける。
-  await tab("これから");
+  await review("キャリア");
   await click("続けたい暮らし",".future-life button");
   const talkButton=()=>button("この項目について話す",".fe-body button");
   check(talkButton() && talkButton().previousElementSibling.matches("fieldset") &&
@@ -2465,6 +2489,8 @@ async function consultTests(App) {
   await close();
   check(button(planLink) && !sent.length,"completion preserved");
   await click("計画を見る");
+  // P8 初回の再開はホームの回答見直しから。
+  await review("人生計画");
   check(button("最初から、チャットで答えてみる") && !button(bar),"not answered");
   await startPlan(App,{age:40},[row("age")]);
   // 仕様変更に伴う更新：まとめから1問だけ答える導線の改称。
@@ -2621,15 +2647,21 @@ async function checklistTests(App) {
   await wait(()=>history.state?.doorDepth===0,"leave resumed choices");
   await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{
     step_instances:steps,period_goals:[{...goals[0],status:"done"}],
-    monthly_reflections:["2025-12","2025-11"].map(month=>({...owner,month,memo:"面談",good:"相談できた",more:"準備する"}))
+    // R6。承認済みでも紐づけのない過去分を同月の文から推測しない。
+    reflection_next_steps:[{...owner,reflection_id:"2025-12",step_id:steps[0].id}],
+    monthly_reflections:["2025-12","2025-11"].map(month=>({...owner,id:month,month,next_step_approved:true,memo:"面談",good:"相談できた",more:"準備する"}))
   });
   await click("日々の記録",".tabs button");
   await wait(()=>$(".daily .review-block"),"monthly records");
-  await click("2025年11月の振り返り",".fold-head");
+  // R6/R7 月ごとに白い紙、終了履歴は一段にまとめる。
+  check($(".daily").textContent.includes("2025年11月の振り返り") && document.querySelectorAll(".reflect-paper").length===2,"both months");
   check(text().includes("2025年12月の振り返り") && !text().includes("先月のメモ") &&
-    [...document.querySelectorAll(".review-block small")].filter(el=>el.textContent==="メモ").length===2,"month title identifies both memos");
+    [...document.querySelectorAll(".reflect-paper summary")].filter(el=>el.textContent==="メモ").length===2,"month title identifies both memos");
+  const papers=document.querySelectorAll(".reflect-paper");
+  check(papers[0].innerText.includes("決めた一歩") && papers[0].innerText.includes(steps[0].text) &&
+    !papers[1].innerText.includes("決めた一歩"),"R6 exact linked step only");
   const historyTitles=[...document.querySelectorAll(".daily .history-title")];
-  check(historyTitles.length===2 && historyTitles.every(el=>parseFloat(getComputedStyle(el).fontSize)<
+  check(historyTitles.length===1 && historyTitles[0].textContent==="終わった一歩・目標" && historyTitles.every(el=>parseFloat(getComputedStyle(el).fontSize)<
     parseFloat(getComputedStyle($(".daily section h2")).fontSize)),"history titles smaller than latest review");
   window.synthetic.rpc=original;
 }
@@ -2673,10 +2705,11 @@ async function frozenMeTests(App) {
   check($(".me-average") && $(".me-reference").innerText.includes("35〜39歳の平均は約540万円") &&
     text().includes("国税庁「民間給与実態統計調査」"),"comparison and source");
   await click("人生計画を確認する");
-  check($(".plan-scenes") && $(".header-logout").offsetWidth,"plan exit");
+  // X4 出口は改名後の画面。両画面ともヘッダーを撤去。
+  check($(".life") && !$(".header-logout").offsetWidth,"plan exit");
   await click("いまの私",".tabs button");
   await click("キャリアを確認する");
-  check($(".timeline") && $(".header-logout").offsetWidth,"future exit");
+  check($(".career") && !$(".header-logout").offsetWidth,"future exit");
   for(const age of [null,34,35,39,40]) {
     await openFrozenMe(App,age,4,false);
     await wait(()=>$(".me-income"),"all bands with age "+age);
@@ -2702,8 +2735,121 @@ async function frozenMeTests(App) {
   delete window.synthetic.auth.signOut;
 }
 
+// 4画面凍結版。合成クライアントで、返答の対と計画の保存を別々に照合する。
+async function frozenFlow(App) {
+  const {localMonth}=await import("../src/lib/moneySummary");
+  const {deferred}=await import("../src/components/Feed");
+  const now=new Date(), month=localMonth(now), stamp=now.toISOString();
+  const fields=["age","current_income","monthly_living","next_step","income_growth"].map(k=>row(k));
+  fields.push(row("income_after_60",["keep"]),row("route",["transfer"]),{...row("target_assets"),state:"auto"});
+  const step="話を聞いてみたい", goal="経験を言葉にする";
+  const plan={nextStep:{month,text:step},monthlyLivingYen:320000,incomeGrowthYenPerYear:100000,
+    routePlan:{upliftYen:3200000,firstYearCode:"confirmed",firstYearWords:goal},targetAssetsYen:12600000};
+  const answers=[],cleared=[],insights=[],calls=[],writes=[];
+  const lists={home_answers:answers,shelf_cleared:cleared,monthly_insights:insights,
+    step_instances:[{...owner,id:"step",month,text:step,source_field_version:1,checked_item_ids:[],completion_items:[step]}]};
+  const original=window.synthetic.rpc,functions=window.synthetic.functions;
+  const words="これまでの経験が、外でも伝わる言葉になっている";
+  window.synthetic.functions={invoke:async(name,{body})=>{
+    calls.push({name,body});
+    return ok({result:{text:body.topic==="home_comment"?"話してみたいことを聞かせてください。":words}});
+  }};
+  window.synthetic.rpc=async(name,p)=>{
+    if(name==="my_work_quotes" || name==="document_prompt_available" || name==="claim_document_prompt") return original(name,p);
+    writes.push({name,p});
+    if(name==="record_home_action"){
+      const record={...owner,subject:p.p_subject,revision:p.p_revision,answer:p.p_answer,created_at:stamp};
+      (p.p_answer==="clear"?cleared:answers).unshift(record);
+    } else if(name==="record_insight") insights.unshift({...owner,created_at:stamp,text:p.p_text});
+    else if(name==="apply_field_change"){
+      data.field_states=fields.map(f=>f.field_key==="target_assets"?{...f,state:"confirmed",version:2}:f);
+      data.plans={...data.plans,version:2};
+      return ok({field_version:2,profile_version:null,plan_version:2});
+    } else if(name==="approve_milestone"){
+      data.plans={...data.plans,version:2,assumptions:{...plan,approvedMilestones:{transfer:{1:p.p_text}}}};
+      return ok(2);
+    } else throw Error("unexpected write "+name);
+    return ok(null);
+  };
+  const visit=async()=>{
+    await start(App,{age:40,current_income_yen:5600000},fields,plan,[],lists);
+    await wait(()=>$(".feed .underway"),"frozen step");
+  };
+  await visit();
+  check($(".underway").innerText.split(step).length===2 && $(".step-title .choice") &&
+    !button("目標を立てる") && $(".question .trial").textContent==="およそ1,260万円","inline free words and trial");
+  check([...document.querySelectorAll(".question .answers button")].slice(0,3).map(b=>b.textContent).join("/")==="このまま確定する/直す/今はいい","trial actions");
+  await click("今はいい");
+  await wait(()=>$(".past") && !$(".question .trial"),"defer without changing plan");
+  check(answers.length===1 && answers[0].revision==="1" && answers[0].subject==="target_assets" &&
+    answers[0].answer==="later" && !calls.length && data.plans.version===1,"D2 only structured pair");
+  const cutoff=now.getTime()+7*86400000;
+  check(deferred({answers},"target_assets","1",cutoff) && !deferred({answers},"target_assets","1",cutoff+1) &&
+    !deferred({answers},"target_assets","2",cutoff),"D2 exact boundary");
+  await visit();
+  check(!$(".question .trial"),"deferred across visits");
+  answers[0].created_at=new Date(now.getTime()-8*86400000).toISOString();
+  await visit();
+  check($(".question .trial") && $(".past").innerText.includes("今はいい"),"reappears on visit");
+  const taskCount=document.querySelectorAll(".shelf-item").length;
+  $(".shelf-item button").click();
+  await wait(()=>document.querySelectorAll(".shelf-item").length===taskCount-1,"clear one");
+  check(cleared.length===1 && answers.length===1 && !data.step_instances[0].completed_at,"independent shelf state");
+  await click("今月の気づき");
+  check(!$(".comment-bar") && $(".insight-input textarea"),"one input only");
+  type($(".insight-input textarea"),"新しい気づき");
+  await tick();
+  await click("残す",".insight-input button");
+  await wait(()=>$(".feed-end .log"),"record notice");
+  check(!calls.length && $(".feed-end .log").textContent==="記録しました" && insights[0].text==="新しい気づき","D1 no AI");
+  for(const n of [2,3,4]) insights.push({...owner,text:"以前の気づき"+n,created_at:stamp});
+  await click("日々の記録",".tabs button");
+  await wait(()=>$(".insights details"),"insights collapse");
+  check(document.querySelectorAll(".insights > p").length===3 && !text().includes("以前の気づき4") &&
+    !$(".reflect-paper,.ended"),"S4 S8");
+  await click("もっと見る",".insights summary");
+  check(text().includes("以前の気づき4"),"older insight");
+  await click("ホーム",".tabs button");
+  await wait(()=>$(".comment-bar"),"comment input");
+  type($(".comment-bar input"),"合成の話題");
+  await tick();
+  await click("↑",".comment-bar button");
+  await wait(()=>$(".mine"),"free reply");
+  const a=calls[0].body;
+  check(a.topic==="home_comment" && a.consent && a.material.comment==="合成の話題" && a.material.step===step &&
+    !a.numbers && !a.history && !JSON.stringify(a).includes("5600000") && !JSON.stringify(data).includes("合成の話題"),"A bounded materials");
+  await click("AIで下書きを作る",".question button");
+  await wait(()=>text().includes(words),"B draft");
+  const b=calls[1].body;
+  check(b.topic==="milestone_draft" && b.consent && b.material.year===1 && b.material.goal===goal &&
+    b.material.income>0 && !JSON.stringify([data,writes]).includes(words),"unapproved draft not saved");
+  await click("キャリア",".tabs button");
+  check(!text().includes(words) && !$(".career .mp-chip,.career .field-tag"),"no draft on career");
+  await click("ホーム",".tabs button");
+  await wait(()=>button("AIで下書きを作る",".question button"),"draft again");
+  await click("AIで下書きを作る",".question button");
+  await wait(()=>text().includes(words),"new draft");
+  await click("このまま確定する",".question:has(.bubble small) button");
+  await wait(()=>answers.some(a=>a.subject==="milestone_transfer_1" && a.answer==="confirm"),"D5 approved");
+  const approved=writes.filter(w=>w.name==="approve_milestone");
+  check(approved.length===1 && approved[0].p.p_expected===1 && approved[0].p.p_route==="transfer" &&
+    approved[0].p.p_year===1 && approved[0].p.p_text===words,"approved once with exact version");
+  await click("キャリア",".tabs button");
+  check($(".growth [data-year='1'] h3")?.textContent===words && calls.length===3,"read without generation");
+  await openEvidence();
+  check(text().includes("年金でまかなう分") && text().includes("ゆとり分のみ"),"two evidence additions");
+  await visit();
+  await click("このまま確定する",".question button");
+  await wait(()=>answers.some(a=>a.subject==="target_assets" && a.answer==="confirm"),"confirm structured answer");
+  const confirmations=writes.filter(w=>w.name==="apply_field_change");
+  check(confirmations.length===1 && confirmations[0].p.p_field_key==="target_assets" &&
+    confirmations[0].p.p_change.value.yen===plan.targetAssetsYen && confirmations[0].p.p_expected_plan_version===1 &&
+    confirmations[0].p.p_expected_field_version===1 && !$(".question .trial"),"H8 amount and version");
+  window.synthetic.rpc=original;window.synthetic.functions=functions;
+}
+
 async function goalsTests(App) {
-  if(window.testGoals!=="reload") { await frozenMeTests(App); await checklistTests(App); }
+  if(window.testGoals!=="reload") { await frozenFlow(App); await frozenMeTests(App); await checklistTests(App); }
   const capture = async name => {
     if (document.documentElement.scrollWidth>innerWidth) throw Error("overflow "+name);
     await window.captureGoal?.(name);
@@ -2746,7 +2892,16 @@ async function goalsTests(App) {
       const i=goals.findIndex(g=>g.id===p.p_id);
       if (p.p_action==="delete") goals.splice(i,1);
       else goals[i].status="done";
-    } else if (name==="add_weekly_memo") memos.push({...owner,text:p.p_text,created_at:today.toISOString()});
+    } else if(name==="save_weekly_draft"){
+      if(fail) return {error:{message:"offline"}};
+      const updated_at=new Date().toISOString();
+      if(!memos.length) memos.push({...owner,text:p.p_text,created_at:today.toISOString(),updated_at});
+      else {
+        check(p.p_expected===memos[0].updated_at,"draft version");
+        Object.assign(memos[0],{text:p.p_text,updated_at});
+      }
+      return ok(updated_at);
+    }
     else if (name==="finish_reflection") {
       reviews.push({...owner,month:p.p_month});
       if(p.p_step) {
@@ -2772,15 +2927,15 @@ async function goalsTests(App) {
     check(!text().includes(candidate) && !$("textarea") && !reviews.length,"no draft on reload");
     return;
   }
-  // IA2 追加決定：5画面とも同じ位置に1つ。入口を開いても実AI送信は閉じたまま。
-  for (const label of ["計画","これから","ホーム","いまの私","日々の記録"]) {
+  // X7/H13 ホームの入口は常設入力の上。5画面とも白縁と図柄を維持。入口を開いても実AI送信は閉じたまま。
+  for (const label of ["人生計画","キャリア","ホーム","日々の記録","いまの私"]) {
     await tab(label);
     const entry=button("AIと話す");
     check(getComputedStyle(entry).border==="2px solid rgb(255, 255, 255)","white AI rim "+label);
     check(entry && document.querySelectorAll('button[aria-label="AIと話す"]').length===1,"single AI entry "+label);
     const rect=entry.getBoundingClientRect(), bar=$(".tabs").getBoundingClientRect();
     const icon=entry.querySelector("svg");
-    check(rect.width===58 && rect.height===58 && rect.right===bar.right-16 && rect.bottom===bar.top-16 &&
+    check(rect.width===58 && rect.height===58 && rect.right===bar.right-16 && rect.bottom===bar.top-(label==="ホーム"?90:16) &&
       icon?.getAttribute("width")==="26" && icon.getAttribute("height")==="26" &&
       icon.querySelector("text")?.textContent==="AI" && !icon.querySelector("circle"),"AI bubble above tabs "+label);
     await click("AIと話す");
@@ -2791,12 +2946,12 @@ async function goalsTests(App) {
   await wait(()=>$(".review-link"),"home after AI entry");
   await tab("ホーム");
   // IA：一歩が未設定でも、目標の自由記入と一歩の自由記入は混同しない。
-  check(button("自分で書く",".mp-next button") && button("自分で書く",".goals .mp-card button") &&
+  check(button("自分で書く",".mp-next button") && button("自分で書く",".goal-steps > .mp-chips button") &&
     !$(".fold textarea") && !$(".income-gap,.mp-bars"),"separate empty actions");
   check($(".mp-next") && $(".goals .mp-chip") && text().includes("自分で書く"),"choices with empty plan");
   check(document.querySelectorAll(".tabs button").length===5 && new Set([...document.querySelectorAll(".tabs button")].map(b=>b.offsetTop)).size===1,"five tabs on one row");
   check(getComputedStyle($(".tabs")).gridTemplateColumns.split(" ").length===5,"five equal columns");
-  check(document.querySelectorAll('.tabs button svg[stroke-width="1.8"]').length===5,"production tab strokes");
+  check(document.querySelectorAll('.tabs button svg[stroke-width="1.8"]').length===4 && $('.tabs button:nth-child(3) img[src="./logo-points-road.png"]'),"production tab strokes and real logo");
   await capture("01-actions-empty");
   await enter();
   check(!button("できた") && !button("AIを使わずに進む").disabled,"no previous step");
@@ -2823,7 +2978,7 @@ async function goalsTests(App) {
   await click("目標を残す");
   check(goals.length===1 && goals[0].tag==="work" && writes.at(-1).p.p_months===3 &&
     writes.at(-1).p.p_start===month+"-01","period and tag");
-  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
+  await addGoal();
   await click("今の仕事で");
   await click("半年");
   await click("目標を残す");
@@ -2834,7 +2989,7 @@ async function goalsTests(App) {
   check(!button("完了にする") && !button("消す"),"no goal actions at rest");
   await click(goals[0].text,".goal-row strong");
   await click(goals[1].text,".goal-row strong");
-  check(writes.length===beforeOpen && document.querySelectorAll(".goal-row > .mp-chips").length===1 &&
+  check(writes.length===beforeOpen && document.querySelectorAll(".goal-row > .period-card > .mp-chips").length===1 &&
     button("消す",".goal-row:has(button[aria-expanded=true]) button"),"only opened goal");
   await click("完了にする",".goal-row:has(button[aria-expanded=true]) button");
   await wait(()=>document.querySelectorAll(".goal-row").length===1,"completed hidden");
@@ -2846,7 +3001,7 @@ async function goalsTests(App) {
   await tab("日々の記録");
   check(text().includes(done) && !button("消す") && !button("完了にする"),"done read only");
   await tab("ホーム");
-  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
+  await addGoal();
   await click("今の仕事で");
   type($(".goals textarea"),"削除対象");
   await click("半年"); await click("目標を残す");
@@ -2858,20 +3013,23 @@ async function goalsTests(App) {
   check(goals.length===2 && goals[0].text==="面談で来期の役割を相談する" && goals[1].text===done &&
     !text().includes("削除対象"),"delete only selected goal");
   await tab("日々の記録");
-  // IA：閉じた入口から開き、書きかけのまま開閉しても未保存を維持。
-  check(!$(".fold textarea") && !$(".fold-head .role-badge") && $(".fold-plus").textContent==="＋","memo initially closed");
-  await click("今週のメモ",".fold-head");
-  type($('textarea[aria-label="今週のメモ"]'),"面談で、来期の役割の話が出た");
-  await tick();
-  const beforeFold=writes.length;
-  await click("今週のメモ",".fold-head");
-  check(!$(".fold textarea"),"memo folded");
-  await click("今週のメモ",".fold-head");
-  check($(".fold textarea").value==="面談で、来期の役割の話が出た" && beforeFold===writes.length,"memo retained");
+  // R3/S5 開いた欄で、停止後に同じメモだけを版照合して自動保存。失敗しても入力を残す。
+  const input=$('textarea[aria-label="今週のメモ"]'), originalNote="面談で、来期の役割の話が出た";
+  check(input.placeholder==="今週あったことを、短く" && !button("残す") && !$(".insights"),"memo always open");
+  fail=true;
+  type(input,"面談"); await tick();
+  check(!memos.length && !$(".daily [role=alert]"),"debounce");
+  await wait(()=>$(".daily [role=alert]"),"failed autosave");
+  check(input.value==="面談" && !memos.length,"failure retained");
+  fail=false;
+  await click("もう一度試す");
+  await wait(()=>memos.length===1,"retry");
+  const firstMemo=writes.at(-1).p;
+  type(input,originalNote);
   await capture("07-weekly-memo");
-  await click("残す");
-  await wait(()=>text().includes(memos[0]?.text),"memo reloaded");
-  check(memos.length===1 && text().includes(today.getDate()+"日"),"memo saved");
+  await wait(()=>memos[0].text===originalNote,"memo saved");
+  check(firstMemo.p_expected===null && writes.at(-1).p.p_session===firstMemo.p_session && !!writes.at(-1).p.p_expected &&
+    memos.length===1 && input.value===originalNote && !$(".daily [role=alert]") && firstMemo.p_day.endsWith("-"+String(today.getDate()).padStart(2,"0")),"memo saved with date and version");
   await capture("08-actions");
   // 同じ本人の記録を前月の合成データとして再読込。月曜が前月でも投稿日で分ける。
   memos[0].created_at=last.toISOString();
@@ -2887,7 +3045,7 @@ async function goalsTests(App) {
   check(!text().includes(old.text) && !text().includes(memos[0].text) && !button("今週のメモ"),"previous memo hidden on home");
   await tab("日々の記録");
   check(text().includes(old.text) && text().includes(memos[0].text),"previous memo retained");
-  check($(".daily .weekly-memos .fold-head") && $(".weekly-memos .mp-words").textContent.includes(memos[0].text),"weekly notes grouped with entry");
+  check($(".daily .weekly-memos textarea") && $(".weekly-memos .mp-words").textContent.includes(memos[0].text),"weekly notes grouped with entry");
   await tab("ホーム");
   await enter();
   // デザイン裁定1：選択だけでは次に進まないため、3択ともチップ直下で受け止める文だけを表示する。
@@ -2952,11 +3110,11 @@ async function goalsTests(App) {
   check($("dialog[open]") && !$(".tabs"),"edit approved step");
   await browserBack();
   check(!$("dialog") && $(".mp-next").innerText.includes(candidate) && published===writes.length,"cancel approved step");
-  await tab("計画");
+  await tab("人生計画");
   check(!$(".review-link,.mp-next"),"no duplicate entry");
   await tab("ホーム");
   check(!$(".review-link"),"both links gone");
-  await wait(()=>button("目標を立てる"),"reload goals"); await click("目標を立てる");
+  await addGoal();
   await click("働く場所の切り替えに向けた準備を進める");
   await click("1年");
   await capture("21-goal-from-route");

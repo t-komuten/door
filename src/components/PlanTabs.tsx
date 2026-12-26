@@ -146,7 +146,7 @@ export function Future(props: MoneyProps) {
     return view.edit(key, <>{answer}{hasAnswer(field) && <Tag text={display.badge} />}</>, decided ? "mp-chip" : "mp-chip unanswered");
   }
   return <MoneyPage props={props}>{view => <>
-    <div className="tab-heading"><h1>これから</h1></div>
+    <div className="tab-heading"><h1>キャリア</h1></div>
     <Timeline view={view} />
     <IncomeLinks view={view} />
     {view.m.income && <button className="mp-link basis-link" onClick={view.details}>根拠とグラフを見る</button>}
