@@ -136,10 +136,18 @@ for (const name of ["coach", "extract-document"]) {
         // M2: 送信した履歴は従来どおり照合し、金額検査には切断位置も分かる共有側の履歴を使う。
         const history = shared.coachHistory(input.history ?? []);
         assert.deepEqual(context.history, JSON.parse(JSON.stringify(history)));
-        inspectRequest?.(context, request.generationConfig.responseSchema);
+        inspectRequest?.(context, request.generationConfig.responseSchema, request);
         if (upstream !== 200 || malformed || unreadable) continue;
         const raw = i === 0 ? output : retryOutput;
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        if (["home_comment","milestone_draft"].includes(context.topic)) {
+          assert.deepEqual(Object.keys(request.generationConfig.responseSchema.properties),["text"]);
+          assert.match(prompt,/増額提案/);
+          assert.doesNotMatch(prompt,/synthetic-private|7654321|4万円/);
+          if (final==="completed" && i===calls-1) assert.deepEqual(reply.result,raw);
+          if (final==="failed") assert.equal(reply.result,null);
+          continue;
+        }
         if (context.topic === "reflection") {
           assert.match(prompt, /未達を責めず/);
           const draft = shared.inspectReflection(raw,context.reflection);
@@ -219,6 +227,82 @@ for (const name of ["coach", "extract-document"]) {
   await check(502, "failed", { malformed: true });
   await check(502, "failed");
   if (coach) {
+    const bare={numbers:undefined,history:undefined,words:undefined};
+    const a={...bare,topic:"home_comment",material:{comment:"面談しました",step:"合成",goals:["4万円"],pairs:[],extra:"synthetic-private"}};
+    const b={...bare,topic:"milestone_draft",material:{goal:"合成",year:3,income:4560000,assets:null,approved:[]}};
+    // Inspect the parsed wire body on BOTH attempts, including regeneration.
+    const amounts=["5まんえん","４万円","四万円","ごまんえん","50ドル","五どる","５ マ ン エ ン","五十ユーロ","USD50","ごせんえん","五十ぽんど","伍円","50 dollars"];
+    for (const amount of amounts) {
+      await check(400,null,{patch:{...a,material:{...a.material,comment:"面談で"+amount}}});
+    }
+    const neutral="円滑に進みました";
+    for (const amount of amounts) {
+      let sent=0;
+      await check(200,"completed",{patch:{...a,material:{
+        comment:neutral,step:amount,goals:[amount,"連携"],pairs:[neutral,amount]
+      }},output:{text:"４万円"},retryOutput:{text:neutral},expectedCalls:2,inspectRequest:(context,_schema,request)=>{
+        assert.ok(!JSON.stringify(request).includes(amount),"M3: amount in generation request");
+        assert.deepEqual(context,{topic:"home_comment",history:[],item_key:null,
+          comment:neutral,step:"",goals:["連携"],pairs:[neutral]});
+        sent++;
+      }});
+      assert.equal(sent,2);
+    }
+    // M3: contaminate one field at a time. Compare both outbound bodies with
+    // the exact safe material, so dropping unaffected fields also fails.
+    const normalMilestone="生活費の記録が円滑に続いている";
+    const clean={comment:neutral,step:"面談を１件、円滑に進める",goals:["1件の記録を元に話す"],pairs:[neutral,normalMilestone]};
+    const qualified=["50カナダドル","50人民元","５０ニュージーランド・ドル","五十英国ポンド",
+      "50スイスフラン","50 Canadian dollars","50中国人民元","ごじゅうカナダドル","50カナダのドル"];
+    const fixedAmounts=[...amounts,...qualified,"50 British pounds","50（カナダ）ドル"];
+    assert.equal(new Set(fixedAmounts).size,24);
+    for (const amount of fixedAmounts) {
+      const text="毎月の支払いは"+amount+"です";
+      await check(400,null,{patch:{...a,material:{...clean,comment:text}},expectedCalls:0});
+      for (const field of ["step","goals","pairs"]) {
+        const material={...clean,[field]:field==="step"?text:[...clean[field],text]};
+        let sent=0;
+        await check(200,"completed",{patch:{...a,material},expectedCalls:2,
+          output:{text:"４万円"},retryOutput:{text:neutral},inspectRequest:(context,_schema,request)=>{
+            assert.ok(!JSON.stringify(request).includes(amount),"M3: "+field+" on attempt "+(sent+1));
+            assert.deepEqual(context,{topic:a.topic,item_key:null,history:[],...clean,
+              step:field==="step"?"":clean.step});
+            sent++;
+          }});
+        assert.equal(sent,2);
+      }
+    }
+    // R1: check() also requires a single reservation and exactly one failed
+    // finalization for the two generation attempts (no completed call).
+    for (const patch of [a,b]) {
+      for (const text of ["生活費を増やしましょう。","生活費を増やすよう提案している","せいかつひをふやすよう提案している"])
+        await check(200,"failed",{patch,output:{text},expectedCalls:2});
+      await check(200,"completed",{patch,output:{text:normalMilestone}});
+    }
+    for (const patch of [a,b]) {
+      for (const bad of [...fixedAmounts,"ごじゅう (British) pounds","ごじゅう（カナダ）ドル","５ 回","三件","さんかい","年収を増やして","ねんしゅうをあげて",
+        "きゅうりょうをふやして","増額を提案して","収入をアップして"]) {
+        await check(200,"failed",{patch,output:{text:bad+"と伝えている"},expectedCalls:2});
+      }
+      await check(200,"completed",{patch,output:{text:"連携が円滑に進行している"}});
+      await check(200,"completed",{patch,output:{text:"一緒に面談に参加している"}});
+    }
+    await check(200,"completed",{patch:a,output:{text:neutral}});
+    for (const patch of [a,b]) {
+      await check(400,null,{patch:{...patch,material:{}}});
+      await check(400,null,{patch:{...patch,numbers:{current_income_yen:7654321}}});
+      await check(403,null,{patch,allowed:false});
+      await check(429,null,{patch,result:"limit"});
+      await check(200,"completed",{patch,output:{text:"役割が広がっている"},inspectRequest:c=>{
+        if (patch===a) assert.deepEqual(c.goals,[]);
+        else assert.equal(c.income,b.material.income);
+      }});
+      for (const text of ["４万円になっている","年収を上げましょう","あなたが進めている","目標を変更している"])
+        await check(200,"failed",{patch,output:{text},expectedCalls:2});
+    }
+    await check(200,"failed",{patch:b,output:{text:"経験を書き出す"},expectedCalls:2});
+    await check(200,"failed",{patch:a,output:{text:"あ。い。う。え。"},expectedCalls:2});
+    await check(200,"completed",{patch:a,output:{text:"よかったですね。"}});
     await check(200, "failed", { output: { mirror: "999円" }, expectedCalls: 2 });
     await check(200, "completed", { output: { mirror: "合成の返事" } });
     await checkConversation(check);

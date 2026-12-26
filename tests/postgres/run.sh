@@ -138,3 +138,26 @@ SQL
 echo '0020 concurrent final check passed'
 
 "${db[@]}" -f supabase/migrations/0021_me.sql -f tests/postgres/me.sql
+
+"${db[@]}" -f supabase/migrations/0022_four_screens.sql -f tests/postgres/four_screens.sql \
+  -f tests/postgres/step_instances.sql -f tests/postgres/goals.sql
+
+echo '0022 concurrent draft updates: same owner, session and timestamp'
+memo_session=00000000-0000-0000-0000-000000000096
+"${db[@]}" -q -v owner="$owner" -v memo="$memo_session" <<'SQL'
+set role authenticated;
+set request.jwt.claim.sub=:'owner';
+select save_weekly_draft(:'memo',current_date,'同じ入力',null);
+SQL
+draft_update() {
+  "${db[@]}" -qAt -v owner="$owner" -v memo="$memo_session" -f tests/postgres/weekly_update.sql
+}
+results=$(
+  draft_update & first=$!
+  draft_update & second=$!
+  wait "$first" || exit 1
+  wait "$second" || exit 1
+)
+echo "$results"
+[[ $(sort <<<"$results") == $'conflict\nupdated' ]]
+echo '0022 concurrent draft updates passed'
