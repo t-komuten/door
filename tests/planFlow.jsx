@@ -2651,8 +2651,12 @@ async function checklistTests(App) {
   await wait(()=>$(".period-card strong")?.textContent==="編集後","reloaded edited goal");
   check(edits.length===2 && edits[1].p_id===editGoal.id && edits[1].p_text==="編集後" &&
     edits[1].p_months===6 && edits[1].p_tag==="self" && !("p_start" in edits[1]) &&
-    $(".period-card .mp-pill").textContent==="自分のため" && $(".goal-row .mp-next") &&
-    !updates.length && !input(),"saved goal and parent");
+    $(".goal-row .mp-next") && !updates.length && !input(),"saved goal and parent");
+  // 案B：ホームのカードではタグを隠すため、保存済みの選択は編集フォームを再度開いて確認する。
+  check(!$(".period-card .mp-pill"),"no tag pill on the home card");
+  await edit();
+  check(button("自分のため",".period-card button").ariaPressed==="true","saved tag selected on reopen");
+  await click("キャンセル",".period-card button");
   window.synthetic.rpc=previousRpc;
   await visit(true);
   check($(".goals .error") && !$(".home-tasks,.review-link,.goal-steps"),"failure does not create tasks");

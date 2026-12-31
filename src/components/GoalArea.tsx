@@ -167,12 +167,12 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     const opened=expanded===goal.id;
     const seen=records.answers.some(a=>a.subject==="goal" && a.revision===goal.id && a.answer==="seen");
     return <div className="goal-row" key={goal.id}>
-      {(expired || manage || !seen) && <div className="period-card">
+      {(expired || manage || !seen) && <div className={manage || (opened && editing) ? "period-card" : "period-card home-goal"}>
         <button className="mp-row" aria-expanded={opened} onClick={()=>{
           setEditing(null);remove(null);setExpanded(opened?null:goal.id);
         }}>
           <span><small>{period(goal)}の目標{expired && "を確認する"}</small><strong>{goal.text}</strong>
-            {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
+            {manage && goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
           <span aria-hidden>{opened?"−":"＋"}</span>
         </button>
         {opened && editing && <>
