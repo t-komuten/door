@@ -75,9 +75,17 @@ async function review(kind) {
   await click(kind+"を見直す",".revisit button");
 }
 async function addGoal() {
-  await wait(()=>button("この期間の目標",".revisit button"),"reload goals");
+  // 実機チェック裁定①：作成入口の改名。旧ボタンと同じ条件・操作・保存結果を検証する。
+  await wait(()=>button("目標を新しく立てる",".revisit button"),"reload goals");
   if(!$(".revisit").open) await click("回答を見直す",".revisit summary");
-  await click("この期間の目標",".revisit button");
+  const groups=[...document.querySelectorAll(".revisit h3")].map(h=>[h.textContent,
+    ...[...h.nextElementSibling.querySelectorAll("button")].map(b=>b.textContent)]);
+  check(JSON.stringify(groups)===JSON.stringify([
+    ["目標","目標を新しく立てる","立てた目標を見る"],
+    ["計画","進み方を選び直す","人生計画を見直す","キャリアを見直す","必要な年収を見る"],
+    ["入力","最初の質問に戻る"]
+  ]),"revisit groups with active goals");
+  await click("目標を新しく立てる",".revisit button");
 }
 async function startPlan(...args) {
   await start(...args);
@@ -191,6 +199,13 @@ async function breakdownLock(App,tab) {
   await click("お金の内訳",".fold-head");
   await click("資産目標を決める");
   check($("dialog").innerText.includes("直すと、計画の表示も変わります。"),"asset goal note");
+  const target=$("dialog input");
+  check(!target.value && target.placeholder==="例：5000万円" && $("dialog").innerText.includes("3000000／500万円／1.2億円"),"amount help before input");
+  for(const [raw,preview] of [["500万円","500万円"],["3000000","300万円"],["1.2億円","1億2,000万円"],["abc",undefined]]) {
+    type(target,raw);
+    await tick();
+    check($(".fe-stepper + [role=status]")?.textContent===preview && !sent.length,"asset amount preview");
+  }
   type($("dialog input"),"300万円");
   await tick();
   await click("変更を保存");
@@ -939,8 +954,10 @@ async function batchHistory(App) {
     $("dialog .field-status").textContent.includes("回答（範囲から）") && !$("dialog .field-status").textContent.includes("〜"),"range sheet");
   check($(".fe-stepper input").compareDocumentPosition($(".fe-number .fe-chip")) & Node.DOCUMENT_POSITION_FOLLOWING &&
     $(".fe-stepper + .fe-label").textContent==="おおよその場合は、下から選んでください","number before ranges");
+  check($(".fe-stepper input").placeholder==="例：500万円","income example");
   type($(".fe-stepper input"),"456万円");
   await tick();
+  check($(".fe-stepper + [role=status]")?.textContent==="456万円","income preview");
   await browserBack();
   check($("dialog[open]") && text().includes("直した内容は、まだ保存されていません。"),"dirty sheet warning");
   await browserBack();
@@ -1765,7 +1782,10 @@ async function outputTests(App) {
   const headings=()=>Array.from($(".output iframe")?.contentDocument?.querySelectorAll("h2") ?? [],h=>h.textContent);
   async function openOutput() {
     await click("いまの私",".tabs button");
-    await openCareers();
+    // 実機チェック修正3：経歴の開閉を経ずに主画面から直接出力する。
+    const outputLink=button("実績の1枚・職務経歴書",".me-work button");
+    check(outputLink?.offsetWidth>0 && $(".me-details[aria-expanded=false]") &&
+      !button("実績の1枚・職務経歴書",".me-work [hidden] button"),"visible output outside closed history");
     await click("実績の1枚・職務経歴書");
     await wait(()=>preview().includes("実績の1枚"),"preview");
     check(!$(".tabs") && $("#exp-name").value==="","output only, no restored name");
@@ -1806,7 +1826,8 @@ async function outputTests(App) {
   await openOutput();
   const name="SYNTHETIC-OUTPUT-NAME";
   type($("#exp-name"),name);
-  await wait(()=>preview().includes(name),"name");
+  // 直接開いたプレビューの再描画中は、先頭の氏名だけで全件の読み込み完了としない。
+  await wait(()=>preview().includes(name) && $(".output iframe").contentDocument.readyState==="complete","name");
   const checkPreview=()=>{
     const page=$(".output iframe").contentDocument.documentElement;
     check(page.scrollWidth<=page.clientWidth && page.scrollHeight>page.clientHeight,"scrollable preview");
@@ -2591,6 +2612,48 @@ async function checklistTests(App) {
     await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{period_goals:fail?null:goals,step_instances:steps});
     await wait(()=>$(".goal-steps,.goals .error"),"goal load");
   };
+  // Edit the linked goal across a month boundary without creating a new goal or step.
+  const now=new Date();
+  const since=new Date(now.getFullYear(),now.getMonth()-1,1);
+  const endAfter=n=>new Date(Date.UTC(since.getFullYear(),since.getMonth()+n,0)).toISOString().slice(0,10);
+  const edits=[];
+  const editGoal={...goals[0],text:"編集前",tag:"work",period_start:localMonth(since)+"-01",period_end:endAfter(3)};
+  const previousRpc=window.synthetic.rpc;
+  window.synthetic.rpc=async(name,p)=>{
+    if(name!=="edit_period_goal") return previousRpc(name,p);
+    edits.push(p);
+    if(edits.length===1) return {error:{message:"offline"}};
+    Object.assign(editGoal,{text:p.p_text,tag:p.p_tag,period_end:endAfter(p.p_months)});
+    return ok(null);
+  };
+  await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{
+    period_goals:[editGoal],step_instances:[{...instance,period_goal_id:editGoal.id}]});
+  await wait(()=>$(".goal-row .mp-next"),"linked goal before edit");
+  check(!button("文を直す"),"edit only inside goal");
+  await click("編集前",".goal-row strong");
+  const edit=()=>click("文を直す",".period-card button");
+  await edit();
+  const input=()=>$(".period-card textarea");
+  check(input().value==="編集前" && button("3か月",".period-card button").ariaPressed==="true" &&
+    button("仕事で求められている",".period-card button").ariaPressed==="true" &&
+    $(".period-card").innerText.includes(since.getFullYear()+"年"+(since.getMonth()+1)+"月から"),"original period and tag");
+  type(input(),"取り消す変更");
+  await click("キャンセル",".period-card button");
+  await edit();
+  check(input().value==="編集前" && !edits.length,"cancel without saving");
+  type(input()," 編集後 ");
+  await click("半年",".period-card button");
+  await click("自分のため",".period-card button");
+  await click("目標を残す",".period-card button");
+  await wait(()=>$(".goals [role=alert]"),"edit failure");
+  check(input().value.trim()==="編集後" && editGoal.text==="編集前","retain draft after failure");
+  await click("目標を残す",".period-card button");
+  await wait(()=>$(".period-card strong")?.textContent==="編集後","reloaded edited goal");
+  check(edits.length===2 && edits[1].p_id===editGoal.id && edits[1].p_text==="編集後" &&
+    edits[1].p_months===6 && edits[1].p_tag==="self" && !("p_start" in edits[1]) &&
+    $(".period-card .mp-pill").textContent==="自分のため" && $(".goal-row .mp-next") &&
+    !updates.length && !input(),"saved goal and parent");
+  window.synthetic.rpc=previousRpc;
   await visit(true);
   check($(".goals .error") && !$(".home-tasks,.review-link,.goal-steps"),"failure does not create tasks");
   await visit();
@@ -2970,6 +3033,7 @@ async function goalsTests(App) {
   reviews.length=0;
   await start(App,profile,fields,plan,[],lists);
   await tab("ホーム");
+  await wait(()=>button("これまでの仕事を1つ",".goals button"),"goal choices loaded before creation");
   await click("これまでの仕事を1つ");
   type($(".goals textarea"),"面談で来期の役割を相談する");
   await click("3か月");

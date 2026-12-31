@@ -80,6 +80,35 @@ export function GoalArea(props: Props) {
   </>}</MoneyPage>;
 }
 
+type GoalDraft = {text:string; duration:number|null; tag:Goal["tag"]};
+const emptyGoal:GoalDraft={text:"",duration:null,tag:null};
+const periods = [[3,"3か月"],[6,"半年"],[12,"1年"]] as const;
+
+function goalDraft(goal:Goal):GoalDraft {
+  // 終了日は最終月の末日。年月だけで数え、端末のタイムゾーンに依存しない。
+  const index=(date:string)=>Number(date.slice(0,4))*12+Number(date.slice(5,7));
+  return {text:goal.text,tag:goal.tag,duration:index(goal.period_end)-index(goal.period_start)+1};
+}
+
+function GoalFields({draft,change,start,submit}:{
+  draft:GoalDraft; change:(next:GoalDraft)=>void; start?:string;
+  submit:(text:string,duration:number,tag:Goal["tag"])=>void;
+}) {
+  const {text,duration,tag}=draft;
+  return <>
+    <textarea aria-label="この期間に、進めたいこと" value={text} onChange={e=>change({...draft,text:e.target.value})} />
+    <small>一文で大丈夫です。細かいことは、後から足せます。</small>
+    <p>{start ? start.slice(0,4)+"年"+Number(start.slice(5,7))+"月から" : "今月から"}</p>
+    <div className="mp-chips">{periods.map(([n,label])=><button key={n} className="mp-chip"
+      aria-pressed={duration===n} onClick={()=>change({...draft,duration:n})}>{label}</button>)}</div>
+    <p>どちらに近いですか（つけなくても大丈夫です）</p>
+    <div className="mp-chips">{(["self","work"] as const).map(k=><button key={k} className="mp-chip"
+      aria-pressed={tag===k} onClick={()=>change({...draft,tag:tag===k ? null : k})}>{tags[k]}</button>)}</div>
+    <button className="primary" disabled={!text.trim() || !duration}
+      onClick={()=>duration && submit(text.trim(),duration,tag)}>目標を残す</button>
+  </>;
+}
+
 function Home({props,records,pending,refresh,view,current,ctx,review}:{
   props:Props;records:Records;pending:string;refresh:()=>void;view:MoneyView;current?:Instance;ctx:GoalContext;review:()=>void;
 }) {
@@ -88,10 +117,9 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   const month=localMonth(now);
   const shelf=useMemo(()=>homeTasks(m,month,records,!!pending),[m,month,records,pending]);
   const [adding,setAdding]=useState(false);
-  const [sentence,setSentence]=useState("");
+  const [draft,setDraft]=useState(emptyGoal);
   const [selected,select]=useState<number|null>(null);
-  const [tag,setTag]=useState<Goal["tag"]>(null);
-  const [duration,setDuration]=useState<number|null>(null);
+  const [editing,setEditing]=useState<GoalDraft|null>(null);
   const [expanded,setExpanded]=useState<string|null>(null);
   const [removing,remove]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -115,11 +143,12 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   });
   const active=adding || shelf.needsGoal;
   function clear() {
-    setAdding(false);setSentence("");select(null);setTag(null);setDuration(null);
+    setAdding(false);setDraft(emptyGoal);select(null);
   }
   useBack("page",choosing || selected!==null || adding || !!expanded,()=>{
     if(busy) return;
     if(choosing) {show(false);setStep(undefined);}
+    else if(editing) setEditing(null);
     else if(removing) remove(null);
     else if(adding || selected!==null) clear();
     else setExpanded(null);
@@ -140,19 +169,25 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     return <div className="goal-row" key={goal.id}>
       {(expired || manage || !seen) && <div className="period-card">
         <button className="mp-row" aria-expanded={opened} onClick={()=>{
-          remove(null);setExpanded(opened?null:goal.id);
+          setEditing(null);remove(null);setExpanded(opened?null:goal.id);
         }}>
           <span><small>{period(goal)}の目標{expired && "を確認する"}</small><strong>{goal.text}</strong>
             {goal.tag && <span className="mp-pill">{tags[goal.tag]}</span>}</span>
           <span aria-hidden>{opened?"−":"＋"}</span>
         </button>
-        {opened && <div className="mp-chips">
+        {opened && editing && <>
+          <GoalFields draft={editing} change={setEditing} start={goal.period_start}
+            submit={(text,duration,tag)=>save(()=>goals.edit(goal.id,text,duration,tag),()=>setEditing(null))}/>
+          <button className="mp-link" onClick={()=>setEditing(null)}>キャンセル</button>
+        </>}
+        {opened && !editing && <div className="mp-chips">
           {removing===goal.id ? <><button onClick={()=>save(()=>goals.change(goal.id,"delete"),()=>{remove(null);setExpanded(null);})}>目標を消す</button>
             <button onClick={()=>remove(null)}>キャンセル</button></> :
-            <><button onClick={()=>save(()=>goals.change(goal.id,"done"),()=>setExpanded(null))}>完了にする</button>
+            <><button className="mp-link" onClick={()=>setEditing(goalDraft(goal))}>文を直す</button>
+              <button onClick={()=>save(()=>goals.change(goal.id,"done"),()=>setExpanded(null))}>完了にする</button>
               <button className="mp-link" onClick={()=>remove(goal.id)}>消す</button></>}
         </div>}
-        {!expired && !seen && <div className="answers"><button onClick={()=>save(()=>goals.answer("goal",goal.id,"seen"),()=>notify("確認した"))}>確認した</button></div>}
+        {!expired && !seen && !(opened && editing) && <div className="answers"><button onClick={()=>save(()=>goals.answer("goal",goal.id,"seen"),()=>notify("確認した"))}>確認した</button></div>}
       </div>}
       {linked===goal && next}
     </div>;
@@ -208,7 +243,6 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
       <button className="mp-link" onClick={()=>{show(false);setStep(undefined);}}>閉じる</button>
     </>}
   </NextStep>;
-  const periods = [[3,"3か月"],[6,"半年"],[12,"1年"]] as const;
   return <>
     {error && <p role="alert">{error}</p>}
     <Question {...feed} field={prompt?.id==="H4"?prompt.field:undefined}/>
@@ -219,21 +253,11 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
         <p>この期間に、進めたいこと</p>
         <div className="mp-chips">
           {options.map((o,i)=><button key={i} className="mp-chip" aria-pressed={selected===i}
-            onClick={()=>{select(i); setSentence(o.text);}}>{o.text}</button>)}
-          <button className="mp-link" onClick={()=>{select(-1);setSentence("");}}>自分で書く</button>
+            onClick={()=>{select(i); setDraft({...draft,text:o.text});}}>{o.text}</button>)}
+          <button className="mp-link" onClick={()=>{select(-1);setDraft({...draft,text:""});}}>自分で書く</button>
         </div>
-        {selected!==null && <>
-          <textarea aria-label="この期間に、進めたいこと" value={sentence} onChange={e=>setSentence(e.target.value)} />
-          <small>一文で大丈夫です。細かいことは、後から足せます。</small>
-          <p>今月から</p>
-          <div className="mp-chips">{periods.map(([n,label])=><button key={n} className="mp-chip"
-            aria-pressed={duration===n} onClick={()=>setDuration(n)}>{label}</button>)}</div>
-          <p>どちらに近いですか（つけなくても大丈夫です）</p>
-          <div className="mp-chips">{(["self","work"] as const).map(k=><button key={k} className="mp-chip"
-            aria-pressed={tag===k} onClick={()=>setTag(tag===k ? null : k)}>{tags[k]}</button>)}</div>
-          <button className="primary" disabled={!sentence.trim() || !duration}
-            onClick={()=>duration && save(()=>goals.add(sentence.trim(),duration,tag,options[selected]?.year ?? null),clear)}>目標を残す</button>
-        </>}
+        {selected!==null && <GoalFields draft={draft} change={setDraft}
+          submit={(text,duration,tag)=>save(()=>goals.add(text,duration,tag,options[selected]?.year ?? null),clear)}/>}
         {(adding || selected!==null) && <button className="mp-link" onClick={clear}>キャンセル</button>}
       </>}
       {!linked && next}
@@ -260,14 +284,23 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     <Milestone key={snapshot.plan?.version} {...feed}/>
     <Comment {...feed}/>
     <details className="revisit"><summary>回答を見直す</summary>
+      {(!active || !!shelf.goals.length) && <>
+        <h3>目標</h3>
+        <div className="answers">
+          {!active && <button onClick={()=>{setAdding(true);manageGoals(false);window.scrollTo(0,0);}}>目標を新しく立てる</button>}
+          {!!shelf.goals.length && <button onClick={()=>{manageGoals(true);window.scrollTo(0,0);}}>立てた目標を見る</button>}
+        </div>
+      </>}
+      <h3>計画</h3>
       <div className="answers">
-        <button onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ</button>
-        {!active && <button onClick={()=>{setAdding(true);manageGoals(false);window.scrollTo(0,0);}}>この期間の目標</button>}
-        {!!shelf.goals.length && <button onClick={()=>{manageGoals(true);window.scrollTo(0,0);}}>目標を確認する</button>}
+        <button onClick={()=>props.onPlan?.(snapshot)}>進み方を選び直す</button>
         <button onClick={()=>props.onReview("planReview")}>人生計画を見直す</button>
         <button onClick={()=>props.onReview("careerReview")}>キャリアを見直す</button>
-        <button onClick={()=>props.onEntrance?.(snapshot)}>入力に戻る</button>
         <button onClick={props.onIncome}>必要な年収を見る</button>
+      </div>
+      <h3>入力</h3>
+      <div className="answers">
+        <button onClick={()=>props.onEntrance?.(snapshot)}>最初の質問に戻る</button>
       </div>
     </details>
   </>;
