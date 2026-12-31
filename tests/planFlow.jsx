@@ -2591,6 +2591,48 @@ async function checklistTests(App) {
     await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{period_goals:fail?null:goals,step_instances:steps});
     await wait(()=>$(".goal-steps,.goals .error"),"goal load");
   };
+  // Edit the linked goal across a month boundary without creating a new goal or step.
+  const now=new Date();
+  const since=new Date(now.getFullYear(),now.getMonth()-1,1);
+  const endAfter=n=>new Date(Date.UTC(since.getFullYear(),since.getMonth()+n,0)).toISOString().slice(0,10);
+  const edits=[];
+  const editGoal={...goals[0],text:"編集前",tag:"work",period_start:localMonth(since)+"-01",period_end:endAfter(3)};
+  const previousRpc=window.synthetic.rpc;
+  window.synthetic.rpc=async(name,p)=>{
+    if(name!=="edit_period_goal") return previousRpc(name,p);
+    edits.push(p);
+    if(edits.length===1) return {error:{message:"offline"}};
+    Object.assign(editGoal,{text:p.p_text,tag:p.p_tag,period_end:endAfter(p.p_months)});
+    return ok(null);
+  };
+  await start(App,{age:40,current_income_yen:5000000},fields,plan,[],{
+    period_goals:[editGoal],step_instances:[{...instance,period_goal_id:editGoal.id}]});
+  await wait(()=>$(".goal-row .mp-next"),"linked goal before edit");
+  check(!button("文を直す"),"edit only inside goal");
+  await click("編集前",".goal-row strong");
+  const edit=()=>click("文を直す",".period-card button");
+  await edit();
+  const input=()=>$(".period-card textarea");
+  check(input().value==="編集前" && button("3か月",".period-card button").ariaPressed==="true" &&
+    button("仕事で求められている",".period-card button").ariaPressed==="true" &&
+    $(".period-card").innerText.includes(since.getFullYear()+"年"+(since.getMonth()+1)+"月から"),"original period and tag");
+  type(input(),"取り消す変更");
+  await click("キャンセル",".period-card button");
+  await edit();
+  check(input().value==="編集前" && !edits.length,"cancel without saving");
+  type(input()," 編集後 ");
+  await click("半年",".period-card button");
+  await click("自分のため",".period-card button");
+  await click("目標を残す",".period-card button");
+  await wait(()=>$(".goals [role=alert]"),"edit failure");
+  check(input().value.trim()==="編集後" && editGoal.text==="編集前","retain draft after failure");
+  await click("目標を残す",".period-card button");
+  await wait(()=>$(".period-card strong")?.textContent==="編集後","reloaded edited goal");
+  check(edits.length===2 && edits[1].p_id===editGoal.id && edits[1].p_text==="編集後" &&
+    edits[1].p_months===6 && edits[1].p_tag==="self" && !("p_start" in edits[1]) &&
+    $(".period-card .mp-pill").textContent==="自分のため" && $(".goal-row .mp-next") &&
+    !updates.length && !input(),"saved goal and parent");
+  window.synthetic.rpc=previousRpc;
   await visit(true);
   check($(".goals .error") && !$(".home-tasks,.review-link,.goal-steps"),"failure does not create tasks");
   await visit();
@@ -2970,6 +3012,7 @@ async function goalsTests(App) {
   reviews.length=0;
   await start(App,profile,fields,plan,[],lists);
   await tab("ホーム");
+  await wait(()=>button("これまでの仕事を1つ",".goals button"),"goal choices loaded before creation");
   await click("これまでの仕事を1つ");
   type($(".goals textarea"),"面談で来期の役割を相談する");
   await click("3か月");
