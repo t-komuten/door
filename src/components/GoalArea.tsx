@@ -260,14 +260,23 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
     <Milestone key={snapshot.plan?.version} {...feed}/>
     <Comment {...feed}/>
     <details className="revisit"><summary>回答を見直す</summary>
+      {(!active || !!shelf.goals.length) && <>
+        <h3>目標</h3>
+        <div className="answers">
+          {!active && <button onClick={()=>{setAdding(true);manageGoals(false);window.scrollTo(0,0);}}>目標を新しく立てる</button>}
+          {!!shelf.goals.length && <button onClick={()=>{manageGoals(true);window.scrollTo(0,0);}}>立てた目標を見る</button>}
+        </div>
+      </>}
+      <h3>計画</h3>
       <div className="answers">
-        <button onClick={()=>props.onPlan?.(snapshot)}>道を選ぶ</button>
-        {!active && <button onClick={()=>{setAdding(true);manageGoals(false);window.scrollTo(0,0);}}>この期間の目標</button>}
-        {!!shelf.goals.length && <button onClick={()=>{manageGoals(true);window.scrollTo(0,0);}}>目標を確認する</button>}
+        <button onClick={()=>props.onPlan?.(snapshot)}>進み方を選び直す</button>
         <button onClick={()=>props.onReview("planReview")}>人生計画を見直す</button>
         <button onClick={()=>props.onReview("careerReview")}>キャリアを見直す</button>
-        <button onClick={()=>props.onEntrance?.(snapshot)}>入力に戻る</button>
         <button onClick={props.onIncome}>必要な年収を見る</button>
+      </div>
+      <h3>入力</h3>
+      <div className="answers">
+        <button onClick={()=>props.onEntrance?.(snapshot)}>最初の質問に戻る</button>
       </div>
     </details>
   </>;

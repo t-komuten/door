@@ -939,7 +939,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .me-page > h1::before { content: ""; display: block; width: 34px; height: 4px;
   border-radius: 4px; margin-bottom: 8px; background: #1e2a5a; }
 .me-page :is(.me-role,.me-main-quote) { font-size: 1.375rem; font-weight: 900; line-height: 1.45; margin: 0; }
-.career .basis-link,.me-page :is(.me-details,.me-correct,.me-income button,.me-exits button) {
+.career .basis-link,.me-page :is(.me-details,.me-output,.me-correct,.me-income button,.me-exits button) {
   font: inherit; font-size: .9rem; font-weight: 900; color: #1e2a5a; cursor: pointer;
   border: none; padding: 0; background: none; text-align: start; min-height: 40px;
 }
@@ -1064,6 +1064,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .feed .bubble { padding:11px 14px; border-radius:4px 16px 16px 16px }
 .feed .mine { width:fit-content; max-width:90%; margin-left:auto; padding:12px; background:#e8edf8; border-radius:16px 16px 4px 16px; white-space:pre-wrap }
 .feed .answers { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
+.feed .revisit h3 { margin:16px 0 0; font-size:inherit; color:inherit }
 .feed .period-card .answers { justify-content:flex-end }
 .feed .answers button,.feed .mp-next:not(.underway) > :is(.mp-link,.mp-chip) { border:0; background:#e8edf8; color:#1e2a5a; border-radius:999px; padding:9px 12px; font-size:13px; font-weight:900 }
 .feed .past,.feed .log,.feed .revisit,.feed .home-tasks h2 { color:#5b6172; font-size:13px; font-weight:700 }

@@ -114,6 +114,21 @@ export function amountHelp(config: AmountDefinition, timing: Timing | null) {
   return config.boundary + (config.note?.(timing) ?? "");
 }
 
+// 編集シートだけに表示する例。入口質問の案内・年利の仮案とは分ける。
+const examplesInMan: Partial<Record<EditableKey, number>> = {
+  current_income: 500, current_assets: 800, monthly_living: 25, monthly_saving: 5,
+  spouse_income: 300, pension_monthly: 15, target_assets: 5000, target_income: 700,
+  housing: 4000, wish_car: 300, wish_travel: 30, wish_education: 1000,
+  wish_oldage: 2000, wish_big: 500,
+};
+
+export function sheetAmountExample(key: EditableKey, config: AmountDefinition) {
+  if (config.spec === "age" || config.spec.kind !== "yen") return undefined;
+  const man = key === "housing" && config.unit === "月" ? 10 :
+    examplesInMan[key] ?? (key.endsWith("_assets") ? 1000 : 500);
+  return `例：${man}万円`;
+}
+
 export function moneyText(value: number | null, auto = false) {
   if (value === null) return "";
   const fmt = (n: number) => n.toLocaleString("ja-JP");
