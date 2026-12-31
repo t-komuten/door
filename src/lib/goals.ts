@@ -86,6 +86,9 @@ export function goalService(db: SupabaseClient, owner: string, submit: Submit, c
     add(text:string, duration:number, tag:Goal["tag"], year:number|null) {
       return write("add_period_goal",{p_text:text,p_start:localMonth(new Date())+"-01",p_months:duration,p_tag:tag,p_year:year});
     },
+    edit(id:string, text:string, duration:number, tag:Goal["tag"]) {
+      return write("edit_period_goal",{p_id:id,p_text:text,p_months:duration,p_tag:tag});
+    },
     change(id:string,action:"done"|"delete") {
       return write("change_period_goal",{p_id:id,p_action:action});
     },

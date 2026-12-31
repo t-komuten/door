@@ -161,3 +161,6 @@ results=$(
 echo "$results"
 [[ $(sort <<<"$results") == $'conflict\nupdated' ]]
 echo '0022 concurrent draft updates passed'
+
+"${db[@]}" -f supabase/migrations/0023_edit_period_goal.sql -f tests/postgres/edit_period_goal.sql
+echo '0023 goal edits passed'
