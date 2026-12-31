@@ -33,6 +33,10 @@ declare g uuid := current_setting('test.goal')::uuid;
 begin
   assert not exists(select from period_goals where id=g);
   begin
+    update period_goals set text='直接更新' where id=g;
+    assert false, 'direct UPDATE by other user did not raise 42501';
+  exception when sqlstate '42501' then null; end;
+  begin
     perform edit_period_goal(g,'別の利用者',6,null);
     assert false, 'foreign goal updated';
   exception when no_data_found then null; end;
@@ -43,6 +47,10 @@ do $$
 declare g uuid := current_setting('test.goal')::uuid; n integer;
 begin
   assert (select text='最初の目標' and tag='work' and period_end='2032-02-29' from period_goals where id=g);
+  begin
+    update period_goals set text='直接更新' where id=g;
+    assert false, 'direct UPDATE by owner did not raise 42501';
+  exception when sqlstate '42501' then null; end;
   perform edit_period_goal(g,'修正した目標',6,'self');
   assert (select text='修正した目標' and tag='self' and period_start='2031-12-01'
     and period_end='2032-05-31' and milestone_year=3 and status='active' from period_goals where id=g);
@@ -72,5 +80,27 @@ begin
     perform edit_period_goal(g,'完了後の遅延保存',3,null);
     assert false, 'completed goal updated';
   exception when no_data_found then null; end;
+end $$;
+
+-- Delete an active goal, then replay a valid edit against its original ID.
+select add_period_goal('2032-01-01',3,'削除する目標',null,null) as deleted_goal \gset
+select set_config('test.deleted_goal',:'deleted_goal',true);
+do $$
+declare g uuid := current_setting('test.deleted_goal')::uuid;
+begin
+  assert exists(select from period_goals where id=g and status='active');
+  perform change_period_goal(g,'delete');
+  assert not exists(select from period_goals where id=g);
+  begin
+    perform edit_period_goal(g,'削除後の遅延保存',6,'self');
+    assert false, 'edit of deleted goal did not raise P0002';
+  exception when sqlstate 'P0002' then null; end;
+end $$;
+
+-- Check physical absence independently of the caller's RLS visibility.
+reset role;
+do $$ begin
+  assert not exists(select from period_goals where id=current_setting('test.deleted_goal')::uuid),
+    'deleted goal restored by edit';
 end $$;
 rollback;

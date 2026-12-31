@@ -1056,6 +1056,7 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .feed .goal-steps .mp-chip:not([aria-pressed=true]),.feed .goal-steps > .mp-chips .mp-link { padding:9px 12px; background:#e8edf8; border-radius:999px; color:#1e2a5a; border:0 }
 .feed .goal-row .mp-row { border:0; padding:0 }
 .feed .period-card > button { color:#171a26 }
+.feed .period-card > button.primary { color:#fff }
 .feed .period-card strong { font-size:16px; font-weight:900 }
 .feed .period-card button > span:first-child { flex:1 }
 .feed .period-card > button > [aria-hidden] { display:none }
