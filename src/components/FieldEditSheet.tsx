@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { readPlan } from "../lib/readAdapter";
 import type { Snapshot } from "../lib/userData";
 import {
-  estimateText, carPaymentQuestion, carPayments, provisionalPlaceholder, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
+  estimateText, carPaymentQuestion, carPayments, provisionalPlaceholder, sheetAmountExample, amountHelp, timingHelp, labels, inputText, moneyText, optionsFor, ruleFor, savedAmounts, timings, type Definition,
   type AmountDefinition, type Field, type Slot, type Timing,
 } from "../lib/fieldDisplay";
 import {
@@ -37,6 +37,7 @@ function NumberEditor({ f, def, d, update, slot, config, attempted }: {
   const { required, empty } = numberRules(f, def, slot, config);
   const result = validateNumber(config, entry, savedAmounts(f)[slot] != null, required, empty);
   const help = amountHelp(config, d.timing);
+  const example = sheetAmountExample(f.key, config);
   const value = result.ok ? result.value : null;
   const error = numberError(result.ok ? null : result.message, blurred, attempted, entry);
   const change = (raw: string | null, range?: string) => {
@@ -55,14 +56,16 @@ function NumberEditor({ f, def, d, update, slot, config, attempted }: {
   return <div className="fe-number">
     <div className="fe-label">{config.heading}</div>
     {help && <p>{help}</p>}
+    {example && <p>例：3000000／500万円／1.2億円</p>}
     {!config.ranges && chips}
     <div className="fe-stepper">
       {step(-1)}
       <input aria-label={config.heading} inputMode={config.spec !== "age" && config.spec.kind === "percent" ? "decimal" : "numeric"}
-        placeholder={provisionalPlaceholder(f, config)} autoComplete="off" value={entry.raw ?? ""}
+        placeholder={example ?? provisionalPlaceholder(f, config)} autoComplete="off" value={entry.raw ?? ""}
         aria-invalid={!!error} onBlur={() => setBlurred(true)} onChange={e => change(e.target.value)} />
       {step(1)}
     </div>
+    {example && entry.method === "direct" && value !== null && <p role="status">{moneyText(value)}</p>}
     {error && <p role="alert">{error}</p>}
     {config.ranges && <div className="fe-label">おおよその場合は、下から選んでください</div>}
     {config.ranges && chips}

@@ -203,15 +203,14 @@ export function Me({ careers, saveText, readMe, signOut, onFuture, ...props }: M
         role={pending(m.f.current_job_title) ? null : currentJobTitle}
         plan={()=>props.onSummary?.(view.snapshot)} future={onFuture} signOut={signOut}
         history={<>
+          {saveText && view.documents && <div>
+            <button className="me-output" onClick={() => showOutput(true)}>
+              実績の1枚・職務経歴書<span aria-hidden> ›</span>
+            </button>
+          </div>}
           <button className="me-details" aria-expanded={history} onClick={()=>expand(!history)}>経歴を詳しく ›</button>
           <div hidden={!history}><div className="mp-flow">
             {view.documents && view.openDocuments && <DocumentEntry open={view.openDocuments} />}
-            {saveText && view.documents && <section className="mp-card">
-              <h2>今の材料</h2>
-              <button className="mp-row" onClick={() => showOutput(true)}>
-                実績の1枚・職務経歴書<span aria-hidden>›</span>
-              </button>
-            </section>}
             {!!careers.length && <section className="mp-card"><h2>ここまでの道</h2>
               <div className="careers">{careers.map((c,i) => <section key={c.id ?? i}>
                 <div className="stage-time">{[c.start_ym, c.end_ym].filter(Boolean).join(" 〜 ")}</div>

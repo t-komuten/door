@@ -1,10 +1,25 @@
 import assert from "node:assert";
-import { fieldDefinitions, order, questions } from "../src/lib/fieldDefinitions";
-import { amountDefinition, amountHelp, fieldDisplay, labels, ruleFor, timingHelp } from "../src/lib/fieldDisplay";
+import { fieldDefinitions, futureDefinitions, moneyDefinitions, order, questions } from "../src/lib/fieldDefinitions";
+import { amountDefinition, amountHelp, fieldDisplay, labels, readNumber, ruleFor, sheetAmountExample, timingHelp, type Definition } from "../src/lib/fieldDisplay";
 import { validDefinition } from "../src/lib/fieldSave";
 import { readPlan } from "../src/lib/readAdapter";
 
 const defs = fieldDefinitions(null);
+// All editor examples must be accepted by that field's existing parser, including monthly housing slots.
+const editors: Definition[] = [...Object.values(defs), ...Object.values(moneyDefinitions(40, "2030-01")), ...Object.values(futureDefinitions)];
+for (const def of editors) {
+  const amounts = def.amount ? [[], ...(def.options ?? []).map(o => [o.code])].map(c => amountDefinition(def, c)) : [];
+  for (const config of [...amounts, ...Object.values(def.monthly ?? {})]) {
+    const example = sheetAmountExample(def.key, config);
+    if (config.spec === "age" || config.spec.kind !== "yen") {
+      assert.equal(example, undefined);
+      continue;
+    }
+    if (!example || !/^例：[0-9]+万円$/.test(example)) throw Error(def.key);
+    const parsed = readNumber(example.slice(2), config.spec, false);
+    assert.ok(parsed.ok && parsed.value !== null, def.key);
+  }
+}
 assert.deepEqual(Object.keys(questions), [...order]);
 assert.deepEqual(Object.keys(defs).sort(), [...order, "education_abroad", "values"].sort());
 for (const def of Object.values(defs)) {
