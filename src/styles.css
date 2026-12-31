@@ -1067,6 +1067,12 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .feed .answers { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
 .feed .revisit h3 { margin:16px 0 0; font-size:inherit; color:inherit }
 .feed .period-card .answers { justify-content:flex-end }
+.feed .home-goal > .mp-row:not(:last-child) { margin-bottom:28px }
+.feed .home-goal strong { font-size:22px; font-weight:900; line-height:36px; overflow-wrap:anywhere }
+.feed .home-goal > .mp-row small, .feed .home-goal > .mp-row + .mp-chips button { font-size:13px; color:#5b6172 }
+/* Keep the action groups apart even when the confirmation wraps. */
+.feed .home-goal:has(> .mp-chips + .answers) { display:flex; flex-wrap:wrap; align-items:center; column-gap:72px }
+.feed .home-goal .answers { margin:0 0 0 auto }
 .feed .answers button,.feed .mp-next:not(.underway) > :is(.mp-link,.mp-chip) { border:0; background:#e8edf8; color:#1e2a5a; border-radius:999px; padding:9px 12px; font-size:13px; font-weight:900 }
 .feed .past,.feed .log,.feed .revisit,.feed .home-tasks h2 { color:#5b6172; font-size:13px; font-weight:700 }
 .feed .past p { margin:6px 0; text-align:right }
