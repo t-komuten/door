@@ -2944,7 +2944,8 @@ async function goalsTests(App) {
       throw Error("synthetic response lost");
     }
     if(fail) return ok({result:null});
-    return ok({result:{memo:"面談の話が出た。",good:"次の話題が見つかった。",more:"面談の時間をとる。",
+    // 週次メモがない月には現行のAI検査を通る空のmemoを返す。
+    return ok({result:{memo:body.reflection.memos.length ? "面談の話が出た。" : "",good:"次の話題が見つかった。",more:"面談の時間をとる。",
       step:candidate,reason:"次の相談の準備になります。"}});
   }};
   window.synthetic.rpc=async(name,p)=>{
@@ -2982,8 +2983,22 @@ async function goalsTests(App) {
   const enter=async()=>{
     await wait(()=>$(".review-link"),"review link");
     await click("先月を振り返る");
+    // 案Aでは最初の画面は記入専用。開示と残回数は送信直前に移す。
+    await wait(()=>$("#reflection-note"),"monthly note");
+    check(!text().includes("55日間") && !button("AIで下書きを作る") && !button("AIを使わずに進む") &&
+      text().includes((last.getMonth()+1)+"月のこと（任意）") && text().includes("書いた文は、そのまま振り返りに残ります") &&
+      $(".reflection [aria-current=step]").textContent==="先月のこと","monthly note before disclosure");
+  };
+  const ask=async()=>{
+    const count=calls.length;
+    await click("AIで下書きを作る");
     await wait(()=>text().includes("24回"),"usage");
-    check(text().includes("55日間") && $(".reflection textarea"),"initial consent + note");
+    check(text().includes("55日間") && text().includes("Google") && text().includes("先月のメモ") &&
+      text().includes("この期間の目標") && calls.length===count,"disclose before consent");
+    await capture("reflection-disclosure");
+    await click("送信して下書きを作る");
+    await wait(()=>$("#block-memo"),"return to words");
+    check(calls.length===count+1,"one consent, one request");
   };
   await start(App,profile,fields,plan,[],lists);
   await wait(()=>$(".review-link"),"open");
@@ -3021,17 +3036,22 @@ async function goalsTests(App) {
   check(document.querySelectorAll('.tabs button svg[stroke-width="1.8"]').length===4 && $('.tabs button:nth-child(3) img[src="./logo-points-road.png"]'),"production tab strokes and real logo");
   await capture("01-actions-empty");
   await enter();
-  check(!button("できた") && !button("AIを使わずに進む").disabled,"no previous step");
+  // 案A：一歩なしでも進める。記入も週次メモもなければ空の確認画面を挟まない。
+  check(!button("できた") && !button("次へ").disabled && !$(".reflection-memos"),"no previous step");
   await capture("02-reflection-empty");
-  await click("AIを使わずに進む");
-  check(!calls.length && !writes.length && !$("#block-memo").value,"no AI or memo");
+  await click("次へ");
+  check(!calls.length && !writes.length && !$("#block-memo") && button("これにする") &&
+    $(".reflection [aria-current=step]").textContent==="今月の一歩","no AI or memo");
   await capture("03-empty-draft");
-  await click("今月の一歩へ");
+  await click("‹ 戻る");
+  check($("#reflection-note") && !$("#block-memo"),"back skips empty words too");
+  await click("次へ");
   await click("自分で書く");
   await capture("04-own-step");
   await click("今月は決めない");
   check(writes.length===1 && writes[0].p.p_step===null && writes[0].p.p_result===null &&
     data.plans.version===1,"optional blank and no step");
+  check(["p_note","p_memo","p_good","p_more"].every(k=>writes[0].p[k]===""),"empty reflection stays empty");
   await click("閉じる");
   check(!$(".review-link") && $(".goal-steps .mp-next") && !$(".goals .fold"),"completed hidden");
   reviews.length=0;
@@ -3124,9 +3144,11 @@ async function goalsTests(App) {
     check(response?.innerText==="分かりました。" && text().includes("分かりました。") &&
       !text().includes("次に進みます。") && button(label).getAttribute("aria-pressed")==="true","same response");
   }
+  check($(".reflection-memos").innerText.includes(originalNote),"weekly note visible before writing");
   await capture("10-progress");
   check(!calls.length,"consent before send");
-  await click("AIで下書きを作る");
+  await click("次へ");
+  await ask();
   check(!calls[0].body.reflection.note && calls[0].body.reflection.memos.length===1,"note optional");
   await click("今月の一歩へ");
   await click("閉じる");
@@ -3134,11 +3156,13 @@ async function goalsTests(App) {
   loseReply=true;
   await enter();
   await click("途中まで");
-  await click("AIで下書きを作る");
+  await click("次へ");
+  await ask();
   await wait(()=>text().includes("メモから続けられます"),"lost reply fallback");
   const first=calls.at(-1).body.idempotencyKey;
   await click("‹ 戻る");
-  await click("AIで下書きを作る");
+  await click("次へ");
+  await ask();
   await wait(()=>text().includes("メモから続けられます"),"existing reservation fallback");
   check(first && calls.length===3 && calls.at(-1).body.idempotencyKey===first && completed.size===1 &&
     writes.length===saved && !reviews.length,"same key, one completed, no save");
@@ -3149,7 +3173,18 @@ async function goalsTests(App) {
   await click("手をつけられなかった");
   type($(".reflection textarea"),"時間を取りたい");
   await tick();
+  // 案A：転記不要の本文と2つの任意欄。開示を戻っても未送信。
+  await capture("reflection-note-written");
+  await click("次へ");
+  check($("#block-memo").value===originalNote+"\n時間を取りたい" && !$("#block-good,#block-more,.reflection .mp-pill") &&
+    button("＋ よかったことを足す") && button("＋ 次に活かすことを足す") &&
+    $(".reflection [aria-current=step]").textContent==="残す言葉","manual words");
+  await capture("reflection-manual");
+  const beforeConsent=calls.length;
   await click("AIで下書きを作る");
+  await click("‹ 戻る");
+  check(calls.length===beforeConsent && $("#block-memo").value===originalNote+"\n時間を取りたい","cancel disclosure");
+  await ask();
   const {body,name}=calls.at(-1);
   check(body.idempotencyKey && body.idempotencyKey!==first && !("idempotencyKey" in body.reflection),"new flow, new key");
   check(name==="coach" && body.topic==="reflection" && body.consent && body.reflection.step===old.text &&
@@ -3157,8 +3192,16 @@ async function goalsTests(App) {
     body.reflection.goals[0]===goals[0].text && !body.numbers && !body.history,"materials only");
   check(writes.length===saved && !reviews.length && document.querySelectorAll(".tentative").length===3,"not committed");
   await capture("11-draft");
+  check(document.querySelectorAll(".reflection .mp-pill").length===3,"only drafted fields marked");
   type($("#block-good"),"話したいことが見つかった。");
+  await tick();
+  check(!$("section:has(#block-good) .mp-pill") && document.querySelectorAll(".reflection .mp-pill").length===2,"edited field only");
   await click("消す","section:has(#block-more) button");
+  check(!$("#block-more") && button("＋ 次に活かすことを足す"),"clear restores add row");
+  await click("‹ 戻る");
+  await click("次へ");
+  check($("#block-good").value==="話したいことが見つかった。" && $("section:has(#block-memo) .mp-pill") &&
+    !$("#block-more") && calls.at(-1).body===body,"unchanged input keeps edits and draft");
   await click("今月の一歩へ");
   check(text().includes(candidate) && writes.length===saved && text().includes("1年目の『経験を言葉にする』につながります"),"candidate only");
   await capture("12-approve");
@@ -3192,7 +3235,8 @@ async function goalsTests(App) {
   fail=true;
   await start(App,profile,[...fields,row("next_step")],{...plan,nextStep:{month,text:"今月の予定"}},[],lists);
   await enter();
-  await click("AIで下書きを作る");
+  await click("次へ");
+  await ask();
   check($("#block-memo").value===memos[0].text && text().includes("メモから続けられます"),"local fallback");
   await capture("15-fallback");
   await click("今月の一歩へ");
@@ -3207,11 +3251,75 @@ async function goalsTests(App) {
   await click("この一歩にする");
   check(writes.at(-1).p.p_goal_id===goals[0].id && writes.at(-1).p.p_step==="自分で決めた予定","own words");
   reviews.length=0; fail=false;
+  // 案Aの保存先を実際のRPC引数で確認。手入力・失敗時は原文をmemoにだけ残す。
+  const words="前もって相談の時間をとれた。";
+  let manualStep;
+  for (const mode of ["manual","failed","original","edited"]) {
+    fail=mode==="failed";
+    const weekly=mode==="manual" || fail;
+    await start(App,profile,fields,plan,[],{...lists,weekly_memos:weekly ? memos : []});
+    await enter();
+    type($("#reflection-note"),words);
+    await tick();
+    await click("次へ");
+    const memo=weekly ? originalNote+"\n"+words : words;
+    check($("#block-memo").value===memo,"note with or without weekly memo");
+    const count=calls.length;
+    if (weekly) {
+      await click("＋ よかったことを足す");
+      check(!$("section:has(#block-good) button"),"no clear for empty block");
+      type($("#block-good"),"相談できた");
+      await click("＋ 次に活かすことを足す");
+      type($("#block-more"),"続ける");
+      await tick();
+      if (fail) await ask();
+      check(calls.length===count+Number(fail) && !$(".reflection .mp-pill") &&
+        $("#block-memo").value===memo && $("#block-good").value==="相談できた" && $("#block-more").value==="続ける","manual fields retained");
+    } else {
+      await ask();
+      check($("#block-memo").value===words && !$("section:has(#block-memo) .mp-pill") &&
+        document.querySelectorAll(".reflection .mp-pill").length===2,"no weekly memo keeps original without AI badge");
+      if(mode==="edited") { type($("#block-memo"),"編集した文"); await tick(); }
+    }
+    await click("今月の一歩へ");
+    const proposed=$(".tentative .mp-lead").innerText;
+    if (mode==="manual") manualStep=proposed;
+    check(manualStep && manualStep!==candidate && proposed===(weekly ? manualStep : candidate),"step source "+mode);
+    await click("今月は決めない");
+    await wait(()=>text().includes("振り返りを残しました"),"record words");
+    const {p}=writes.at(-1);
+    check(p.p_note===(weekly ? "" : words) && p.p_memo===(weekly ? memo : mode==="edited" ? "編集した文" : "") &&
+      p.p_good===(weekly ? "相談できた" : "次の話題が見つかった。") &&
+      p.p_more===(weekly ? "続ける" : "面談の時間をとる。"),"save "+mode);
+    reviews.length=0;
+  }
+  await resume();
+  await enter();
+  await click("途中まで");
+  // 進み具合または原文を変えたときだけ確認画面を作り直す。
+  await click("次へ");
+  await ask();
+  await click("‹ 戻る");
+  await click("できた");
+  await click("次へ");
+  check($("#block-memo").value===originalNote && !$("#block-good,.reflection .mp-pill"),"progress change discards AI draft");
+  type($("#block-memo"),"手直し");
+  await tick();
+  await click("‹ 戻る");
+  await click("次へ");
+  check($("#block-memo").value==="手直し","manual edit kept");
+  await click("‹ 戻る");
+  type($("#reflection-note"),words);
+  await tick();
+  await click("次へ");
+  check($("#block-memo").value===originalNote+"\n"+words,"note changed");
+  await click("閉じる");
   await resume();
   await enter();
   await click("途中まで");
   const before=writes.length;
-  await click("AIで下書きを作る");
+  await click("次へ");
+  await ask();
   await click("今月の一歩へ");
   check(writes.length===before && !reviews.length && !JSON.stringify([data,localStorage,sessionStorage,history.state]).includes(candidate),
     "no draft storage before reload");
