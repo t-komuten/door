@@ -1,4 +1,4 @@
-import {Comment,Question,Milestone,deferred} from "./Feed";
+import {Comment,Question,Milestone,type MilestoneResult,deferred} from "./Feed";
 import { useEffect, useMemo, useState } from "react";
 import { localMonth, moneySummary } from "../lib/moneySummary";
 import { conditions, flow, growthAnswer, savedRoute, stepChange, type Step } from "../lib/provisionalPlan";
@@ -131,6 +131,7 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
   const linked=shelf.goals.find(g=>g.id===instance?.period_goal_id);
   const finished=!!instance?.completed_at;
   const {options}=ctx;
+  const [milestoneDone,finishMilestone]=useState<MilestoneResult|null>(null);
   const feed={goals,records,view,refresh};
   const [notice,notify]=useState("");
   const [manage,manageGoals]=useState(false);
@@ -281,7 +282,7 @@ function Home({props,records,pending,refresh,view,current,ctx,review}:{
             onClick={()=>save(()=>goals.answer(subject,rev,"clear"))}/>{row()}</div>;
       })}
     </section>}
-    <Milestone key={snapshot.plan?.version} {...feed}/>
+    <Milestone key={snapshot.plan?.version} {...feed} done={milestoneDone} onDone={finishMilestone}/>
     <Comment {...feed}/>
     <details className="revisit"><summary>回答を見直す</summary>
       {(!active || !!shelf.goals.length) && <>

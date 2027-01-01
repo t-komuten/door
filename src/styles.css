@@ -1075,6 +1075,25 @@ button.coach-link { border: 0; background: none; color: #34519e; font: inherit; 
 .feed .greeting,.feed .question { display:flex; gap:9px; align-items:flex-start; font-size:14.5px; font-weight:700; line-height:1.65 }
 .feed .question > div { min-width:0 }
 .feed .bubble { padding:11px 14px; border-radius:4px 16px 16px 16px }
+/* フィードの行間14pxを含めて、棚から52px空ける。 */
+.feed .milestone { margin-top:38px }
+.feed .milestone .bubble { flex:1; padding:14px 16px }
+.feed .milestone h2 { font-size:17px; line-height:1.6; font-weight:900 }
+.milestone ol { list-style:none; margin:16px 0 0; padding:0 0 0 5px }
+.milestone ol li { position:relative; padding-left:18px; font-size:14px }
+.milestone ol li:not(:last-child) { padding-bottom:12px }
+.milestone ol li:not(:last-child)::before { content:""; position:absolute; left:0; top:10px; height:100%; border-left:2px solid #d8dce8 }
+.milestone ol li::after { content:""; position:absolute; top:5px; left:-4px; width:10px; height:10px; background:#34519e; border-radius:50% }
+.milestone ol [aria-current]::after { background:white; border:2px solid #34519e; box-sizing:border-box }
+.feed .milestone ol small { display:flex; align-items:center; gap:8px; margin:0 0 4px; color:#34519e; font-weight:700 }
+.milestone .mp-pill { font-size:12px; padding:1px 9px }
+.feed .milestone textarea,.milestone-slot { width:100%; margin:4px 0 0; border-radius:10px; font-size:16px }
+.milestone-slot { height:48px; border:1px dashed #5b7bc7; background:#f6f7fa }
+.milestone-disclosure { margin-top:12px; padding-top:10px; border-top:1px solid #d8dce8; font-size:12.5px; color:#5b6172 }
+.milestone-disclosure ul { margin:6px 0; padding-left:1.4em }
+.feed .milestone small { margin:0; line-height:1.6 }
+.feed .milestone .answers { align-items:center; gap:10px }
+.milestone .answers small { flex:1 1 110px }
 .feed .mine { width:fit-content; max-width:90%; margin-left:auto; padding:12px; background:#e8edf8; border-radius:16px 16px 4px 16px; white-space:pre-wrap }
 .feed .answers { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
 .feed .revisit h3 { margin:16px 0 0; font-size:inherit; color:inherit }
