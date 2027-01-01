@@ -2817,9 +2817,12 @@ async function frozenFlow(App) {
     step_instances:[{...owner,id:"step",month,text:step,source_field_version:1,checked_item_ids:[],completion_items:[step]}]};
   const original=window.synthetic.rpc,functions=window.synthetic.functions;
   const words="これまでの経験が、外でも伝わる言葉になっている";
+  // 案Aの編集・再生成・連続する節目の確認用に、合成の返答を切り替える。
+  let draftReply=words;
   window.synthetic.functions={invoke:async(name,{body})=>{
     calls.push({name,body});
-    return ok({result:{text:body.topic==="home_comment"?"話してみたいことを聞かせてください。":words}});
+    if(draftReply===null) return ok({error:"今月の壁打ち上限に達しました。"});
+    return ok({result:{text:body.topic==="home_comment"?"話してみたいことを聞かせてください。":draftReply}});
   }};
   window.synthetic.rpc=async(name,p)=>{
     if(name==="my_work_quotes" || name==="document_prompt_available" || name==="claim_document_prompt") return original(name,p);
@@ -2833,8 +2836,9 @@ async function frozenFlow(App) {
       data.plans={...data.plans,version:2};
       return ok({field_version:2,profile_version:null,plan_version:2});
     } else if(name==="approve_milestone"){
-      data.plans={...data.plans,version:2,assumptions:{...plan,approvedMilestones:{transfer:{1:p.p_text}}}};
-      return ok(2);
+      const transfer={...data.plans.assumptions.approvedMilestones?.transfer,[p.p_year]:p.p_text};
+      data.plans={...data.plans,version:data.plans.version+1,assumptions:{...plan,approvedMilestones:{transfer}}};
+      return ok(data.plans.version);
     } else throw Error("unexpected write "+name);
     return ok(null);
   };
@@ -2886,7 +2890,8 @@ async function frozenFlow(App) {
   check(a.topic==="home_comment" && a.consent && a.material.comment==="合成の話題" && a.material.step===step &&
     !a.numbers && !a.history && !JSON.stringify(a).includes("5600000") && !JSON.stringify(data).includes("合成の話題"),"A bounded materials");
   await click("AIで下書きを作る",".question button");
-  await wait(()=>text().includes(words),"B draft");
+  // 案Aでは文をその場で編集できるので、表示内容は入力欄の値で照合する。
+  await wait(()=>$(".milestone textarea")?.value===words,"B draft");
   const b=calls[1].body;
   check(b.topic==="milestone_draft" && b.consent && b.material.year===1 && b.material.goal===goal &&
     b.material.income>0 && !JSON.stringify([data,writes]).includes(words),"unapproved draft not saved");
@@ -2895,16 +2900,94 @@ async function frozenFlow(App) {
   await click("ホーム",".tabs button");
   await wait(()=>button("AIで下書きを作る",".question button"),"draft again");
   await click("AIで下書きを作る",".question button");
-  await wait(()=>text().includes(words),"new draft");
+  await wait(()=>$(".milestone textarea")?.value===words,"new draft");
   await click("このまま確定する",".question:has(.bubble small) button");
   await wait(()=>answers.some(a=>a.subject==="milestone_transfer_1" && a.answer==="confirm"),"D5 approved");
   const approved=writes.filter(w=>w.name==="approve_milestone");
   check(approved.length===1 && approved[0].p.p_expected===1 && approved[0].p.p_route==="transfer" &&
     approved[0].p.p_year===1 && approved[0].p.p_text===words,"approved once with exact version");
+  // 案A：確定で計画の版が変わっても同じホームでは次を出さず、再訪でだけ進める。
+  check(!$(".milestone"),"one milestone per visit after approval");
   await click("キャリア",".tabs button");
   check($(".growth [data-year='1'] h3")?.textContent===words && calls.length===3,"read without generation");
   await openEvidence();
   check(text().includes("年金でまかなう分") && text().includes("ゆとり分のみ"),"two evidence additions");
+  await click("戻る");
+  const returnHome=async year=>{
+    if ($(".feed")) await click("キャリア",".tabs button");
+    await click("ホーム",".tabs button");
+    await wait(()=>$(".milestone h2")?.textContent===year+"年目にどうなっていたいか、一文にしておこう","next milestone "+year);
+    check(!text().includes("今は見送りました"),"no dismissal notice on revisit");
+  };
+  await returnHome(3);
+  const milestoneButtons=".milestone button";
+  const opening=$(".milestone");
+  check(opening.querySelectorAll("ol li").length===2 && opening.innerText.includes(words) &&
+    opening.querySelector("[aria-current] .milestone-slot") && !opening.querySelector("textarea,.mp-pill") &&
+    !opening.innerText.includes("5年目") && !opening.innerText.includes("10年目"),"approved words and only the next slot");
+  const disclosure=$(".milestone-disclosure");
+  check(disclosure.innerText.includes("目標") && disclosure.innerText.includes("年収の試算") &&
+    disclosure.innerText.includes("確定した節目の文") && disclosure.innerText.includes("55日間") &&
+    !disclosure.innerText.includes("資産の予測合計") &&
+    disclosure.nextElementSibling.firstElementChild===button("AIで下書きを作る",milestoneButtons),"milestone consent before send");
+  check(Math.abs(opening.getBoundingClientRect().top-$(".home-tasks").getBoundingClientRect().bottom-52)<1,"52px after shelf");
+  await window.captureGoal?.("milestone-empty");
+  const proposal="新しい職場で、経験を活かしている";
+  const edited="仲間と相談しながら、仕事の進め方を工夫している";
+  draftReply=proposal;
+  await click("AIで下書きを作る",milestoneButtons);
+  await wait(()=>$(".milestone textarea")?.value===proposal,"draft in slot");
+  const material=calls.at(-1).body.material;
+  check(material.year===3 && material.assets===null && material.approved.join("")===words &&
+    $(".milestone [aria-current] .mp-pill") && !$(".milestone-slot") &&
+    text().includes("今の文が置きかわります"),"draft marked and replacement explained");
+  await window.captureGoal?.("milestone-draft");
+  type($(".milestone textarea"),edited);
+  await tick();
+  check(!$(".milestone .mp-pill") && !JSON.stringify([writes,data]).includes(edited),"edited words stay local without badge");
+  await window.captureGoal?.("milestone-edited");
+  // 回数切れなどで有効な下書きが得られなければ、再生成でも編集を保持する。
+  draftReply=null;
+  await click("AIで作り直す",milestoneButtons);
+  await wait(()=>$(".milestone [role=alert]"),"regeneration failure");
+  check($(".milestone [role=alert]").textContent==="通信で止まりました。少し待って、もう一度試してください。" &&
+    $(".milestone textarea").value===edited && !$(".milestone .mp-pill") &&
+    !JSON.stringify(calls.at(-1)).includes(edited),"preserve edit without sending it");
+  draftReply=proposal;
+  await click("AIで作り直す",milestoneButtons);
+  await wait(()=>$(".milestone .mp-pill"),"new proposal marked");
+  check($(".milestone textarea").value===proposal && !$(".milestone [role=alert]"),"new proposal replaces edit");
+  type($(".milestone textarea"),edited);
+  await tick();
+  await click("このまま確定する",milestoneButtons);
+  await wait(()=>answers.some(a=>a.subject==="milestone_transfer_3" && a.answer==="confirm"),"edited approval");
+  const edit=writes.filter(w=>w.name==="approve_milestone").at(-1).p;
+  check(edit.p_year===3 && edit.p_text===edited && edit.p_expected===2 && edit.p_route==="transfer" &&
+    !$(".milestone") && !text().includes("今は見送りました"),"approved edit hides next question");
+  await window.captureGoal?.("milestone-approved");
+  await returnHome(5);
+  check($(".milestone").innerText.includes(edited) &&
+    $(".milestone").innerText.includes("7日後、またはキャリアの計画を変更したら、また聞きます"),"defer timing");
+  await click("今はいい",milestoneButtons);
+  await wait(()=>text().includes("今は見送りました"),"one-visit notice");
+  check(!$(".milestone") && answers[0].subject==="milestone_transfer_5" && answers[0].answer==="later" &&
+    deferred({answers},answers[0].subject,"1",cutoff) && !deferred({answers},answers[0].subject,"1",cutoff+1) &&
+    !deferred({answers},answers[0].subject,"2",cutoff),"same expiry and route revision");
+  await window.captureGoal?.("milestone-later");
+  await returnHome(10);
+  check(!$(".milestone").innerText.includes("5年目") && $(".milestone-disclosure").innerText.includes("資産の予測合計（なし）"),
+    "omit deferred year and disclose missing assets for year ten");
+  await click("AIで下書きを作る",milestoneButtons);
+  check(calls.at(-1).body.material.assets===null,"no estimate remains null");
+  // 資産の見込みがある10年目では、開示と実際の送信材料の両方に予測合計がある。
+  await start(App,{age:40,current_income_yen:5600000,current_assets_yen:1800000},
+    [...fields,row("current_assets")],data.plans.assumptions,[],lists);
+  await wait(()=>$(".milestone h2")?.textContent.startsWith("10年目"),"ten-year slot");
+  check($(".milestone-disclosure").innerText.includes("資産の予測合計") &&
+    !$(".milestone-disclosure").innerText.includes("（なし）"),"forecast disclosed");
+  await window.captureGoal?.("milestone-disclosure");
+  await click("AIで下書きを作る",milestoneButtons);
+  check(calls.at(-1).body.material.year===10 && calls.at(-1).body.material.assets>0,"ten-year forecast sent");
   await visit();
   await click("このまま確定する",".question button");
   await wait(()=>answers.some(a=>a.subject==="target_assets" && a.answer==="confirm"),"confirm structured answer");

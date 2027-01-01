@@ -69,41 +69,91 @@ export function Question({goals,records,view,refresh,field}:Props & {field?:Edit
 }
 
 const notice="Googleの側では、不正を防ぐなどのために、送った内容が55日間残ります。";
-export function Milestone({goals,records,view,refresh}:Props) {
+// 計画の版が進むとカードが再マウントされるため、今回の表示中の結果だけをHomeに持つ。
+export type MilestoneResult = "confirm" | "later" | "unrecorded";
+export function Milestone({goals,records,view,refresh,done,onDone}:Props & {
+  done:MilestoneResult|null; onDone:(result:MilestoneResult)=>void;
+}) {
   const {goal,rows,route}=pathData(view);
-  const [draft,set]=useState("");
+  const [draft,set]=useState<string|null>(null);
+  const [edited,markEdited]=useState(false);
   const [busy,wait]=useState(false);
   const [error,fail]=useState(false);
+  const warning=<p role="alert">通信で止まりました。少し待って、もう一度試してください。</p>;
+  if(done==="later") return <p className="log" role="status">今は見送りました</p>;
+  if(done==="unrecorded") return warning;
+  if(done==="confirm") return null;
   const version=String(view.m.f.route.version??0);
   const target=rows.find(r=>!r.words && [1,3,5,10].includes(r.year) &&
     !deferred(records,"milestone_"+route+"_"+r.year,version));
   if(!route || !goal || !target || !safeWords(goal)) return null;
   const {year,amount}=target;
   const subject="milestone_"+route+"_"+year;
+  const assets=year===10?view.m.assets.forecast?.raw.totalYen??null:null;
+  const approved=rows.flatMap(p=>p.words && safeWords(p.words)?[p.words]:[]);
   async function run(action:"draft"|"confirm"|"later") {
     if(busy || !route || !goal) return;
     wait(true);fail(false);
     try {
       if(action==="draft") {
-        set(await goals.home("milestone_draft",{goal,year,income:amount??null,
-          assets:year===10?view.m.assets.forecast?.raw.totalYen??null:null,
-          approved:rows.flatMap(p=>p.words && safeWords(p.words)?[p.words]:[])}));
-      } else {
-        if(action==="confirm") view.refresh(await goals.approve(view.snapshot,route,year,draft));
-        await goals.answer(subject,version,action);
-        set("");refresh();
+        const text=await goals.home("milestone_draft",{goal,year,income:amount??null,assets,approved});
+        set(text);
+        markEdited(false);
+        return;
       }
+      if(action==="confirm") {
+        if(!draft?.trim()) return;
+        const updated=await goals.approve(view.snapshot,route,year,draft);
+        onDone("confirm");
+        view.refresh(updated);
+      }
+      try {
+        await goals.answer(subject,version,action);
+      } catch {
+        // 確定済みなら回答の記録だけが失敗。次の節目も二重の確定操作も出さない。
+        if(action==="confirm") onDone("unrecorded");
+        else fail(true);
+        return;
+      }
+      if(action==="later") onDone("later");
+      refresh();
     } catch {fail(true);}
     finally {wait(false);}
   }
-  return <div className="question" inert={busy}><Logo size={26}/><div>
-    <div className="bubble">{year}年目{draft?<><small>仮案</small>{draft}</>:<small>目標・節目の試算・確定した節目の文をGoogleに送ります。{notice}</small>}</div>
-    <div className="answers">
-      {draft && <button onClick={()=>run("confirm")}>このまま確定する</button>}
-      <button onClick={()=>run("draft")}>AIで下書きを作る</button>
-      <button onClick={()=>run("later")}>今はいい</button>
+  return <div className="question milestone" inert={busy}><Logo size={26}/><div className="bubble">
+    <h2>{year}年目にどうなっていたいか、一文にしておこう</h2>
+    <ol>
+      {rows.filter(r=>r.year<year && r.words).map(r=>
+        <li key={r.year}><small>{r.year}年目</small>{r.words}</li>)}
+      <li aria-current="step">
+        <small>{year}年目{draft!==null && !edited && <span className="mp-pill">仮案</span>}</small>
+        {draft===null ? <div className="milestone-slot" aria-label="空欄" role="img"/> :
+          <textarea aria-label={year+"年目の文"} rows={3} maxLength={500} value={draft}
+            onChange={e=>{set(e.target.value);markEdited(true);}}/>}
+      </li>
+    </ol>
+    {draft!==null && <div className="answers">
+      <button disabled={!draft.trim()} onClick={()=>run("confirm")}>このまま確定する</button>
+    </div>}
+    <div className="milestone-disclosure">
+      <small>{year}年目の姿を言葉にするため、次の内容をGoogleに送ります。</small>
+      <ul>
+        <li>目標</li>
+        <li>対象の節目{amount!=null && "と年収の試算"}</li>
+        {year===10 && <li>資産の予測合計{assets===null && "（なし）"}</li>}
+        {!!approved.length && <li>確定した節目の文</li>}
+      </ul>
+      <small>{notice}</small>
     </div>
-    {error && <p role="alert">通信で止まりました。少し待って、もう一度試してください。</p>}
+    <div className="answers">
+      <button onClick={()=>run("draft")}>{draft===null?"AIで下書きを作る":"AIで作り直す"}</button>
+      {draft!==null && <small>今の文が置きかわります</small>}
+    </div>
+    <div className="answers">
+      <button onClick={()=>run("later")}>今はいい</button>
+      <small>7日後、またはキャリアの計画を変更したら、また聞きます</small>
+    </div>
+    {error && warning}
   </div></div>;
 }
 
